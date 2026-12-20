@@ -1,5 +1,6 @@
 <script>
 	import { onMount, tick } from 'svelte'
+	import { browser } from '$app/environment'
 
 	/** @type {string} */
 	export let src
@@ -21,6 +22,9 @@
 	/** @type {HTMLImageElement | undefined} */
 	let image
 	let lastSrc = ''
+	// SSR defaults to Android (width 360). When a non-Android client hydrates,
+	// mount a fresh <figure> onMount instead of resizing the SSR node in place.
+	let ready = !browser || width === 360
 
 	/**
 	 * Resolve the preview image state when the browser already finished loading
@@ -37,75 +41,93 @@
 		tick().then(syncImageStatus)
 	}
 
-	onMount(syncImageStatus)
+	onMount(() => {
+		if (!ready) {
+			ready = true
+			tick().then(syncImageStatus)
+			return
+		}
+		syncImageStatus()
+	})
 
 	$: ratio = width / height
 	$: topOffset = `${(cutoutMarginTop / height) * 100}%`
 </script>
 
-<figure
-	class="preview-frame relative m-0 overflow-hidden rounded-md border-0 bg-base-200 shadow-xl"
-	style={`--preview-ratio: ${width} / ${height}; --preview-ratio-number: ${ratio}; aspect-ratio: ${width} / ${height};`}
-	aria-label={alt}
->
-	{#if status === 'loading'}
-		<div
-			class="absolute inset-0 animate-pulse bg-base-300"
-			aria-hidden="true"
-		></div>
+<div class="preview-stage flex w-full items-center justify-center">
+	{#if ready}
+		{#key `${width}x${height}`}
+			<figure
+				class="preview-frame relative m-0 overflow-hidden rounded-md border-0 bg-base-200 shadow-xl"
+				style={`--preview-ratio-number: ${ratio}; aspect-ratio: ${width} / ${height};`}
+				aria-label={alt}
+			>
+				{#if status === 'loading'}
+					<div
+						class="absolute inset-0 animate-pulse bg-base-300"
+						aria-hidden="true"
+					></div>
+				{/if}
+
+				{#if status === 'error'}
+					<div
+						class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-base-200 p-4 text-center text-sm text-base-content/70"
+						role="status"
+					>
+						<span class="font-semibold">Preview unavailable</span>
+						<span>You can still install {domain} using the steps below.</span>
+					</div>
+				{:else}
+					<img
+						bind:this={image}
+						{src}
+						{alt}
+						{width}
+						{height}
+						decoding="async"
+						class="absolute inset-x-0 h-auto w-full max-w-none transition-opacity duration-200"
+						class:opacity-0={status !== 'loaded'}
+						class:opacity-100={status === 'loaded'}
+						style={`top: ${topOffset};`}
+						on:load={() => (status = 'loaded')}
+						on:error={() => (status = 'error')}
+					/>
+
+					{#if status === 'loaded'}
+						<div
+							class="pointer-events-none absolute inset-0 bg-black/45"
+							aria-hidden="true"
+						></div>
+					{/if}
+
+					<img
+						src={cutout}
+						alt=""
+						aria-hidden="true"
+						{width}
+						{height}
+						decoding="async"
+						class="pointer-events-none absolute inset-0 h-full w-full"
+					/>
+				{/if}
+			</figure>
+		{/key}
 	{/if}
-
-	{#if status === 'error'}
-		<div
-			class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-base-200 p-4 text-center text-sm text-base-content/70"
-			role="status"
-		>
-			<span class="font-semibold">Preview unavailable</span>
-			<span>You can still install {domain} using the steps below.</span>
-		</div>
-	{:else}
-		<img
-			bind:this={image}
-			{src}
-			{alt}
-			{width}
-			{height}
-			decoding="async"
-			class="absolute inset-x-0 h-auto w-full max-w-none transition-opacity duration-200"
-			class:opacity-0={status !== 'loaded'}
-			class:opacity-100={status === 'loaded'}
-			style={`top: ${topOffset};`}
-			on:load={() => (status = 'loaded')}
-			on:error={() => (status = 'error')}
-		/>
-
-		{#if status === 'loaded'}
-			<div
-				class="pointer-events-none absolute inset-0 bg-black/45"
-				aria-hidden="true"
-			></div>
-		{/if}
-
-		<img
-			src={cutout}
-			alt=""
-			aria-hidden="true"
-			{width}
-			{height}
-			decoding="async"
-			class="pointer-events-none absolute inset-0 h-full w-full"
-		/>
-	{/if}
-</figure>
+</div>
 
 <style>
+	.preview-stage {
+		--preview-stage-height: min(60vh, 420px);
+		height: var(--preview-stage-height);
+	}
+
 	.preview-frame {
-		width: min(100%, calc(60vh * var(--preview-ratio-number)));
+		width: min(100%, calc(var(--preview-stage-height) * var(--preview-ratio-number)));
 	}
 
 	@media (min-width: 768px) {
-		.preview-frame {
-			width: min(100%, calc(55vh * var(--preview-ratio-number)));
+		.preview-stage {
+			--preview-stage-height: 55vh;
 		}
 	}
 </style>

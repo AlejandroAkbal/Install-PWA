@@ -1,10 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { detectDevice } from '../src/lib/device.js'
-import { domainFromUrlInput, normalizeDomain } from '../src/lib/domain.js'
+import { domainFromUrlInput, normalizeDomain, SITE_ORIGIN } from '../src/lib/domain.js'
 
 const BASE = 'http://localhost:4173'
 const TINY_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
 
+const ANDROID_CHROME =
+	'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const CHROME_WINDOWS =
 	'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'
 const IPHONE_SAFARI_26 =
@@ -69,7 +71,17 @@ async function stubClipboard(page) {
 	})
 }
 
-test('device detector classifies desktop, iOS, iPadOS, Android and WebViews', () => {
+test('device detector classifies desktop, iOS, iPadOS, Android, SSR default, and WebViews', () => {
+	expect(detectDevice()).toEqual({ os: 'other', browser: 'other', isWebView: false, tab: 0 })
+	expect(detectDevice({})).toEqual({ os: 'other', browser: 'other', isWebView: false, tab: 0 })
+
+	expect(detectDevice({ userAgent: ANDROID_CHROME })).toMatchObject({
+		os: 'android',
+		browser: 'chrome',
+		isWebView: false,
+		tab: 0
+	})
+
 	expect(detectDevice({ userAgent: CHROME_WINDOWS }).tab).toBe(2)
 	expect(detectDevice({ userAgent: CHROME_WINDOWS })).toMatchObject({
 		os: 'windows',
@@ -143,26 +155,27 @@ test('domain normalization rejects malformed input and extracts hostnames', () =
 	expect(domainFromUrlInput('')).toBeNull()
 })
 
-test('homepage is cached SSR with absolute metadata and structured data', async ({ page, request }) => {
+test('homepage is prerendered with absolute metadata and structured data', async ({ page, request }) => {
 	const response = await request.get(`${BASE}/`)
 	expect(response.status()).toBe(200)
-	expect(response.headers()['cache-control']).toContain('max-age=3600')
-	expect(response.headers()['cache-control']).toContain('s-maxage=3600')
 	const html = await response.text()
 	expect(html).not.toContain('sveltekit-prerender')
+	expect(html).toContain(`href="${SITE_ORIGIN}/" rel="canonical"`)
+	expect(html).toContain(`content="${SITE_ORIGIN}/" property="og:url"`)
 
 	await page.goto(`${BASE}/`)
 	await expect(page.locator('h1')).toContainText('Teach how to')
 
 	const ogImage = await page.locator('meta[property="og:image"]').getAttribute('content')
-	expect(ogImage).toMatch(/^https?:\/\//)
+	expect(ogImage).toMatch(/^https:\/\/screenshot\.akbal\.dev\//)
+	expect(ogImage).toContain(SITE_ORIGIN)
 	expect(ogImage).not.toContain('sveltekit-prerender')
 
 	const ogUrl = await page.locator('meta[property="og:url"]').getAttribute('content')
-	expect(ogUrl).toBe(`${BASE}/`)
+	expect(ogUrl).toBe(`${SITE_ORIGIN}/`)
 
 	const canonical = await page.locator('link[rel="canonical"]').getAttribute('href')
-	expect(canonical).toBe(`${BASE}/`)
+	expect(canonical).toBe(`${SITE_ORIGIN}/`)
 
 	const jsonLd = await page.locator('script[type="application/ld+json"]').textContent()
 	expect(JSON.parse(jsonLd ?? '')).toMatchObject({ '@type': 'WebApplication', name: 'Install PWA' })
@@ -231,6 +244,110 @@ test('invalid domain returns HTTP 400 with no-store and a friendly message', asy
 	expect(embedResponse.status()).toBe(400)
 })
 
+test('SSR HTML defaults to Android guidance and normalized canonical metadata', async ({ request }) => {
+	const guideResponse = await request.get(`${BASE}/from/youtube.com`, {
+		headers: { 'user-agent': ANDROID_CHROME }
+	})
+	expect(guideResponse.status()).toBe(200)
+	expect(guideResponse.headers()['cache-control']).toContain('max-age=3600')
+	const guideHtml = await guideResponse.text()
+	expect(guideHtml).toContain('Install App')
+	expect(guideHtml).toContain('android-360x780.png')
+	expect(guideHtml).toContain('Home Screen')
+	expect(guideHtml).not.toContain('1920x1080')
+	expect(guideHtml).not.toContain('from your Desktop')
+	expect(guideHtml).toContain(`href="${SITE_ORIGIN}/from/youtube.com" rel="canonical"`)
+	expect(guideHtml).toContain(`content="${SITE_ORIGIN}/from/youtube.com" property="og:url"`)
+
+	const embedResponse = await request.get(`${BASE}/from/r34.app/embed`, {
+		headers: { 'user-agent': ANDROID_CHROME }
+	})
+	expect(embedResponse.status()).toBe(200)
+	expect(embedResponse.headers()['cache-control']).toContain('max-age=3600')
+	const embedHtml = await embedResponse.text()
+	expect(embedHtml).toContain('Install App')
+	expect(embedHtml).toContain('android-360x780.png')
+	expect(embedHtml).toContain('Home Screen')
+	expect(embedHtml).not.toContain('1920x1080')
+	expect(embedHtml).not.toContain('from your Desktop')
+})
+
+test('non-canonical domain URLs redirect 301 to normalized lowercase paths', async ({ request }) => {
+	const upper = await request.get(`${BASE}/from/EXAMPLE.COM`, { maxRedirects: 0 })
+	expect(upper.status()).toBe(301)
+	expect(upper.headers()['location']).toBe('/from/example.com')
+
+	const trailingDot = await request.get(`${BASE}/from/youtube.com.`, { maxRedirects: 0 })
+	expect(trailingDot.status()).toBe(301)
+	expect(trailingDot.headers()['location']).toBe('/from/youtube.com')
+
+	const upperEmbed = await request.get(`${BASE}/from/EXAMPLE.COM/embed`, { maxRedirects: 0 })
+	expect(upperEmbed.status()).toBe(301)
+	expect(upperEmbed.headers()['location']).toBe('/from/example.com/embed')
+
+	const trailingDotEmbed = await request.get(`${BASE}/from/youtube.com./embed`, { maxRedirects: 0 })
+	expect(trailingDotEmbed.status()).toBe(301)
+	expect(trailingDotEmbed.headers()['location']).toBe('/from/youtube.com/embed')
+})
+
+test('Android Chrome without JS still renders Android guidance and preview', async ({ browser }) => {
+	const context = await browser.newContext({
+		userAgent: ANDROID_CHROME,
+		viewport: { width: 390, height: 844 },
+		isMobile: true,
+		hasTouch: true,
+		javaScriptEnabled: false
+	})
+	const page = await context.newPage()
+	await stubExternal(page)
+
+	const guideResponse = await page.goto(`${BASE}/from/youtube.com`)
+	expect(guideResponse?.status()).toBe(200)
+	await expect(page.locator('li', { hasText: 'Step 1' })).toContainText('in Google Chrome')
+	await expect(page.locator('li', { hasText: 'Step 2' })).toContainText('More')
+	await expect(page.locator('li', { hasText: 'Step 3' })).toContainText('Install App')
+	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Home Screen')
+	await expect(page.locator('figure img').first()).toHaveAttribute('width', '360')
+	await expect(page.locator('figure img').first()).toHaveAttribute('height', '780')
+	expect(await page.content()).not.toContain('from your Desktop')
+
+	const embedResponse = await page.goto(`${BASE}/from/r34.app/embed`)
+	expect(embedResponse?.status()).toBe(200)
+	await expect(page.locator('li', { hasText: 'Step 1' })).toContainText('More')
+	await expect(page.locator('li', { hasText: 'Step 2' })).toContainText('Install App')
+	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Home Screen')
+	await expect(page.locator('figure img').first()).toHaveAttribute('width', '360')
+
+	await context.close()
+})
+
+test('Android Chrome hydrated gets Android instructions and low CLS', async ({ browser }) => {
+	const context = await browser.newContext({
+		userAgent: ANDROID_CHROME,
+		viewport: { width: 390, height: 844 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+	await stubExternal(page)
+	await installClsObserver(page)
+
+	const response = await page.goto(`${BASE}/from/youtube.com`)
+	expect(response?.status()).toBe(200)
+	await expect(page.getByRole('tab', { name: 'Android' })).toHaveAttribute('aria-selected', 'true')
+	await expect(page.locator('li', { hasText: 'Step 1' })).toContainText('in Google Chrome')
+	await expect(page.locator('li', { hasText: 'Step 2' })).toContainText('More')
+	await expect(page.locator('li', { hasText: 'Step 3' })).toContainText('Install App')
+	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Home Screen')
+	expect(await page.locator('canvas').count()).toBe(0)
+	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
+
+	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
+	expect(cls).toBeLessThan(0.05)
+
+	await context.close()
+})
+
 test('desktop Chrome gets desktop instructions and no canvas', async ({ browser }) => {
 	const context = await browser.newContext({ userAgent: CHROME_WINDOWS, viewport: { width: 1280, height: 800 } })
 	const page = await context.newPage()
@@ -242,6 +359,8 @@ test('desktop Chrome gets desktop instructions and no canvas', async ({ browser 
 	await expect(page.getByRole('tab', { name: 'Desktop' })).toHaveAttribute('aria-selected', 'true')
 	await expect(page.getByText(/Find the.*Install.*button/)).toBeVisible()
 	await expect(page.locator('li', { hasText: 'Step 3' })).toContainText('Click Install')
+	await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${SITE_ORIGIN}/from/youtube.com`)
+	await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', `${SITE_ORIGIN}/from/youtube.com`)
 	expect(await page.locator('canvas').count()).toBe(0)
 	expect(await page.locator('figure img').count()).toBe(2)
 	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
@@ -253,7 +372,7 @@ test('desktop Chrome gets desktop instructions and no canvas', async ({ browser 
 	await context.close()
 })
 
-test('mobile Safari 26 UA gets iOS instructions', async ({ browser }) => {
+test('mobile Safari 26 UA gets iOS instructions and low CLS', async ({ browser }) => {
 	const context = await browser.newContext({
 		userAgent: IPHONE_SAFARI_26,
 		viewport: { width: 390, height: 844 },
@@ -263,6 +382,7 @@ test('mobile Safari 26 UA gets iOS instructions', async ({ browser }) => {
 	})
 	const page = await context.newPage()
 	await stubExternal(page)
+	await installClsObserver(page)
 
 	const response = await page.goto(`${BASE}/from/youtube.com`)
 	expect(response?.status()).toBe(200)
@@ -270,19 +390,28 @@ test('mobile Safari 26 UA gets iOS instructions', async ({ browser }) => {
 	await expect(page.locator('li', { hasText: 'Step 2' })).toContainText('Share')
 	await expect(page.locator('li', { hasText: 'Step 3' })).toContainText('Add to Home Screen')
 	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Home Screen')
+	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
+
+	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
+	expect(cls).toBeLessThan(0.05)
 
 	await context.close()
 })
 
-test('macOS Safari gets Add to Dock instructions', async ({ browser }) => {
+test('macOS Safari gets Add to Dock instructions and low CLS', async ({ browser }) => {
 	const context = await browser.newContext({ userAgent: MAC_SAFARI, viewport: { width: 1280, height: 800 } })
 	const page = await context.newPage()
 	await stubExternal(page)
+	await installClsObserver(page)
 
 	await page.goto(`${BASE}/from/youtube.com`)
 	await expect(page.getByRole('tab', { name: 'Desktop' })).toHaveAttribute('aria-selected', 'true')
 	await expect(page.locator('li', { hasText: 'Step 3' })).toContainText('Add to Dock')
 	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Applications')
+	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
+
+	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
+	expect(cls).toBeLessThan(0.05)
 
 	await context.close()
 })

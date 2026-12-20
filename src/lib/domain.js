@@ -1,3 +1,5 @@
+export const SITE_ORIGIN = 'https://www.installpwa.com'
+
 const HOSTNAME_LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/
 const TOP_LEVEL_DOMAIN = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/
 const RESERVED_TLDS = new Set(['local', 'internal', 'arpa', 'localhost'])

@@ -1,6 +1,6 @@
 <script>
 	import { goto } from '$app/navigation'
-	import { domainFromUrlInput } from '$lib/domain.js'
+	import { domainFromUrlInput, SITE_ORIGIN } from '$lib/domain.js'
 
 	let urlInput = ''
 	let formError = ''
@@ -9,7 +9,7 @@
 		'@context': 'https://schema.org',
 		'@type': 'WebApplication',
 		name: 'Install PWA',
-		url: 'https://www.installpwa.com/',
+		url: `${SITE_ORIGIN}/`,
 		applicationCategory: 'UtilitiesApplication',
 		operatingSystem: 'Android, iOS, Windows, macOS',
 		description: 'Learn how to install any website as an app on Android, iPhone, iPad, Windows, and Mac.'

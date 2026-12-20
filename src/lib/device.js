@@ -13,6 +13,8 @@ const WEBVIEW_MARKERS =
 
 /**
  * Pure OS, browser, and in-app WebView detector.
+ * Defaults to Android (tab 0) when no user agent is available (SSR) so
+ * edge-cached HTML stays device-safe for the mobile majority.
  * @param {{ userAgent?: string, maxTouchPoints?: number, platform?: string }} [input]
  * @returns {DeviceInfo}
  */
@@ -58,7 +60,7 @@ export function detectDevice(input = {}) {
 		(/iPhone|iPad|iPod/i.test(userAgent) && !/Safari\//i.test(userAgent) && /AppleWebKit/i.test(userAgent))
 
 	/** @type {0 | 1 | 2} */
-	const tab = os === 'android' ? 0 : os === 'ios' ? 1 : 2
+	const tab = os === 'ios' ? 1 : os === 'macos' || os === 'windows' || os === 'linux' ? 2 : 0
 
 	return { os, browser, isWebView, tab }
 }

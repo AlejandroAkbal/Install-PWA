@@ -2,6 +2,7 @@
 	import '../../app.css'
 
 	import { navigating, page } from '$app/stores'
+	import { SITE_ORIGIN } from '$lib/domain.js'
 
 	let mobileMenuOpen = false
 
@@ -13,7 +14,7 @@
 		? `${$page.data.title} – Install PWA`
 		: 'Install PWA – Easy App installation instructions'
 	$: pageDescription = $page.data.description ?? 'Easily explain how to install your PWA to your end users. For free!'
-	$: canonicalUrl = $page.url.origin + $page.url.pathname
+	$: canonicalUrl = $page.data.canonicalUrl ?? `${SITE_ORIGIN}${$page.url.pathname}`
 </script>
 
 <svelte:head>
