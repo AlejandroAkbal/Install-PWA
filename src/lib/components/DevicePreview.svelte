@@ -1,0 +1,111 @@
+<script>
+	import { onMount, tick } from 'svelte'
+
+	/** @type {string} */
+	export let src
+	/** @type {string} */
+	export let cutout
+	/** @type {number} */
+	export let cutoutMarginTop
+	/** @type {number} */
+	export let width
+	/** @type {number} */
+	export let height
+	/** @type {string} */
+	export let alt
+	/** @type {string} */
+	export let domain = ''
+
+	/** @type {'loading' | 'loaded' | 'error'} */
+	let status = 'loading'
+	/** @type {HTMLImageElement | undefined} */
+	let image
+	let lastSrc = ''
+
+	/**
+	 * Resolve the preview image state when the browser already finished loading
+	 * before hydration attached load/error listeners.
+	 */
+	function syncImageStatus() {
+		if (!image || !image.complete) return
+		status = image.naturalWidth > 0 ? 'loaded' : 'error'
+	}
+
+	$: if (src !== lastSrc) {
+		lastSrc = src
+		status = 'loading'
+		tick().then(syncImageStatus)
+	}
+
+	onMount(syncImageStatus)
+
+	$: ratio = width / height
+	$: topOffset = `${(cutoutMarginTop / height) * 100}%`
+</script>
+
+<figure
+	class="preview-frame relative m-0 overflow-hidden rounded-md border-0 bg-base-200 shadow-xl"
+	style={`--preview-ratio: ${width} / ${height}; --preview-ratio-number: ${ratio}; aspect-ratio: ${width} / ${height};`}
+	aria-label={alt}
+>
+	{#if status === 'loading'}
+		<div
+			class="absolute inset-0 animate-pulse bg-base-300"
+			aria-hidden="true"
+		></div>
+	{/if}
+
+	{#if status === 'error'}
+		<div
+			class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-base-200 p-4 text-center text-sm text-base-content/70"
+			role="status"
+		>
+			<span class="font-semibold">Preview unavailable</span>
+			<span>You can still install {domain} using the steps below.</span>
+		</div>
+	{:else}
+		<img
+			bind:this={image}
+			{src}
+			{alt}
+			{width}
+			{height}
+			decoding="async"
+			class="absolute inset-x-0 h-auto w-full max-w-none transition-opacity duration-200"
+			class:opacity-0={status !== 'loaded'}
+			class:opacity-100={status === 'loaded'}
+			style={`top: ${topOffset};`}
+			on:load={() => (status = 'loaded')}
+			on:error={() => (status = 'error')}
+		/>
+
+		{#if status === 'loaded'}
+			<div
+				class="pointer-events-none absolute inset-0 bg-black/45"
+				aria-hidden="true"
+			></div>
+		{/if}
+
+		<img
+			src={cutout}
+			alt=""
+			aria-hidden="true"
+			{width}
+			{height}
+			decoding="async"
+			class="pointer-events-none absolute inset-0 h-full w-full"
+		/>
+	{/if}
+</figure>
+
+<style>
+	.preview-frame {
+		width: min(100%, calc(60vh * var(--preview-ratio-number)));
+	}
+
+	@media (min-width: 768px) {
+		.preview-frame {
+			width: min(100%, calc(55vh * var(--preview-ratio-number)));
+		}
+	}
+</style>

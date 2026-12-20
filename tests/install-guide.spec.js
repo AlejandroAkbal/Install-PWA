@@ -1,0 +1,361 @@
+import { expect, test } from '@playwright/test'
+import { detectDevice } from '../src/lib/device.js'
+import { domainFromUrlInput, normalizeDomain } from '../src/lib/domain.js'
+
+const BASE = 'http://localhost:4173'
+const TINY_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+
+const CHROME_WINDOWS =
+	'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'
+const IPHONE_SAFARI_26 =
+	'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1'
+const MAC_SAFARI =
+	'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
+const INSTAGRAM_IOS =
+	'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0.0'
+
+/**
+ * Keep tests deterministic: fulfill screenshot requests and block other third parties.
+ * @param {import('@playwright/test').Page} page
+ * @param {'fulfill' | 'abort'} [screenshot]
+ */
+async function stubExternal(page, screenshot = 'fulfill') {
+	await page.route('**/*', async (route) => {
+		const url = route.request().url()
+		if (url.startsWith(BASE)) return route.continue()
+		if (url.startsWith('https://screenshot.akbal.dev/')) {
+			if (screenshot === 'abort') return route.abort()
+			return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
+		}
+		return route.abort()
+	})
+}
+
+/**
+ * @param {import('@playwright/test').Page} page
+ */
+async function installClsObserver(page) {
+	await page.addInitScript(() => {
+		const w = /** @type {any} */ (window)
+		w.__cls = 0
+		new PerformanceObserver((list) => {
+			for (const entry of list.getEntries()) {
+				const shift = /** @type {any} */ (entry)
+				if (!shift.hadRecentInput) w.__cls += shift.value
+			}
+		}).observe({ type: 'layout-shift', buffered: true })
+	})
+}
+
+/**
+ * @param {import('@playwright/test').Page} page
+ */
+async function stubClipboard(page) {
+	await page.addInitScript(() => {
+		const w = /** @type {any} */ (window)
+		Object.defineProperty(navigator, 'clipboard', {
+			configurable: true,
+			value: {
+				/** @param {string} text */
+				writeText: async (text) => {
+					w.__copiedText = text
+				}
+			}
+		})
+		Object.defineProperty(navigator, 'share', {
+			configurable: true,
+			value: undefined
+		})
+	})
+}
+
+test('device detector classifies desktop, iOS, iPadOS, Android and WebViews', () => {
+	expect(detectDevice({ userAgent: CHROME_WINDOWS }).tab).toBe(2)
+	expect(detectDevice({ userAgent: CHROME_WINDOWS })).toMatchObject({
+		os: 'windows',
+		browser: 'chrome',
+		isWebView: false
+	})
+
+	const edge =
+		'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0'
+	expect(detectDevice({ userAgent: edge })).toMatchObject({ browser: 'edge', tab: 2 })
+
+	const opera =
+		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 OPR/125.0.0.0'
+	expect(detectDevice({ userAgent: opera })).toMatchObject({ os: 'macos', browser: 'opera', tab: 2 })
+
+	expect(detectDevice({ userAgent: MAC_SAFARI })).toMatchObject({
+		os: 'macos',
+		browser: 'safari',
+		tab: 2
+	})
+
+	expect(detectDevice({ userAgent: IPHONE_SAFARI_26 })).toMatchObject({
+		os: 'ios',
+		browser: 'safari',
+		tab: 1
+	})
+
+	expect(detectDevice({ userAgent: MAC_SAFARI, maxTouchPoints: 5 })).toMatchObject({
+		os: 'ios',
+		tab: 1
+	})
+
+	const samsung =
+		'Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/28.0 Chrome/130.0.0.0 Mobile Safari/537.36'
+	expect(detectDevice({ userAgent: samsung })).toMatchObject({
+		os: 'android',
+		browser: 'samsung',
+		tab: 0
+	})
+
+	const androidWebView =
+		'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36'
+	expect(detectDevice({ userAgent: androidWebView })).toMatchObject({
+		os: 'android',
+		isWebView: true
+	})
+
+	expect(detectDevice({ userAgent: INSTAGRAM_IOS })).toMatchObject({
+		os: 'ios',
+		isWebView: true,
+		tab: 1
+	})
+})
+
+test('domain normalization rejects malformed input and extracts hostnames', () => {
+	expect(normalizeDomain('youtube.com')).toBe('youtube.com')
+	expect(normalizeDomain('  YouTube.COM. ')).toBe('youtube.com')
+	expect(normalizeDomain('https://youtube.com')).toBe('youtube.com')
+	expect(normalizeDomain('invalid:domain:test')).toBeNull()
+	expect(normalizeDomain('youtube.com/path')).toBeNull()
+	expect(normalizeDomain('localhost')).toBeNull()
+	expect(normalizeDomain('printer.local')).toBeNull()
+	expect(normalizeDomain('service.internal')).toBeNull()
+	expect(normalizeDomain('example.home.arpa')).toBeNull()
+	expect(normalizeDomain('foo_bar.com')).toBeNull()
+
+	expect(domainFromUrlInput('youtube.com/watch?v=1')).toBe('youtube.com')
+	expect(domainFromUrlInput('https://www.youtube.com/watch?v=1')).toBe('www.youtube.com')
+	expect(domainFromUrlInput('not a url')).toBeNull()
+	expect(domainFromUrlInput('javascript:alert(1)')).toBeNull()
+	expect(domainFromUrlInput('')).toBeNull()
+})
+
+test('homepage is cached SSR with absolute metadata and structured data', async ({ page, request }) => {
+	const response = await request.get(`${BASE}/`)
+	expect(response.status()).toBe(200)
+	expect(response.headers()['cache-control']).toContain('max-age=3600')
+	expect(response.headers()['cache-control']).toContain('s-maxage=3600')
+	const html = await response.text()
+	expect(html).not.toContain('sveltekit-prerender')
+
+	await page.goto(`${BASE}/`)
+	await expect(page.locator('h1')).toContainText('Teach how to')
+
+	const ogImage = await page.locator('meta[property="og:image"]').getAttribute('content')
+	expect(ogImage).toMatch(/^https?:\/\//)
+	expect(ogImage).not.toContain('sveltekit-prerender')
+
+	const ogUrl = await page.locator('meta[property="og:url"]').getAttribute('content')
+	expect(ogUrl).toBe(`${BASE}/`)
+
+	const canonical = await page.locator('link[rel="canonical"]').getAttribute('href')
+	expect(canonical).toBe(`${BASE}/`)
+
+	const jsonLd = await page.locator('script[type="application/ld+json"]').textContent()
+	expect(JSON.parse(jsonLd ?? '')).toMatchObject({ '@type': 'WebApplication', name: 'Install PWA' })
+})
+
+test('homepage form validates input and accepts bare domains', async ({ page }) => {
+	await stubExternal(page)
+	await page.goto(`${BASE}/`)
+
+	await page.getByLabel('Website URL').fill('not a valid url')
+	await page.getByRole('button', { name: 'Create install page' }).click()
+	await expect(page.getByRole('alert')).toContainText('Enter a valid website URL')
+	expect(page.url()).toBe(`${BASE}/`)
+
+	await page.getByLabel('Website URL').fill('youtube.com')
+	await page.getByRole('button', { name: 'Create install page' }).click()
+	await page.waitForURL('**/from/youtube.com')
+})
+
+test('robots.txt, favicon.ico, manifest.webmanifest and sitemap.xml are served', async ({ page, request }) => {
+	const robots = await request.get(`${BASE}/robots.txt`)
+	expect(robots.status()).toBe(200)
+	const robotsText = await robots.text()
+	expect(robotsText).toContain('User-agent: *')
+	expect(robotsText).toContain('Allow: /')
+	expect(robotsText).toContain('Sitemap: https://www.installpwa.com/sitemap.xml')
+
+	const favicon = await request.get(`${BASE}/favicon.ico`)
+	expect(favicon.status()).toBe(200)
+	expect((await favicon.body()).length).toBeGreaterThan(100)
+
+	const manifest = await request.get(`${BASE}/manifest.webmanifest`)
+	expect(manifest.status()).toBe(200)
+	const manifestJson = JSON.parse(await manifest.text())
+	expect(manifestJson).toMatchObject({ name: 'Install PWA', start_url: '/', display: 'standalone' })
+	expect(manifestJson.icons.length).toBeGreaterThan(0)
+
+	const sitemap = await request.get(`${BASE}/sitemap.xml`)
+	expect(sitemap.status()).toBe(200)
+	const sitemapXml = await sitemap.text()
+	const parserError = await page.evaluate((xml) => {
+		const doc = new DOMParser().parseFromString(xml, 'application/xml')
+		return doc.querySelector('parsererror')?.textContent ?? null
+	}, sitemapXml)
+	expect(parserError).toBeNull()
+	const locations = [...sitemapXml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1])
+	expect(locations).toContain('https://www.installpwa.com/')
+	expect(locations).toContain('https://www.installpwa.com/from/youtube.com')
+	expect(sitemapXml).not.toMatch(/pornhub|xvideos|xnxx|xhamster|r34|rule34|sankaku|kurosearch|r-34/i)
+	expect(sitemapXml).not.toMatch(/twitter\.com|debenhams\.com/i)
+	const lastmods = [...sitemapXml.matchAll(/<lastmod>(.*?)<\/lastmod>/g)].map((match) => match[1])
+	expect(lastmods.length).toBe(locations.length)
+	expect(new Set(lastmods)).toEqual(new Set(['2026-12-20']))
+})
+
+test('invalid domain returns HTTP 400 with no-store and a friendly message', async ({ page, request }) => {
+	const response = await request.get(`${BASE}/from/invalid:domain:test`)
+	expect(response.status()).toBe(400)
+	expect(response.headers()['cache-control']).toContain('no-store')
+
+	const pageResponse = await page.goto(`${BASE}/from/invalid:domain:test`)
+	expect(pageResponse?.status()).toBe(400)
+	await expect(page.getByText('Invalid website domain')).toBeVisible()
+
+	const embedResponse = await request.get(`${BASE}/from/invalid:domain:test/embed`)
+	expect(embedResponse.status()).toBe(400)
+})
+
+test('desktop Chrome gets desktop instructions and no canvas', async ({ browser }) => {
+	const context = await browser.newContext({ userAgent: CHROME_WINDOWS, viewport: { width: 1280, height: 800 } })
+	const page = await context.newPage()
+	await stubExternal(page)
+	await installClsObserver(page)
+
+	const response = await page.goto(`${BASE}/from/youtube.com`)
+	expect(response?.status()).toBe(200)
+	await expect(page.getByRole('tab', { name: 'Desktop' })).toHaveAttribute('aria-selected', 'true')
+	await expect(page.getByText(/Find the.*Install.*button/)).toBeVisible()
+	await expect(page.locator('li', { hasText: 'Step 3' })).toContainText('Click Install')
+	expect(await page.locator('canvas').count()).toBe(0)
+	expect(await page.locator('figure img').count()).toBe(2)
+	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
+	expect(await page.content()).not.toContain('sveltekit-prerender')
+
+	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
+	expect(cls).toBeLessThan(0.05)
+
+	await context.close()
+})
+
+test('mobile Safari 26 UA gets iOS instructions', async ({ browser }) => {
+	const context = await browser.newContext({
+		userAgent: IPHONE_SAFARI_26,
+		viewport: { width: 390, height: 844 },
+		deviceScaleFactor: 3,
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+	await stubExternal(page)
+
+	const response = await page.goto(`${BASE}/from/youtube.com`)
+	expect(response?.status()).toBe(200)
+	await expect(page.getByRole('tab', { name: 'iOS / iPadOS' })).toHaveAttribute('aria-selected', 'true')
+	await expect(page.locator('li', { hasText: 'Step 2' })).toContainText('Share')
+	await expect(page.locator('li', { hasText: 'Step 3' })).toContainText('Add to Home Screen')
+	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Home Screen')
+
+	await context.close()
+})
+
+test('macOS Safari gets Add to Dock instructions', async ({ browser }) => {
+	const context = await browser.newContext({ userAgent: MAC_SAFARI, viewport: { width: 1280, height: 800 } })
+	const page = await context.newPage()
+	await stubExternal(page)
+
+	await page.goto(`${BASE}/from/youtube.com`)
+	await expect(page.getByRole('tab', { name: 'Desktop' })).toHaveAttribute('aria-selected', 'true')
+	await expect(page.locator('li', { hasText: 'Step 3' })).toContainText('Add to Dock')
+	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Applications')
+
+	await context.close()
+})
+
+test('/from/r34.app/embed keeps its compact steps with low CLS and no canvas', async ({ browser }) => {
+	const context = await browser.newContext({ userAgent: CHROME_WINDOWS, viewport: { width: 900, height: 800 } })
+	const page = await context.newPage()
+	await stubExternal(page)
+	await installClsObserver(page)
+
+	const response = await page.goto(`${BASE}/from/r34.app/embed`)
+	expect(response?.status()).toBe(200)
+	expect(response?.headers()['cache-control']).toContain('max-age=3600')
+	await expect(page.locator('h1')).toContainText('Install the r34.app app in 2 simple steps')
+	expect(await page.locator('canvas').count()).toBe(0)
+	expect(await page.locator('h3').allTextContents()).toEqual(['Step 1', 'Step 2', 'Done! ✨'])
+	await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex')
+	expect(await page.locator('header').count()).toBe(0)
+	expect(await page.locator('footer').count()).toBe(0)
+
+	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
+	await page.waitForTimeout(300)
+	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
+	expect(cls).toBeLessThan(0.05)
+
+	await context.close()
+})
+
+test('preview falls back gracefully when screenshot fails', async ({ page }) => {
+	await stubExternal(page, 'abort')
+	await page.goto(`${BASE}/from/youtube.com/embed`)
+	await expect(page.getByText('Preview unavailable')).toBeVisible()
+	await expect(page.getByText(/still install youtube.com/)).toBeVisible()
+})
+
+test('copy URL gives feedback and Share falls back to clipboard', async ({ page }) => {
+	await stubExternal(page)
+	await stubClipboard(page)
+	/** @type {string[]} */
+	const errors = []
+	page.on('pageerror', (error) => errors.push(error.message))
+
+	await page.goto(`${BASE}/from/youtube.com`)
+	await page.getByRole('button', { name: 'Copy URL' }).click()
+	await expect(page.getByRole('status').filter({ hasText: 'URL copied to clipboard' })).toBeVisible()
+	expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
+
+	await page.getByRole('button', { name: 'Share' }).click()
+	await expect(page.getByRole('status').filter({ hasText: 'Sharing is unavailable here' })).toBeVisible()
+	expect(errors).toEqual([])
+})
+
+test('in-app WebView shows copy-link banner', async ({ browser }) => {
+	const context = await browser.newContext({
+		userAgent: INSTAGRAM_IOS,
+		viewport: { width: 390, height: 844 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+	await stubExternal(page)
+	await stubClipboard(page)
+	/** @type {string[]} */
+	const errors = []
+	page.on('pageerror', (error) => errors.push(error.message))
+
+	await page.goto(`${BASE}/from/youtube.com`)
+	await expect(page.getByText('Open this page in your browser to install youtube.com')).toBeVisible()
+	await page.getByRole('button', { name: 'Copy link' }).click()
+	await expect(page.getByText('Link copied to clipboard')).toBeVisible()
+	expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
+	await expect(page.getByRole('tab', { name: 'iOS / iPadOS' })).toHaveAttribute('aria-selected', 'true')
+	expect(errors).toEqual([])
+
+	await context.close()
+})
