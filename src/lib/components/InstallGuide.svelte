@@ -28,11 +28,11 @@
 	$: isEmbed = mode === 'embed'
 	$: stepOffset = isEmbed ? 0 : 1
 	$: stepRowClass = isEmbed
-		? 'grid grid-cols-[3.25rem_1fr] items-baseline gap-x-1.5 sm:block'
-		: 'grid grid-cols-[3.25rem_1fr] items-baseline gap-x-2 md:block'
+		? 'grid grid-cols-[3.5rem_1fr] items-baseline gap-x-2 min-[480px]:block'
+		: 'grid grid-cols-[3.5rem_1fr] items-baseline gap-x-2 md:block'
 	$: stepHeadingClass = isEmbed
-		? 'text-[13px] font-semibold sm:mb-0.5 sm:text-sm'
-		: 'text-sm font-semibold md:mb-0.5 md:text-base'
+		? 'whitespace-nowrap text-[13px] font-semibold min-[480px]:mb-0.5 sm:text-sm'
+		: 'whitespace-nowrap text-[13px] font-semibold leading-5 md:mb-0.5 md:text-base'
 
 	/**
 	 * @param {{ selected: boolean }} state
@@ -59,7 +59,7 @@
 
 	<div
 		class={isEmbed
-			? 'grid min-h-0 w-full max-w-4xl flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] items-center gap-1 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)] sm:gap-4'
+			? 'grid min-h-0 w-full max-w-4xl flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] items-center gap-1 min-[480px]:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] min-[480px]:grid-rows-[minmax(0,1fr)] min-[480px]:gap-3 sm:gap-4'
 			: 'grid min-h-0 w-full max-w-5xl flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] items-center gap-1 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-8'}
 	>
 		<DevicePreview
@@ -91,7 +91,7 @@
 							{/if}
 
 							<a
-								class="link link-info"
+								class="link link-info whitespace-nowrap"
 								href={domainUrl}
 								rel="noopener noreferrer"
 								target="_blank"
@@ -182,5 +182,13 @@
 	/* Keep the hint's tooltip inside narrow mobile viewports without changing the button. */
 	.hint-tooltip:before {
 		max-width: min(14rem, calc(100vw - 5.5rem));
+	}
+
+	@media (max-width: 639px) {
+		.hint-tooltip:before {
+			right: 0;
+			left: auto;
+			transform: none;
+		}
 	}
 </style>

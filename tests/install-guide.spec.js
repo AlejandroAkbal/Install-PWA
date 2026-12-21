@@ -511,12 +511,68 @@ const GUIDE_TABS = [
 ]
 
 /**
+ * Count rendered text lines inside an element, including wrapped inline children.
+ * @param {import('@playwright/test').Page} page
+ * @param {string} selector
+ */
+async function countRenderedLines(page, selector) {
+	return page
+		.locator(selector)
+		.first()
+		.evaluate((el) => {
+			/** @type {{ cy: number, height: number }[]} */
+			const lines = []
+			/** @param {Node} node */
+			const walk = (node) => {
+				if (node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) {
+					const range = document.createRange()
+					range.selectNodeContents(node)
+					for (const rect of range.getClientRects()) {
+						if (rect.width <= 0 || rect.height <= 0) continue
+						const cy = (rect.top + rect.bottom) / 2
+						const existing = lines.find((line) => Math.abs(line.cy - cy) < Math.max(line.height, rect.height) * 0.5)
+						if (existing) existing.height = Math.max(existing.height, rect.height)
+						else lines.push({ cy, height: rect.height })
+					}
+				} else if (node.nodeType === Node.ELEMENT_NODE) {
+					for (const child of node.childNodes) walk(child)
+				}
+			}
+			walk(el)
+			return lines.length
+		})
+}
+
+/**
  * Assert that the rendered page fits within a single viewport without vertical or
  * horizontal overflow, keeps step text legible, and preserves preview proportions.
  * @param {import('@playwright/test').Page} page
- * @param {{ minStepFontPx: number, expectedRatio: number, lastSelector: string, footerSelector?: string }} opts
+ * @param {{
+ *   minStepFontPx: number,
+ *   expectedRatio: number,
+ *   lastSelector: string,
+ *   footerSelector?: string,
+ *   minFigureWidth?: number,
+ *   minFigureHeight?: number,
+ *   sideBySide?: boolean,
+ *   requireHint?: boolean,
+ *   minContentSpanRatio?: number
+ * }} opts
  */
-async function assertSingleViewportFit(page, { minStepFontPx, expectedRatio, lastSelector, footerSelector }) {
+async function assertSingleViewportFit(
+	page,
+	{
+		minStepFontPx,
+		expectedRatio,
+		lastSelector,
+		footerSelector,
+		minFigureWidth = 80,
+		minFigureHeight = 80,
+		sideBySide = false,
+		requireHint = false,
+		minContentSpanRatio
+	}
+) {
 	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
 
 	const metrics = await page.evaluate(
@@ -525,7 +581,10 @@ async function assertSingleViewportFit(page, { minStepFontPx, expectedRatio, las
 			const lastEl = document.querySelector(lastSelector)
 			const footerEl = footerSelector ? document.querySelector(footerSelector) : null
 			const lastStep = document.querySelector('ol li:last-child')
+			const stepsSection = document.querySelector('section[aria-label="Installation steps"]')
 			const figure = document.querySelector('figure')
+			const previewDevice = figure?.querySelector('.preview-device')
+			const link = document.querySelector('ol a')
 			const stepItems = Array.from(document.querySelectorAll('ol li'))
 			const stepHint = document.querySelector('ol button')
 			const minFontPx = Math.min(
@@ -533,6 +592,9 @@ async function assertSingleViewportFit(page, { minStepFontPx, expectedRatio, las
 				...(stepHint ? [parseFloat(getComputedStyle(stepHint).fontSize)] : [])
 			)
 			const figRect = figure ? figure.getBoundingClientRect() : null
+			const deviceRect = previewDevice ? previewDevice.getBoundingClientRect() : null
+			const stepsRect = stepsSection ? stepsSection.getBoundingClientRect() : null
+			const hintRect = stepHint ? stepHint.getBoundingClientRect() : null
 			return {
 				innerWidth: window.innerWidth,
 				innerHeight: window.innerHeight,
@@ -543,8 +605,22 @@ async function assertSingleViewportFit(page, { minStepFontPx, expectedRatio, las
 				lastStepBottom: lastStep ? lastStep.getBoundingClientRect().bottom : Infinity,
 				figureWidth: figRect ? figRect.width : 0,
 				figureHeight: figRect ? figRect.height : 0,
+				figureRight: figRect ? figRect.right : -Infinity,
 				figureTop: figRect ? figRect.top : Infinity,
 				figureBottom: figRect ? figRect.bottom : Infinity,
+				deviceWidth: deviceRect ? deviceRect.width : 0,
+				deviceHeight: deviceRect ? deviceRect.height : 0,
+				stepsLeft: stepsRect ? stepsRect.left : Infinity,
+				stepsTop: stepsRect ? stepsRect.top : Infinity,
+				stepsBottom: stepsRect ? stepsRect.bottom : -Infinity,
+				hasLink: Boolean(link),
+				hintVisible: Boolean(
+					hintRect &&
+					hintRect.width > 0 &&
+					hintRect.height > 0 &&
+					hintRect.top >= -0.5 &&
+					hintRect.bottom <= window.innerHeight + 0.5
+				),
 				minFontPx,
 				cls: /** @type {any} */ (window).__cls ?? 0
 			}
@@ -565,18 +641,38 @@ async function assertSingleViewportFit(page, { minStepFontPx, expectedRatio, las
 		expect(metrics.footerBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
 	}
 	expect(metrics.lastStepBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
-	expect(metrics.figureWidth).toBeGreaterThan(80)
-	expect(metrics.figureHeight).toBeGreaterThan(80)
+	expect(metrics.figureWidth).toBeGreaterThanOrEqual(minFigureWidth)
+	expect(metrics.figureHeight).toBeGreaterThanOrEqual(minFigureHeight)
 	expect(metrics.figureTop).toBeGreaterThanOrEqual(-0.5)
 	expect(metrics.figureBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
 	expect(metrics.minFontPx).toBeGreaterThanOrEqual(minStepFontPx)
-	expect(metrics.figureWidth / metrics.figureHeight).toBeCloseTo(expectedRatio, 1)
+	expect(await countRenderedLines(page, 'ol li:last-child h3')).toBe(1)
+	if (metrics.hasLink) expect(await countRenderedLines(page, 'ol a')).toBe(1)
+	if (requireHint) expect(metrics.hintVisible).toBe(true)
+	if (sideBySide) {
+		expect(metrics.figureRight).toBeLessThanOrEqual(metrics.stepsLeft + 0.5)
+	}
+	if (minContentSpanRatio !== undefined) {
+		const contentTop = Math.min(metrics.figureTop, metrics.stepsTop)
+		const contentBottom = Math.max(metrics.figureBottom, metrics.stepsBottom)
+		expect(contentBottom - contentTop).toBeGreaterThanOrEqual(minContentSpanRatio * metrics.innerHeight)
+	}
+
+	// The underlying capture keeps its source aspect ratio. The frame either matches
+	// it exactly or crops a portrait capture at full stage width without stretching.
+	const frameRatio = metrics.figureWidth / metrics.figureHeight
+	const deviceRatio = metrics.deviceWidth / metrics.deviceHeight
+	expect(deviceRatio).toBeCloseTo(expectedRatio, 1)
+	const frameMatchesRatio = Math.abs(frameRatio - expectedRatio) < 0.05
+	const croppedFullWidth =
+		metrics.deviceHeight > metrics.figureHeight + 0.5 && Math.abs(metrics.deviceWidth - metrics.figureWidth) <= 0.5
+	expect(frameMatchesRatio || croppedFullWidth, `frame ratio ${frameRatio}`).toBe(true)
 	expect(metrics.cls).toBeLessThan(0.05)
 }
 
 /**
- * Assert the compact embed fallback below the 360px minimum iframe height:
- * steps and hint stay visible while the preview hides first.
+ * Assert the compact embed fallback in short, narrow iframes where the preview
+ * hides first: steps, hint, and Done stay visible without scrolling.
  * @param {import('@playwright/test').Page} page
  * @param {{ minStepFontPx: number, expectHint: boolean }} opts
  */
@@ -621,6 +717,7 @@ async function assertCompactEmbedWithoutPreview(page, { minStepFontPx, expectHin
 	expect(metrics.stepTop).toBeGreaterThanOrEqual(-0.5)
 	expect(metrics.stepBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
 	expect(metrics.stepTexts).toHaveLength(3)
+	expect(await countRenderedLines(page, 'ol li:last-child h3')).toBe(1)
 	expect(metrics.minFontPx).toBeGreaterThanOrEqual(minStepFontPx)
 	expect(metrics.stageHidden).toBe(true)
 	expect(metrics.figureVisible).toBe(false)
@@ -661,16 +758,24 @@ test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, an
 			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
 			expect(await page.locator('h3').allTextContents()).toEqual(['Step 1', 'Step 2', 'Done! ✨'])
 
-			if (viewport.height >= 360) {
-				await assertSingleViewportFit(page, {
-					minStepFontPx: 13,
-					expectedRatio: tab.expectedRatio,
-					lastSelector: 'ol li:last-child'
-				})
-			} else {
+			const hidesPreview = viewport.width < 480 && viewport.height < 360
+			if (hidesPreview) {
 				await assertCompactEmbedWithoutPreview(page, {
 					minStepFontPx: 13,
 					expectHint: tab.name === 'Android'
+				})
+			} else {
+				const isShortEmbed = viewport.width === 600 && viewport.height === 300
+				const minPreviewSize = viewport.height < 400 ? 150 : 80
+				await assertSingleViewportFit(page, {
+					minStepFontPx: 13,
+					expectedRatio: tab.expectedRatio,
+					lastSelector: 'ol li:last-child',
+					minFigureWidth: minPreviewSize,
+					minFigureHeight: minPreviewSize,
+					sideBySide: viewport.width >= 480,
+					requireHint: tab.name === 'Android',
+					minContentSpanRatio: isShortEmbed ? 0.6 : undefined
 				})
 			}
 
@@ -681,7 +786,8 @@ test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, an
 					await assertSingleViewportFit(page, {
 						minStepFontPx: 13,
 						expectedRatio: target.expectedRatio,
-						lastSelector: 'ol li:last-child'
+						lastSelector: 'ol li:last-child',
+						sideBySide: true
 					})
 				}
 			}
@@ -720,7 +826,14 @@ test('/from/youtube.com fits cleanly in one viewport on mobile and desktop acros
 				minStepFontPx: 14,
 				expectedRatio: tab.expectedRatio,
 				lastSelector: 'footer',
-				footerSelector: 'main > section:last-of-type'
+				footerSelector: 'main > section:last-of-type',
+				minFigureWidth:
+					viewport.width === 375 && viewport.height === 667
+						? 230
+						: viewport.width === 320 && viewport.height === 568
+							? 200
+							: 80,
+				sideBySide: viewport.width >= 768
 			})
 
 			await context.close()

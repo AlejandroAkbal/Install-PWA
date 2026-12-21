@@ -59,6 +59,7 @@
 		{#key `${width}x${height}`}
 			<figure
 				class="preview-frame relative m-0 overflow-hidden rounded-md border-0 bg-base-200 shadow-xl"
+				class:portrait={ratio < 1}
 				style={`--preview-ratio-number: ${ratio}; aspect-ratio: ${width} / ${height};`}
 				aria-label={alt}
 			>
@@ -78,37 +79,42 @@
 						<span>You can still install {domain} using the steps shown.</span>
 					</div>
 				{:else}
-					<img
-						bind:this={image}
-						{src}
-						{alt}
-						{width}
-						{height}
-						decoding="async"
-						class="absolute inset-x-0 h-auto w-full max-w-none transition-opacity duration-200"
-						class:opacity-0={status !== 'loaded'}
-						class:opacity-100={status === 'loaded'}
-						style={`top: ${topOffset};`}
-						on:load={() => (status = 'loaded')}
-						on:error={() => (status = 'error')}
-					/>
+					<div
+						class="preview-device absolute left-0 top-0 w-full"
+						style={`aspect-ratio: ${width} / ${height};`}
+					>
+						<img
+							bind:this={image}
+							{src}
+							{alt}
+							{width}
+							{height}
+							decoding="async"
+							class="absolute inset-x-0 h-auto w-full max-w-none transition-opacity duration-200"
+							class:opacity-0={status !== 'loaded'}
+							class:opacity-100={status === 'loaded'}
+							style={`top: ${topOffset};`}
+							on:load={() => (status = 'loaded')}
+							on:error={() => (status = 'error')}
+						/>
 
-					{#if status === 'loaded'}
-						<div
-							class="pointer-events-none absolute inset-0 bg-black/45"
+						{#if status === 'loaded'}
+							<div
+								class="pointer-events-none absolute inset-0 bg-black/45"
+								aria-hidden="true"
+							></div>
+						{/if}
+
+						<img
+							src={cutout}
+							alt=""
 							aria-hidden="true"
-						></div>
-					{/if}
-
-					<img
-						src={cutout}
-						alt=""
-						aria-hidden="true"
-						{width}
-						{height}
-						decoding="async"
-						class="pointer-events-none absolute inset-0 h-full w-full object-contain"
-					/>
+							{width}
+							{height}
+							decoding="async"
+							class="pointer-events-none absolute inset-0 h-full w-full object-contain"
+						/>
+					</div>
 				{/if}
 			</figure>
 		{/key}
@@ -119,7 +125,7 @@
 	/*
 	 * The preview fills whatever vertical space the surrounding flex/grid layout
 	 * leaves for it, and the frame derives its width from the container's height
-	 * and width through container query units so it never crops or overflows.
+	 * and width through container query units so it never overflows.
 	 */
 	.preview-stage {
 		container-type: size;
@@ -130,8 +136,26 @@
 		max-height: 100%;
 	}
 
-	/* Below the 360px minimum supported iframe height, hide the preview first and keep the steps. */
-	@media (max-height: 359px) {
+	/*
+	 * When the stage is short, a portrait phone capture would shrink into a narrow
+	 * centered thumbnail. Fill the stage width instead and crop the device around
+	 * the install menu focus so the preview stays legible and undistorted.
+	 */
+	@container (max-height: 420px) {
+		.preview-frame.portrait {
+			width: 100cqw;
+			height: 100cqh;
+			aspect-ratio: auto;
+		}
+
+		.preview-frame.portrait .preview-device {
+			top: 50%;
+			transform: translateY(-64%);
+		}
+	}
+
+	/* Short, narrow iframes: hide the preview first and keep the steps. */
+	@media (max-height: 359px) and (max-width: 479px) {
 		.preview-stage {
 			display: none;
 		}

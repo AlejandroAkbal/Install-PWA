@@ -14,9 +14,10 @@
 </script>
 
 <!--
-	Embed height contract: keep the iframe at 360px height or taller for the full
-	preview + steps layout. Below 360px the preview hides first while Step 1,
-	Step 2, the hint, and Done remain visible without scrolling.
+	Embed layout contract: side-by-side preview and steps from 480px width up,
+	including short 600x300-style embeds. In short, narrow embeds below 480px
+	width and 360px height the preview hides first while Step 1, Step 2, the
+	hint, and Done remain visible without scrolling.
 -->
 <div class="embed-shell via-base-0 flex flex-col bg-gradient-to-b from-base-100">
 	<main class="container mx-auto flex min-h-0 w-full flex-1 flex-col items-center px-3 py-1.5 sm:px-6 sm:py-3 lg:px-8">
