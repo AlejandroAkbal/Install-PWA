@@ -71,15 +71,19 @@
 	}
 </script>
 
-<main class="container mx-auto flex w-full flex-col items-center px-4 py-2 sm:px-6 md:py-3 lg:px-8">
+<main
+	class="container mx-auto flex min-h-0 w-full flex-1 flex-col items-center px-3 py-0.5 sm:px-6 sm:py-1.5 md:py-2 lg:px-8"
+>
 	{#if device.isWebView}
 		<div
-			class="alert alert-warning mb-3 flex w-full max-w-5xl flex-col items-start justify-between gap-2 py-2.5 sm:flex-row sm:items-center"
+			class="alert alert-warning mb-1.5 flex w-full max-w-5xl flex-row items-center justify-between gap-2 py-1.5 text-left"
 			role="status"
 		>
-			<div>
-				<p class="text-sm font-semibold">Open this page in your browser to install {domain}</p>
-				<p class="text-sm">
+			<div class="min-w-0">
+				<p class="text-[13px] font-semibold leading-snug sm:text-sm">
+					Open this page in your browser to install {domain}
+				</p>
+				<p class="text-xs leading-snug sm:text-sm">
 					You are in an in-app browser. Open the link in Safari or Chrome, or copy it and paste it there.
 					{#if bannerFeedback}
 						<span class="font-medium">{bannerFeedback}</span>
@@ -87,7 +91,7 @@
 				</p>
 			</div>
 			<button
-				class="btn btn-sm shrink-0"
+				class="btn btn-sm h-7 min-h-0 shrink-0 px-2.5 text-xs"
 				type="button"
 				on:click={copyLinkFromBanner}
 			>
@@ -97,22 +101,22 @@
 	{/if}
 
 	<!-- Head -->
-	<section class="flex w-full max-w-5xl flex-col items-center gap-1 text-center">
-		<div class="flex max-w-full items-center justify-center gap-2.5">
+	<section class="flex w-full max-w-5xl shrink-0 flex-col items-center gap-0.5 text-center">
+		<div class="flex max-w-full items-center justify-center gap-2">
 			<img
 				alt="Favicon of '{domain}' domain"
-				class="h-8 w-8 shrink-0 md:h-9 md:w-9"
-				height="36"
+				class="h-6 w-6 shrink-0 md:h-8 md:w-8"
+				height="32"
 				src="https://www.google.com/s2/favicons?domain={domain}"
-				width="36"
+				width="32"
 			/>
 
-			<h1 class="truncate text-xl font-semibold md:text-2xl">
+			<h1 class="truncate text-lg font-semibold leading-6 md:text-2xl">
 				{domain}
 			</h1>
 		</div>
 
-		<h2 class="text-sm leading-snug text-base-content/80 md:text-base">
+		<h2 class="text-xs leading-tight text-base-content/80 md:text-base">
 			Learn how to install the
 			<output>{domain}</output>
 			PWA on your device in 3 simple steps
@@ -126,14 +130,16 @@
 		mode="full"
 	/>
 
-	<section class="mt-3 flex w-full max-w-5xl flex-col items-center gap-1 border-t border-base-200 pt-2.5 md:mt-4">
-		<div class="flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
-			<h2 class="text-sm font-semibold md:text-base">Found this useful?</h2>
+	<section
+		class="mt-1 flex w-full max-w-5xl shrink-0 flex-col items-center gap-0.5 border-t border-base-200 pt-1 md:mt-3 md:pt-2.5"
+	>
+		<div class="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 md:gap-x-3">
+			<h2 class="sr-only text-xs font-semibold min-[340px]:not-sr-only md:text-base">Found this useful?</h2>
 
-			<div class="flex gap-2">
+			<div class="flex gap-1.5 md:gap-2">
 				<!-- Copy button -->
 				<button
-					class="btn btn-ghost btn-outline btn-sm gap-1.5"
+					class="btn btn-ghost btn-outline btn-sm h-7 min-h-0 gap-1 px-2.5 text-xs md:h-8 md:gap-1.5 md:text-sm"
 					type="button"
 					on:click={copyUrl}
 				>
@@ -159,7 +165,7 @@
 
 				<!-- Share button -->
 				<button
-					class="btn btn-ghost btn-outline btn-sm gap-1.5"
+					class="btn btn-ghost btn-outline btn-sm h-7 min-h-0 gap-1 px-2.5 text-xs md:h-8 md:gap-1.5 md:text-sm"
 					type="button"
 					on:click={shareUrl}
 				>
@@ -187,7 +193,7 @@
 
 		<p
 			aria-live="polite"
-			class="min-h-[1.25rem] text-sm text-base-content/80"
+			class="min-h-[1rem] text-xs leading-4 text-base-content/80 md:text-sm"
 			role="status"
 		>
 			{feedback}

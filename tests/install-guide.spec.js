@@ -464,30 +464,44 @@ test('copy URL gives feedback and Share falls back to clipboard', async ({ page 
 	expect(errors).toEqual([])
 })
 
-test('in-app WebView shows copy-link banner', async ({ browser }) => {
-	const context = await browser.newContext({
-		userAgent: INSTAGRAM_IOS,
-		viewport: { width: 390, height: 844 },
-		isMobile: true,
-		hasTouch: true
-	})
-	const page = await context.newPage()
-	await stubExternal(page)
-	await stubClipboard(page)
-	/** @type {string[]} */
-	const errors = []
-	page.on('pageerror', (error) => errors.push(error.message))
+test('in-app WebView shows copy-link banner and fits one viewport', async ({ browser }) => {
+	const viewports = [
+		{ width: 393, height: 852 },
+		{ width: 375, height: 667 }
+	]
 
-	await page.goto(`${BASE}/from/youtube.com`)
-	await expect(page.getByText('Open this page in your browser to install youtube.com')).toBeVisible()
-	await page.getByRole('button', { name: 'Copy link' }).click()
-	await expect(page.getByText('Link copied to clipboard')).toBeVisible()
-	expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
-	await expect(page.getByRole('tab', { name: 'iOS / iPadOS' })).toHaveAttribute('aria-selected', 'true')
-	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-	expect(errors).toEqual([])
+	for (const viewport of viewports) {
+		const context = await browser.newContext({
+			userAgent: INSTAGRAM_IOS,
+			viewport,
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		await stubExternal(page)
+		await stubClipboard(page)
+		await installClsObserver(page)
+		/** @type {string[]} */
+		const errors = []
+		page.on('pageerror', (error) => errors.push(error.message))
 
-	await context.close()
+		await page.goto(`${BASE}/from/youtube.com`)
+		await expect(page.getByText('Open this page in your browser to install youtube.com')).toBeVisible()
+		await page.getByRole('button', { name: 'Copy link' }).click()
+		await expect(page.getByText('Link copied to clipboard')).toBeVisible()
+		expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
+		await expect(page.getByRole('tab', { name: 'iOS / iPadOS' })).toHaveAttribute('aria-selected', 'true')
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+		await assertSingleViewportFit(page, {
+			minStepFontPx: 14,
+			expectedRatio: 1024 / 715,
+			lastSelector: 'footer',
+			footerSelector: 'main > section:last-of-type'
+		})
+		expect(errors).toEqual([])
+
+		await context.close()
+	}
 })
 
 const GUIDE_TABS = [
@@ -500,15 +514,16 @@ const GUIDE_TABS = [
  * Assert that the rendered page fits within a single viewport without vertical or
  * horizontal overflow, keeps step text legible, and preserves preview proportions.
  * @param {import('@playwright/test').Page} page
- * @param {{ minStepFontPx: number, expectedRatio: number, lastSelector: string }} opts
+ * @param {{ minStepFontPx: number, expectedRatio: number, lastSelector: string, footerSelector?: string }} opts
  */
-async function assertSingleViewportFit(page, { minStepFontPx, expectedRatio, lastSelector }) {
+async function assertSingleViewportFit(page, { minStepFontPx, expectedRatio, lastSelector, footerSelector }) {
 	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
 
 	const metrics = await page.evaluate(
-		({ lastSelector }) => {
+		({ lastSelector, footerSelector }) => {
 			const doc = document.documentElement
 			const lastEl = document.querySelector(lastSelector)
+			const footerEl = footerSelector ? document.querySelector(footerSelector) : null
 			const lastStep = document.querySelector('ol li:last-child')
 			const figure = document.querySelector('figure')
 			const stepItems = Array.from(document.querySelectorAll('ol li'))
@@ -524,15 +539,17 @@ async function assertSingleViewportFit(page, { minStepFontPx, expectedRatio, las
 				scrollWidth: doc.scrollWidth,
 				scrollHeight: doc.scrollHeight,
 				lastBottom: lastEl ? lastEl.getBoundingClientRect().bottom : Infinity,
+				footerBottom: footerEl ? footerEl.getBoundingClientRect().bottom : null,
 				lastStepBottom: lastStep ? lastStep.getBoundingClientRect().bottom : Infinity,
 				figureWidth: figRect ? figRect.width : 0,
 				figureHeight: figRect ? figRect.height : 0,
+				figureTop: figRect ? figRect.top : Infinity,
 				figureBottom: figRect ? figRect.bottom : Infinity,
 				minFontPx,
 				cls: /** @type {any} */ (window).__cls ?? 0
 			}
 		},
-		{ lastSelector }
+		{ lastSelector, footerSelector }
 	)
 
 	expect(
@@ -544,12 +561,73 @@ async function assertSingleViewportFit(page, { minStepFontPx, expectedRatio, las
 		`scrollWidth ${metrics.scrollWidth} > innerWidth ${metrics.innerWidth}`
 	).toBeLessThanOrEqual(metrics.innerWidth)
 	expect(metrics.lastBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
+	if (footerSelector) {
+		expect(metrics.footerBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
+	}
 	expect(metrics.lastStepBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
 	expect(metrics.figureWidth).toBeGreaterThan(80)
 	expect(metrics.figureHeight).toBeGreaterThan(80)
+	expect(metrics.figureTop).toBeGreaterThanOrEqual(-0.5)
 	expect(metrics.figureBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
 	expect(metrics.minFontPx).toBeGreaterThanOrEqual(minStepFontPx)
 	expect(metrics.figureWidth / metrics.figureHeight).toBeCloseTo(expectedRatio, 1)
+	expect(metrics.cls).toBeLessThan(0.05)
+}
+
+/**
+ * Assert the compact embed fallback below the 360px minimum iframe height:
+ * steps and hint stay visible while the preview hides first.
+ * @param {import('@playwright/test').Page} page
+ * @param {{ minStepFontPx: number, expectHint: boolean }} opts
+ */
+async function assertCompactEmbedWithoutPreview(page, { minStepFontPx, expectHint }) {
+	const metrics = await page.evaluate(() => {
+		const doc = document.documentElement
+		const steps = Array.from(document.querySelectorAll('ol li'))
+		const hint = document.querySelector('ol button')
+		const stage = document.querySelector('.preview-stage')
+		const figure = document.querySelector('figure')
+		const stepRects = steps.map((el) => el.getBoundingClientRect())
+		const hintRect = hint ? hint.getBoundingClientRect() : null
+		const stepFonts = steps.map((el) => parseFloat(getComputedStyle(el).fontSize))
+		const hintFont = hint ? parseFloat(getComputedStyle(hint).fontSize) : null
+		return {
+			innerWidth: window.innerWidth,
+			innerHeight: window.innerHeight,
+			scrollWidth: doc.scrollWidth,
+			scrollHeight: doc.scrollHeight,
+			stepTexts: steps.map((el) => el.textContent ?? ''),
+			stepTop: Math.min(...stepRects.map((rect) => rect.top)),
+			stepBottom: Math.max(...stepRects.map((rect) => rect.bottom)),
+			hintVisible: hintRect
+				? hintRect.width > 0 && hintRect.height > 0 && hintRect.bottom <= window.innerHeight + 0.5
+				: false,
+			hintText: hint?.textContent ?? '',
+			minFontPx: Math.min(...stepFonts, ...(hintFont === null ? [] : [hintFont])),
+			stageHidden: !stage || getComputedStyle(stage).display === 'none',
+			figureVisible: Boolean(figure && figure.getBoundingClientRect().width > 0),
+			cls: /** @type {any} */ (window).__cls ?? 0
+		}
+	})
+
+	expect(
+		metrics.scrollHeight,
+		`scrollHeight ${metrics.scrollHeight} > innerHeight ${metrics.innerHeight}`
+	).toBeLessThanOrEqual(metrics.innerHeight)
+	expect(
+		metrics.scrollWidth,
+		`scrollWidth ${metrics.scrollWidth} > innerWidth ${metrics.innerWidth}`
+	).toBeLessThanOrEqual(metrics.innerWidth)
+	expect(metrics.stepTop).toBeGreaterThanOrEqual(-0.5)
+	expect(metrics.stepBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
+	expect(metrics.stepTexts).toHaveLength(3)
+	expect(metrics.minFontPx).toBeGreaterThanOrEqual(minStepFontPx)
+	expect(metrics.stageHidden).toBe(true)
+	expect(metrics.figureVisible).toBe(false)
+	if (expectHint) {
+		expect(metrics.hintVisible).toBe(true)
+		expect(metrics.hintText).toContain('Add to Home Screen')
+	}
 	expect(metrics.cls).toBeLessThan(0.05)
 }
 
@@ -557,8 +635,10 @@ test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, an
 	browser
 }) => {
 	const viewports = [
+		{ width: 600, height: 300 },
+		{ width: 480, height: 360 },
+		{ width: 375, height: 320 },
 		{ width: 375, height: 667 },
-		{ width: 393, height: 700 },
 		{ width: 640, height: 560 },
 		{ width: 800, height: 600 },
 		{ width: 1280, height: 720 }
@@ -579,11 +659,20 @@ test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, an
 			const response = await page.goto(`${BASE}/from/r34.app/embed`)
 			expect(response?.status()).toBe(200)
 			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
-			await assertSingleViewportFit(page, {
-				minStepFontPx: 13,
-				expectedRatio: tab.expectedRatio,
-				lastSelector: 'ol li:last-child'
-			})
+			expect(await page.locator('h3').allTextContents()).toEqual(['Step 1', 'Step 2', 'Done! ✨'])
+
+			if (viewport.height >= 360) {
+				await assertSingleViewportFit(page, {
+					minStepFontPx: 13,
+					expectedRatio: tab.expectedRatio,
+					lastSelector: 'ol li:last-child'
+				})
+			} else {
+				await assertCompactEmbedWithoutPreview(page, {
+					minStepFontPx: 13,
+					expectHint: tab.name === 'Android'
+				})
+			}
 
 			if (viewport.width === 640 && tab.name === 'Android') {
 				for (const target of GUIDE_TABS.slice(1)) {
@@ -604,6 +693,9 @@ test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, an
 
 test('/from/youtube.com fits cleanly in one viewport on mobile and desktop across all tabs', async ({ browser }) => {
 	const viewports = [
+		{ width: 320, height: 568 },
+		{ width: 360, height: 640 },
+		{ width: 375, height: 667 },
 		{ width: 393, height: 852 },
 		{ width: 1280, height: 720 },
 		{ width: 1280, height: 800 }
@@ -627,7 +719,8 @@ test('/from/youtube.com fits cleanly in one viewport on mobile and desktop acros
 			await assertSingleViewportFit(page, {
 				minStepFontPx: 14,
 				expectedRatio: tab.expectedRatio,
-				lastSelector: 'footer'
+				lastSelector: 'footer',
+				footerSelector: 'main > section:last-of-type'
 			})
 
 			await context.close()

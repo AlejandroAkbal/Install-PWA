@@ -16,8 +16,6 @@
 	export let alt
 	/** @type {string} */
 	export let domain = ''
-	/** @type {'full' | 'embed'} */
-	export let variant = 'full'
 
 	/** @type {'loading' | 'loaded' | 'error'} */
 	let status = 'loading'
@@ -56,10 +54,7 @@
 	$: topOffset = `${(cutoutMarginTop / height) * 100}%`
 </script>
 
-<div
-	class="preview-stage flex w-full items-center justify-center"
-	class:is-embed={variant === 'embed'}
->
+<div class="preview-stage flex h-full min-h-0 w-full items-center justify-center self-stretch">
 	{#if ready}
 		{#key `${width}x${height}`}
 			<figure
@@ -121,29 +116,24 @@
 </div>
 
 <style>
+	/*
+	 * The preview fills whatever vertical space the surrounding flex/grid layout
+	 * leaves for it, and the frame derives its width from the container's height
+	 * and width through container query units so it never crops or overflows.
+	 */
 	.preview-stage {
-		--preview-stage-height: clamp(180px, calc(100vh - 565px), 290px);
-		height: var(--preview-stage-height);
-	}
-
-	.preview-stage.is-embed {
-		--preview-stage-height: clamp(160px, calc(100vh - 350px), 320px);
+		container-type: size;
 	}
 
 	.preview-frame {
-		width: min(100%, calc(var(--preview-stage-height) * var(--preview-ratio-number)));
+		width: min(100cqw, calc(100cqh * var(--preview-ratio-number)));
 		max-height: 100%;
 	}
 
-	@media (min-width: 640px) {
-		.preview-stage.is-embed {
-			--preview-stage-height: clamp(220px, calc(100vh - 160px), 440px);
-		}
-	}
-
-	@media (min-width: 768px) {
-		.preview-stage:not(.is-embed) {
-			--preview-stage-height: clamp(240px, calc(100vh - 360px), 440px);
+	/* Below the 360px minimum supported iframe height, hide the preview first and keep the steps. */
+	@media (max-height: 359px) {
+		.preview-stage {
+			display: none;
 		}
 	}
 </style>

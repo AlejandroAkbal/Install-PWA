@@ -76,10 +76,10 @@
 	{/if}
 </svelte:head>
 
-<div class={isGuidePage ? 'via-base-0 flex min-h-screen flex-col bg-gradient-to-b from-base-100' : ''}>
+<div class={isGuidePage ? 'guide-shell via-base-0 flex flex-col bg-gradient-to-b from-base-100' : ''}>
 	<header class="relative shrink-0">
 		<!-- Desktop menu -->
-		<div class={isGuidePage ? 'bg-base-100 py-2.5 md:py-3' : 'bg-base-100 py-6'}>
+		<div class={isGuidePage ? 'bg-base-100 py-1 md:py-1.5' : 'bg-base-100 py-6'}>
 			<nav
 				aria-label="Global"
 				class="relative mx-auto flex max-w-7xl items-center justify-between px-6"
@@ -92,7 +92,7 @@
 								height="193"
 								width="512"
 								alt="Logo"
-								class={isGuidePage ? 'h-7 w-auto' : 'h-8 w-auto sm:h-10'}
+								class={isGuidePage ? 'h-5 w-auto md:h-7' : 'h-8 w-auto sm:h-10'}
 								src="/favicon.svg"
 							/>
 						</a>
@@ -196,7 +196,7 @@
 	</header>
 
 	{#if isGuidePage}
-		<div class="flex flex-1 flex-col justify-center">
+		<div class="flex min-h-0 flex-1 flex-col justify-center">
 			<slot />
 		</div>
 	{:else}
@@ -219,7 +219,7 @@
 	<footer class="shrink-0 bg-base-200">
 		<div
 			class={isGuidePage
-				? 'mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-5 gap-y-1 px-6 py-2.5'
+				? 'mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-5 gap-y-1 px-4 py-1 md:px-6 md:py-2'
 				: 'mx-auto max-w-7xl overflow-hidden px-6 py-14 lg:px-8'}
 		>
 			<!-- TODO: Links -->
@@ -283,3 +283,10 @@
 		</div>
 	</footer>
 </div>
+
+<style>
+	.guide-shell {
+		height: 100vh;
+		height: 100dvh;
+	}
+</style>

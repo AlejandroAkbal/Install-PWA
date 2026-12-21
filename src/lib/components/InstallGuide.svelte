@@ -28,28 +28,30 @@
 	$: isEmbed = mode === 'embed'
 	$: stepOffset = isEmbed ? 0 : 1
 	$: stepRowClass = isEmbed
-		? 'grid grid-cols-[4.5rem_1fr] items-baseline gap-x-2 sm:block'
-		: 'grid grid-cols-[4.75rem_1fr] items-baseline gap-x-2 md:block'
+		? 'grid grid-cols-[3.25rem_1fr] items-baseline gap-x-1.5 sm:block'
+		: 'grid grid-cols-[3.25rem_1fr] items-baseline gap-x-2 md:block'
 	$: stepHeadingClass = isEmbed
-		? 'text-sm font-semibold sm:mb-0.5 sm:text-base'
+		? 'text-[13px] font-semibold sm:mb-0.5 sm:text-sm'
 		: 'text-sm font-semibold md:mb-0.5 md:text-base'
 
 	/**
 	 * @param {{ selected: boolean }} state
 	 */
 	function tabClass({ selected }) {
-		return selected ? 'tab tab-active h-8 min-h-0 px-3 text-sm' : 'tab h-8 min-h-0 px-3 text-sm'
+		return selected
+			? 'tab tab-active h-7 min-h-0 px-2.5 text-xs sm:h-8 sm:px-3 sm:text-sm'
+			: 'tab h-7 min-h-0 px-2.5 text-xs sm:h-8 sm:px-3 sm:text-sm'
 	}
 </script>
 
 <TabGroup
 	class={isEmbed
-		? 'mt-2.5 flex w-full flex-col items-center gap-3 sm:mt-3 sm:gap-4'
-		: 'mt-2.5 flex w-full flex-col items-center gap-3 md:mt-3 md:gap-4'}
+		? 'mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1 sm:mt-2 sm:gap-2.5'
+		: 'mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1 md:mt-2 md:gap-3'}
 	defaultIndex={selectedTab}
 	on:change={(e) => (selectedTab = e.detail)}
 >
-	<TabList class="tabs-boxed tabs max-w-fit p-1">
+	<TabList class="tabs-boxed tabs max-w-fit shrink-0 p-0 sm:p-0.5 md:p-1">
 		{#each TAB_LABELS as label}
 			<Tab class={tabClass}>{label}</Tab>
 		{/each}
@@ -57,8 +59,8 @@
 
 	<div
 		class={isEmbed
-			? 'grid w-full max-w-4xl grid-cols-1 items-center gap-3 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] sm:items-start sm:gap-6'
-			: 'grid w-full max-w-5xl grid-cols-1 items-center gap-3 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:items-start md:gap-8'}
+			? 'grid min-h-0 w-full max-w-4xl flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] items-center gap-1 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] sm:grid-rows-[minmax(0,1fr)] sm:gap-4'
+			: 'grid min-h-0 w-full max-w-5xl flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] items-center gap-1 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-8'}
 	>
 		<DevicePreview
 			src={selectedDevice.capture}
@@ -68,17 +70,16 @@
 			height={selectedDevice.height}
 			alt={`Capture of ${domain} on ${selectedDevice.name}`}
 			{domain}
-			variant={mode}
 		/>
 
 		<section
 			aria-label="Installation steps"
-			class={isEmbed ? 'sm:pt-3' : 'md:pt-4'}
+			class="min-w-0 self-center"
 		>
 			<ol
 				class={isEmbed
-					? 'space-y-2 text-sm leading-snug sm:space-y-3.5 sm:text-base'
-					: 'space-y-2 text-sm leading-snug md:space-y-4 md:text-base'}
+					? 'space-y-1 text-[13px] leading-[1.3] sm:space-y-2.5 sm:text-sm sm:leading-snug'
+					: 'space-y-1 text-sm leading-[1.3] md:space-y-4 md:text-base md:leading-snug'}
 			>
 				{#if !isEmbed}
 					<li class={stepRowClass}>
@@ -137,7 +138,7 @@
 							Click <kbd class="kbd kbd-sm">Install App</kbd>
 
 							<div
-								class="tooltip tooltip-top tooltip-primary mt-1 block w-fit text-left"
+								class="hint-tooltip tooltip tooltip-top tooltip-primary mt-0.5 block w-fit text-left"
 								data-tip="Try again later! Or just continue, it will still work"
 							>
 								<button
@@ -176,3 +177,10 @@
 		</section>
 	</div>
 </TabGroup>
+
+<style>
+	/* Keep the hint's tooltip inside narrow mobile viewports without changing the button. */
+	.hint-tooltip:before {
+		max-width: min(14rem, calc(100vw - 5.5rem));
+	}
+</style>
