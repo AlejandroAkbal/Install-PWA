@@ -79,7 +79,7 @@
 <div class={isGuidePage ? 'guide-shell via-base-0 flex flex-col bg-gradient-to-b from-base-100' : ''}>
 	<header class="relative shrink-0">
 		<!-- Desktop menu -->
-		<div class={isGuidePage ? 'bg-base-100 py-1 md:py-1.5' : 'bg-base-100 py-6'}>
+		<div class={isGuidePage ? 'guide-header-bar bg-base-100 py-1 md:py-1.5' : 'bg-base-100 py-6'}>
 			<nav
 				aria-label="Global"
 				class="relative mx-auto flex max-w-7xl items-center justify-between px-6"
@@ -92,7 +92,7 @@
 								height="193"
 								width="512"
 								alt="Logo"
-								class={isGuidePage ? 'h-5 w-auto md:h-7' : 'h-8 w-auto sm:h-10'}
+								class={isGuidePage ? 'guide-logo h-5 w-auto md:h-7' : 'h-8 w-auto sm:h-10'}
 								src="/favicon.svg"
 							/>
 						</a>
@@ -219,7 +219,7 @@
 	<footer class="shrink-0 bg-base-200">
 		<div
 			class={isGuidePage
-				? 'mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-5 gap-y-1 px-4 py-1 md:px-6 md:py-2'
+				? 'guide-footer-bar mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-5 gap-y-1 px-4 py-1 md:px-6 md:py-2'
 				: 'mx-auto max-w-7xl overflow-hidden px-6 py-14 lg:px-8'}
 		>
 			<!-- TODO: Links -->
@@ -286,7 +286,33 @@
 
 <style>
 	.guide-shell {
-		height: 100vh;
-		height: 100dvh;
+		min-height: 100vh;
+		min-height: 100dvh;
+	}
+
+	@media (max-height: 480px) {
+		.guide-header-bar {
+			padding-top: 0.125rem;
+			padding-bottom: 0.125rem;
+		}
+
+		.guide-logo {
+			height: 1.125rem;
+		}
+
+		.guide-footer-bar {
+			padding-top: 0.125rem;
+			padding-bottom: 0.125rem;
+		}
+	}
+
+	@media (max-height: 359px) {
+		.guide-logo {
+			height: 1rem;
+		}
+
+		.guide-footer-bar p {
+			line-height: 1rem;
+		}
 	}
 </style>

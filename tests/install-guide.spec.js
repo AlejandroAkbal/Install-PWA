@@ -375,6 +375,63 @@ test('Android Chrome without JS still renders Android guidance and preview', asy
 	await context.close()
 })
 
+test('no-JS aborted screenshot shows clean CSS fallback without broken icon or clipped alt text', async ({
+	browser
+}) => {
+	const cases = [
+		{ url: `${BASE}/from/youtube.com`, viewport: { width: 390, height: 844 } },
+		{ url: `${BASE}/from/youtube.com/embed`, viewport: { width: 600, height: 300 } }
+	]
+
+	for (const { url, viewport } of cases) {
+		const context = await browser.newContext({
+			userAgent: ANDROID_CHROME,
+			viewport,
+			isMobile: viewport.width < 600,
+			hasTouch: viewport.width < 600,
+			javaScriptEnabled: false
+		})
+		const page = await context.newPage()
+		await stubExternal(page, 'abort')
+
+		const response = await page.goto(url)
+		expect(response?.status()).toBe(200)
+
+		const fallback = await page
+			.locator('figure img.preview-capture')
+			.first()
+			.evaluate((element) => {
+				const img = /** @type {HTMLImageElement} */ (element)
+				const figure = img.closest('figure')
+				const figRect = figure?.getBoundingClientRect()
+				const imgStyle = getComputedStyle(img)
+				const before = getComputedStyle(img, '::before')
+				return {
+					complete: img.complete,
+					naturalWidth: img.naturalWidth,
+					imgColor: imgStyle.color,
+					beforeContent: before.content,
+					beforeWidth: parseFloat(before.width),
+					beforeHeight: parseFloat(before.height),
+					beforeZIndex: parseInt(before.zIndex, 10),
+					figureWidth: figRect ? figRect.width : 0,
+					figureHeight: figRect ? figRect.height : 0
+				}
+			})
+
+		expect(fallback.complete).toBe(true)
+		expect(fallback.naturalWidth).toBe(0)
+		expect(fallback.imgColor).toBe('rgba(0, 0, 0, 0)')
+		expect(fallback.beforeContent).toContain('Preview unavailable')
+		expect(fallback.beforeContent).toContain('youtube.com')
+		expect(fallback.beforeWidth).toBeGreaterThanOrEqual(fallback.figureWidth - 2)
+		expect(fallback.beforeHeight).toBeGreaterThan(0)
+		expect(fallback.beforeZIndex).toBeGreaterThanOrEqual(10)
+
+		await context.close()
+	}
+})
+
 test('Android Chrome hydrated gets Android instructions and low CLS', async ({ browser }) => {
 	const context = await browser.newContext({
 		userAgent: ANDROID_CHROME,
@@ -611,6 +668,78 @@ async function countRenderedLines(page, selector) {
 }
 
 /**
+ * Assert vertical bounding boxes of major page bands do not overlap:
+ * header, optional banner, title section, tablist, preview/steps/Done,
+ * optional guide footer, and optional site footer.
+ * @param {import('@playwright/test').Page} page
+ * @param {{ sideBySide?: boolean }} [opts]
+ */
+async function assertNoVerticalCollisions(page, { sideBySide = false } = {}) {
+	const check = await page.evaluate(
+		({ sideBySide }) => {
+			/** @param {Element | null} el */
+			const box = (el) => {
+				if (!el) return null
+				const r = el.getBoundingClientRect()
+				if (r.width <= 0 || r.height <= 0) return null
+				return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }
+			}
+
+			const header = box(document.querySelector('header'))
+			const banner = box(document.querySelector('.alert-warning'))
+			const title = box(document.querySelector('main > section:first-of-type'))
+			const tabs = box(document.querySelector('[role="tablist"]'))
+			const figure = box(document.querySelector('figure'))
+			const stepsSection = box(document.querySelector('section[aria-label="Installation steps"]'))
+			const stepItems = Array.from(document.querySelectorAll('ol li')).map(box).filter(Boolean)
+			const firstStep = stepItems[0] ?? null
+			const lastStep = stepItems[stepItems.length - 1] ?? null
+			const guideFooter = box(document.querySelector('section.guide-footer'))
+			const pageFooter = box(document.querySelector('footer'))
+
+			/** @type {Array<{ pair: string, overlap: number }>} */
+			const pairs = []
+			/**
+			 * @param {string} pair
+			 * @param {{ bottom: number } | null} upper
+			 * @param {{ top: number } | null} lower
+			 */
+			const checkPair = (pair, upper, lower) => {
+				if (!upper || !lower) return
+				const overlap = upper.bottom - lower.top
+				if (overlap > 1) pairs.push({ pair, overlap: Number(overlap.toFixed(2)) })
+			}
+
+			checkPair('header->banner', header, banner)
+			checkPair('header->title', header, title)
+			checkPair('banner->title', banner, title)
+			checkPair('title->tabs', title, tabs)
+			checkPair('tabs->steps', tabs, stepsSection)
+			checkPair('tabs->firstStep', tabs, firstStep)
+			if (figure) {
+				checkPair('tabs->figure', tabs, figure)
+				if (!sideBySide) {
+					checkPair('figure->steps', figure, stepsSection)
+					checkPair('figure->firstStep', figure, firstStep)
+				}
+				checkPair('figure->guideFooter', figure, guideFooter)
+				checkPair('figure->pageFooter', figure, pageFooter)
+			}
+			checkPair('steps->guideFooter', stepsSection, guideFooter)
+			checkPair('lastStep->guideFooter', lastStep, guideFooter)
+			checkPair('steps->pageFooter', stepsSection, pageFooter)
+			checkPair('lastStep->pageFooter', lastStep, pageFooter)
+			checkPair('guideFooter->pageFooter', guideFooter, pageFooter)
+
+			return { collisions: pairs }
+		},
+		{ sideBySide }
+	)
+
+	expect(check.collisions, `Vertical collisions: ${JSON.stringify(check.collisions)}`).toEqual([])
+}
+
+/**
  * Assert that the rendered page fits within a single viewport without vertical or
  * horizontal overflow, keeps step text legible, and preserves preview proportions.
  * @param {import('@playwright/test').Page} page
@@ -735,6 +864,7 @@ async function assertSingleViewportFit(
 		metrics.deviceHeight > metrics.figureHeight + 0.5 && Math.abs(metrics.deviceWidth - metrics.figureWidth) <= 0.5
 	expect(frameMatchesRatio || croppedFullWidth, `frame ratio ${frameRatio}`).toBe(true)
 	expect(metrics.cls).toBeLessThan(0.05)
+	await assertNoVerticalCollisions(page, { sideBySide })
 }
 
 /**
@@ -784,6 +914,7 @@ async function assertCompactEmbedWithoutPreview(page, { minStepFontPx, expectHin
 	expect(metrics.stepTop).toBeGreaterThanOrEqual(-0.5)
 	expect(metrics.stepBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
 	expect(metrics.stepTexts).toHaveLength(3)
+	expect(await countRenderedLines(page, 'h1')).toBe(1)
 	expect(await countRenderedLines(page, 'ol li:last-child h3')).toBe(1)
 	expect(metrics.minFontPx).toBeGreaterThanOrEqual(minStepFontPx)
 	expect(metrics.stageHidden).toBe(true)
@@ -793,15 +924,16 @@ async function assertCompactEmbedWithoutPreview(page, { minStepFontPx, expectHin
 		expect(metrics.hintText).toContain('Add to Home Screen')
 	}
 	expect(metrics.cls).toBeLessThan(0.05)
+	await assertNoVerticalCollisions(page)
 }
 
 /**
- * Assert a short, narrow full guide without preview keeps the WebView banner,
- * tabs, steps, and footer visible inside one viewport.
+ * Assert a short full guide without preview keeps the header, optional WebView
+ * banner, tabs, steps, and footer visible inside one viewport without overlap.
  * @param {import('@playwright/test').Page} page
- * @param {{ minStepFontPx: number }} opts
+ * @param {{ minStepFontPx: number, expectBanner?: boolean }} opts
  */
-async function assertCompactGuideWithoutPreview(page, { minStepFontPx }) {
+async function assertCompactGuideWithoutPreview(page, { minStepFontPx, expectBanner = true }) {
 	const metrics = await page.evaluate(() => {
 		const doc = document.documentElement
 		const steps = Array.from(document.querySelectorAll('ol li'))
@@ -810,6 +942,7 @@ async function assertCompactGuideWithoutPreview(page, { minStepFontPx }) {
 		const banner = document.querySelector('.alert-warning')
 		const tabs = document.querySelector('[role="tablist"]')
 		const footer = document.querySelector('footer')
+		const guideFooter = document.querySelector('section.guide-footer')
 		const stepRects = steps.map((el) => el.getBoundingClientRect())
 		const stepFonts = steps.map((el) => parseFloat(getComputedStyle(el).fontSize))
 		/** @param {Element | null} el */
@@ -838,6 +971,7 @@ async function assertCompactGuideWithoutPreview(page, { minStepFontPx }) {
 			figureVisible: Boolean(figure && figure.getBoundingClientRect().width > 0),
 			bannerVisible: visibleInViewport(banner),
 			tabsVisible: visibleInViewport(tabs),
+			guideFooterVisible: visibleInViewport(guideFooter),
 			footerVisible: visibleInViewport(footer),
 			cls: /** @type {any} */ (window).__cls ?? 0
 		}
@@ -857,12 +991,14 @@ async function assertCompactGuideWithoutPreview(page, { minStepFontPx }) {
 	expect(metrics.minFontPx).toBeGreaterThanOrEqual(minStepFontPx)
 	expect(metrics.stageHidden).toBe(true)
 	expect(metrics.figureVisible).toBe(false)
-	expect(metrics.bannerVisible).toBe(true)
+	if (expectBanner) expect(metrics.bannerVisible).toBe(true)
 	expect(metrics.tabsVisible).toBe(true)
+	expect(metrics.guideFooterVisible).toBe(true)
 	expect(metrics.footerVisible).toBe(true)
 	expect(await countRenderedLines(page, 'ol li:last-child h3')).toBe(1)
 	expect(await countRenderedLines(page, 'ol a')).toBe(1)
 	expect(metrics.cls).toBeLessThan(0.05)
+	await assertNoVerticalCollisions(page)
 }
 
 test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, and desktop sizes', async ({
@@ -871,6 +1007,9 @@ test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, an
 	const viewports = [
 		{ width: 600, height: 300 },
 		{ width: 480, height: 360 },
+		{ width: 480, height: 250 },
+		{ width: 480, height: 180 },
+		{ width: 600, height: 180 },
 		{ width: 375, height: 320 },
 		{ width: 300, height: 180 },
 		{ width: 375, height: 667 },
@@ -896,7 +1035,7 @@ test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, an
 			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
 			expect(await page.locator('h3').allTextContents()).toEqual(['Step 1', 'Step 2', 'Done! ✨'])
 
-			const hidesPreview = viewport.width <= 479 && viewport.height <= 520
+			const hidesPreview = viewport.height <= 299 || (viewport.width <= 479 && viewport.height <= 520)
 			if (hidesPreview) {
 				await assertCompactEmbedWithoutPreview(page, {
 					minStepFontPx: 13,
@@ -929,6 +1068,37 @@ test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, an
 					})
 				}
 			}
+
+			await context.close()
+		}
+	}
+})
+
+test('compact 300x180 embeds truncate long domains without overflow or collisions', async ({ browser }) => {
+	const domains = ['store.steampowered.com', 'accounts.google.com', 'a-very-long-domain-name-for-testing.example.com']
+
+	for (const domain of domains) {
+		for (const tab of GUIDE_TABS) {
+			const context = await browser.newContext({
+				userAgent: tab.ua,
+				viewport: { width: 300, height: 180 },
+				isMobile: true,
+				hasTouch: true
+			})
+			const page = await context.newPage()
+			await stubExternal(page)
+			await installClsObserver(page)
+
+			const response = await page.goto(`${BASE}/from/${domain}/embed`)
+			expect(response?.status()).toBe(200)
+			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
+			await expect(page.locator('h1 output')).toHaveAttribute('title', domain)
+			await expect(page.locator('ol li:last-child code')).toHaveAttribute('title', domain)
+
+			await assertCompactEmbedWithoutPreview(page, {
+				minStepFontPx: 13,
+				expectHint: tab.name === 'Android'
+			})
 
 			await context.close()
 		}
@@ -979,13 +1149,23 @@ test('/from/youtube.com fits cleanly in one viewport on mobile and desktop acros
 	}
 })
 
-test('/from/youtube.com fits landscape phones with a usable side-by-side preview', async ({ browser }) => {
-	const viewports = [
+test('/from/youtube.com fits landscape phones and short landscape viewports without overlap', async ({ browser }) => {
+	const sideBySideViewports = [
 		{ width: 667, height: 375 },
 		{ width: 844, height: 390 }
 	]
+	const shortLandscapeViewports = [
+		{ width: 480, height: 320 },
+		{ width: 568, height: 320 },
+		{ width: 600, height: 320 },
+		{ width: 667, height: 320 },
+		{ width: 667, height: 340 },
+		{ width: 800, height: 300 },
+		{ width: 800, height: 320 },
+		{ width: 800, height: 340 }
+	]
 
-	for (const viewport of viewports) {
+	for (const viewport of sideBySideViewports) {
 		for (const tab of GUIDE_TABS) {
 			const context = await browser.newContext({
 				userAgent: tab.ua,
@@ -1009,13 +1189,30 @@ test('/from/youtube.com fits landscape phones with a usable side-by-side preview
 				minFigureHeight: 120,
 				sideBySide: true
 			})
-			const stepsClearFooter = await page.evaluate(() => {
-				const steps = document.querySelector('section[aria-label="Installation steps"]')
-				const footer = document.querySelector('main > section:last-of-type')
-				if (!steps || !footer) return false
-				return steps.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top + 0.5
+
+			await context.close()
+		}
+	}
+
+	for (const viewport of shortLandscapeViewports) {
+		for (const tab of GUIDE_TABS) {
+			const context = await browser.newContext({
+				userAgent: tab.ua,
+				viewport,
+				isMobile: true,
+				hasTouch: true
 			})
-			expect(stepsClearFooter).toBe(true)
+			const page = await context.newPage()
+			await stubExternal(page)
+			await installClsObserver(page)
+
+			const response = await page.goto(`${BASE}/from/youtube.com`)
+			expect(response?.status()).toBe(200)
+			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
+			await assertCompactGuideWithoutPreview(page, {
+				minStepFontPx: 14,
+				expectBanner: false
+			})
 
 			await context.close()
 		}

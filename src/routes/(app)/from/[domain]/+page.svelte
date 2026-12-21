@@ -193,7 +193,7 @@
 
 		<p
 			aria-live="polite"
-			class="min-h-[1rem] text-xs leading-4 text-base-content/80 md:text-sm"
+			class="guide-footer-feedback min-h-[1rem] text-xs leading-4 text-base-content/80 md:text-sm"
 			role="status"
 		>
 			{feedback}
@@ -202,16 +202,11 @@
 </main>
 
 <style>
-	/* Landscape phones: trade outer padding for preview height so the guide fits in one viewport. */
-	@media (orientation: landscape) and (min-width: 600px) and (max-height: 480px) {
+	/* Short viewports: trade outer padding and chrome height for content fit without overlap. */
+	@media (max-height: 480px) {
 		.guide-main {
 			padding-top: 0.125rem;
 			padding-bottom: 0.125rem;
-		}
-
-		.guide-footer {
-			margin-top: 0.125rem;
-			padding-top: 0.125rem;
 		}
 
 		.guide-head {
@@ -219,18 +214,48 @@
 		}
 
 		.guide-head img {
-			height: 1.25rem;
-			width: 1.25rem;
+			height: 1.125rem;
+			width: 1.125rem;
 		}
 
 		.guide-head h1 {
-			font-size: 1.125rem;
-			line-height: 1.375rem;
+			font-size: 1rem;
+			line-height: 1.25rem;
 		}
 
 		.guide-head h2 {
 			font-size: 0.75rem;
-			line-height: 1.1;
+			line-height: 1.15;
+		}
+
+		.guide-footer {
+			margin-top: 0.125rem;
+			padding-top: 0.125rem;
+			gap: 0;
+		}
+
+		.guide-footer button {
+			height: 1.625rem;
+			padding-left: 0.5rem;
+			padding-right: 0.5rem;
+			font-size: 0.75rem;
+		}
+
+		.guide-footer-feedback {
+			min-height: 0;
+		}
+	}
+
+	@media (max-height: 359px) {
+		.guide-head h2 {
+			max-width: 100%;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+
+		.guide-footer button {
+			height: 1.5rem;
 		}
 	}
 </style>

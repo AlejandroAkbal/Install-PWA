@@ -51,7 +51,11 @@
 	})
 
 	$: ratio = width / height
-	$: topOffset = `${(cutoutMarginTop / height) * 100}%`
+	// Percentage margin-top resolves against container width, so cutoutMarginTop / width
+	// shifts the capture down by the exact cutout offset while keeping the <img> static so
+	// its no-JS ::before fallback positions against .preview-device and covers the full frame.
+	$: marginTop = `${(cutoutMarginTop / width) * 100}%`
+	$: fallbackText = `Preview unavailable\nYou can still install ${domain} using the steps shown.`
 </script>
 
 <div class="preview-stage flex h-full min-h-0 w-full items-center justify-center self-stretch">
@@ -83,13 +87,14 @@
 							{width}
 							{height}
 							decoding="async"
-							class="absolute inset-x-0 h-auto w-full max-w-none"
-							style={`top: ${topOffset};`}
+							data-fallback={fallbackText}
+							class="preview-capture block h-full w-full max-w-none object-cover object-top text-transparent"
+							style={`margin-top: ${marginTop};`}
 							on:error={() => (failed = true)}
 						/>
 
 						<div
-							class="pointer-events-none absolute inset-0 bg-black/45"
+							class="pointer-events-none absolute inset-0 z-[1] bg-black/45"
 							aria-hidden="true"
 						></div>
 
@@ -100,7 +105,7 @@
 							{width}
 							{height}
 							decoding="async"
-							class="pointer-events-none absolute inset-0 h-full w-full object-contain"
+							class="pointer-events-none absolute inset-0 z-[2] h-full w-full object-contain"
 						/>
 					</div>
 				{/if}
@@ -125,6 +130,29 @@
 	}
 
 	/*
+	 * Progressive-enhancement fallback when JS is disabled and the capture fails:
+	 * loaded <img> elements are replaced elements and never generate ::before, while
+	 * broken <img> elements render ::before above the overlay and cutout cleanly.
+	 */
+	.preview-capture::before {
+		content: attr(data-fallback);
+		white-space: pre-wrap;
+		position: absolute;
+		inset: 0;
+		z-index: 10;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 0.75rem;
+		text-align: center;
+		font-size: 0.875rem;
+		line-height: 1.35;
+		font-weight: 500;
+		background-color: var(--fallback-b2, oklch(var(--b2) / 1));
+		color: var(--fallback-bc, oklch(var(--bc) / 0.7));
+	}
+
+	/*
 	 * When the stage is short, a portrait phone capture would shrink into a narrow
 	 * centered thumbnail. Fill the stage width instead and crop the device around
 	 * the install menu focus so the preview stays legible and undistorted.
@@ -140,12 +168,12 @@
 			top: 50%;
 			transform: translateY(-64%);
 		}
-	}
 
-	/* Short, narrow views (including WebViews with a banner): hide the preview first and keep the steps. */
-	@media (max-width: 479px) and (max-height: 520px) {
-		.preview-stage {
-			display: none;
+		.preview-frame.portrait .preview-capture::before {
+			top: 64%;
+			bottom: auto;
+			height: calc(100cqh + 2px);
+			transform: translateY(-50%);
 		}
 	}
 </style>
