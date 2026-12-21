@@ -403,29 +403,41 @@ test('no-JS aborted screenshot shows clean CSS fallback without broken icon or c
 			.evaluate((element) => {
 				const img = /** @type {HTMLImageElement} */ (element)
 				const figure = img.closest('figure')
+				const device = img.closest('.preview-device')
 				const figRect = figure?.getBoundingClientRect()
+				const deviceRect = device?.getBoundingClientRect()
 				const imgStyle = getComputedStyle(img)
 				const before = getComputedStyle(img, '::before')
 				return {
 					complete: img.complete,
 					naturalWidth: img.naturalWidth,
+					imgPosition: imgStyle.position,
+					imgPaddingTop: imgStyle.paddingTop,
 					imgColor: imgStyle.color,
 					beforeContent: before.content,
+					beforeTop: before.top,
 					beforeWidth: parseFloat(before.width),
 					beforeHeight: parseFloat(before.height),
 					beforeZIndex: parseInt(before.zIndex, 10),
 					figureWidth: figRect ? figRect.width : 0,
-					figureHeight: figRect ? figRect.height : 0
+					figureHeight: figRect ? figRect.height : 0,
+					deviceHeight: deviceRect ? deviceRect.height : 0
 				}
 			})
 
 		expect(fallback.complete).toBe(true)
 		expect(fallback.naturalWidth).toBe(0)
+		expect(fallback.imgPosition).toBe('static')
+		expect(fallback.imgPaddingTop).toBe('0px')
 		expect(fallback.imgColor).toBe('rgba(0, 0, 0, 0)')
 		expect(fallback.beforeContent).toContain('Preview unavailable')
 		expect(fallback.beforeContent).toContain('youtube.com')
 		expect(fallback.beforeWidth).toBeGreaterThanOrEqual(fallback.figureWidth - 2)
-		expect(fallback.beforeHeight).toBeGreaterThan(0)
+		expect(fallback.beforeHeight).toBeGreaterThanOrEqual(fallback.figureHeight - 2)
+		if (viewport.height > 420) {
+			expect(fallback.beforeTop).toBe('0px')
+			expect(fallback.deviceHeight).toBeLessThanOrEqual(fallback.figureHeight + 2)
+		}
 		expect(fallback.beforeZIndex).toBeGreaterThanOrEqual(10)
 
 		await context.close()
@@ -858,7 +870,7 @@ async function assertSingleViewportFit(
 	// it exactly or crops a portrait capture at full stage width without stretching.
 	const frameRatio = metrics.figureWidth / metrics.figureHeight
 	const deviceRatio = metrics.deviceWidth / metrics.deviceHeight
-	expect(deviceRatio).toBeCloseTo(expectedRatio, 1)
+	expect(Math.abs(deviceRatio - expectedRatio)).toBeLessThan(0.02)
 	const frameMatchesRatio = Math.abs(frameRatio - expectedRatio) < 0.05
 	const croppedFullWidth =
 		metrics.deviceHeight > metrics.figureHeight + 0.5 && Math.abs(metrics.deviceWidth - metrics.figureWidth) <= 0.5

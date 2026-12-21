@@ -214,8 +214,10 @@
 		column-gap: 0.5rem;
 	}
 
-	.guide-steps .step-row {
-		grid-template-columns: 4rem minmax(0, 1fr);
+	@media (min-width: 390px) {
+		.guide-steps .step-row {
+			grid-template-columns: 4rem minmax(0, 1fr);
+		}
 	}
 
 	.domain-code {

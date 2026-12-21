@@ -77,7 +77,7 @@
 					</div>
 				{:else}
 					<div
-						class="preview-device absolute left-0 top-0 w-full"
+						class="preview-device absolute left-0 top-0 w-full overflow-hidden"
 						style={`aspect-ratio: ${width} / ${height};`}
 					>
 						<img
