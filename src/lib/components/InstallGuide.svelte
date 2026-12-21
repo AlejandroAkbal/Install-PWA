@@ -323,11 +323,12 @@
 	/*
 	 * Full-guide layout partition (zero dead zones):
 	 * - height <= 359px OR (width <= 599px and height <= 520px): hide preview, single-column steps
-	 * - width >= 600px and 360px <= height <= 520px: compact landscape side-by-side
-	 * - width >= 768px and height >= 521px: desktop side-by-side
-	 * - width <= 767px and height >= 521px: stacked preview over steps (base)
+	 * - width >= 600px and 360px <= height <= 659px: compact landscape side-by-side
+	 * - width >= 768px and height >= 660px: desktop side-by-side
+	 * - (width <= 599px and height >= 521px) OR (600px <= width <= 767px and height >= 660px):
+	 *   stacked preview over steps (base)
 	 */
-	@media (min-width: 768px) and (min-height: 521px) {
+	@media (min-width: 768px) and (min-height: 660px) {
 		.guide-grid {
 			grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
 			grid-template-rows: minmax(min-content, 1fr);
@@ -343,7 +344,7 @@
 		}
 	}
 
-	@media (min-width: 600px) and (min-height: 360px) and (max-height: 520px) {
+	@media (min-width: 600px) and (min-height: 360px) and (max-height: 659px) {
 		.guide-grid {
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 			grid-template-rows: minmax(min-content, 1fr);

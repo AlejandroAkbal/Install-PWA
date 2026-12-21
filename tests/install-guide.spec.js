@@ -1230,3 +1230,51 @@ test('/from/youtube.com fits landscape phones and short landscape viewports with
 		}
 	}
 })
+
+for (const domain of ['youtube.com', 'a-very-long-domain-name-for-testing.example.com']) {
+	test(`/from/${domain} fits compact-landscape and desktop boundary heights without overflow or collisions`, async ({
+		browser
+	}) => {
+		const viewports = [
+			{ width: 600, height: 360 },
+			{ width: 768, height: 521 },
+			{ width: 1024, height: 521 },
+			{ width: 1280, height: 540 },
+			{ width: 768, height: 600 },
+			{ width: 768, height: 660 }
+		]
+
+		for (const viewport of viewports) {
+			for (const tab of GUIDE_TABS) {
+				const context = await browser.newContext({
+					userAgent: tab.ua,
+					viewport,
+					isMobile: viewport.width < 768,
+					hasTouch: viewport.width < 768
+				})
+				const page = await context.newPage()
+				await stubExternal(page)
+				await installClsObserver(page)
+
+				const response = await page.goto(`${BASE}/from/${domain}`)
+				expect(response?.status()).toBe(200)
+				await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
+				await expect(page.locator('.guide-head h2')).toHaveAttribute('title', domain)
+				if (viewport.height <= 659) {
+					expect(await countRenderedLines(page, '.guide-head h2')).toBe(1)
+				}
+				await assertSingleViewportFit(page, {
+					minStepFontPx: 14,
+					expectedRatio: tab.expectedRatio,
+					lastSelector: 'footer',
+					footerSelector: 'main > section:last-of-type',
+					minFigureWidth: 150,
+					minFigureHeight: 120,
+					sideBySide: true
+				})
+
+				await context.close()
+			}
+		}
+	})
+}

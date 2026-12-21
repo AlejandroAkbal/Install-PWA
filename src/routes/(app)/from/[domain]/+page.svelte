@@ -111,12 +111,18 @@
 				width="32"
 			/>
 
-			<h1 class="truncate text-lg font-semibold leading-6 md:text-2xl">
+			<h1
+				class="truncate text-lg font-semibold leading-6 md:text-2xl"
+				title={domain}
+			>
 				{domain}
 			</h1>
 		</div>
 
-		<h2 class="text-xs leading-tight text-base-content/80 md:text-base">
+		<h2
+			class="text-xs leading-tight text-base-content/80 md:text-base"
+			title={domain}
+		>
 			Learn how to install the
 			<output>{domain}</output>
 			PWA on your device in 3 simple steps
@@ -246,14 +252,17 @@
 		}
 	}
 
-	@media (max-height: 359px) {
+	/* Keep the subtitle on one line across no-preview and compact-landscape heights. */
+	@media (max-height: 520px), (min-width: 600px) and (max-height: 659px) {
 		.guide-head h2 {
 			max-width: 100%;
 			overflow: hidden;
 			text-overflow: ellipsis;
 			white-space: nowrap;
 		}
+	}
 
+	@media (max-height: 359px) {
 		.guide-footer button {
 			height: 1.5rem;
 		}
