@@ -1,9 +1,8 @@
 <script>
-	import { Tab, TabGroup, TabList } from '@rgossiaux/svelte-headlessui'
 	import { onDestroy } from 'svelte'
 	import { browser } from '$app/environment'
-	import DevicePreview from '$lib/components/DevicePreview.svelte'
-	import { detectDevice, previewDevices } from '$lib/device.js'
+	import InstallGuide from '$lib/components/InstallGuide.svelte'
+	import { detectDevice } from '$lib/device.js'
 
 	/** @type {import('./$types').PageData} */
 	export let data
@@ -13,18 +12,6 @@
 	export const domainUrl = new URL(`https://${domain}`).toString()
 
 	const device = detectDevice(browser ? navigator : {})
-
-	/**
-	 * 0 - Android
-	 * 1 - iOS / iPadOS
-	 * 2 - Desktop
-	 */
-	let selectedTab = device.tab
-
-	const devices = previewDevices(domainUrl)
-
-	$: selectedDevice = devices[selectedTab]
-	$: isMacSafari = selectedTab === 2 && device.os === 'macos' && device.browser === 'safari'
 
 	let feedback = ''
 	/** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -84,190 +71,76 @@
 	}
 </script>
 
-<div class="via-base-0 bg-gradient-to-b from-base-100">
-	<main class="container mx-auto px-4 py-6 sm:px-6 lg:px-8">
-		{#if device.isWebView}
-			<div
-				class="alert alert-warning mb-6 flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center"
-				role="status"
-			>
-				<div>
-					<p class="font-semibold">Open this page in your browser to install {domain}</p>
-					<p class="text-sm">
-						You are in an in-app browser. Open the link in Safari or Chrome, or copy it and paste it there.
-						{#if bannerFeedback}
-							<span class="font-medium">{bannerFeedback}</span>
-						{/if}
-					</p>
-				</div>
-				<button
-					class="btn btn-sm"
-					type="button"
-					on:click={copyLinkFromBanner}
-				>
-					Copy link
-				</button>
+<main class="container mx-auto flex w-full flex-col items-center px-4 py-2 sm:px-6 md:py-3 lg:px-8">
+	{#if device.isWebView}
+		<div
+			class="alert alert-warning mb-3 flex w-full max-w-5xl flex-col items-start justify-between gap-2 py-2.5 sm:flex-row sm:items-center"
+			role="status"
+		>
+			<div>
+				<p class="text-sm font-semibold">Open this page in your browser to install {domain}</p>
+				<p class="text-sm">
+					You are in an in-app browser. Open the link in Safari or Chrome, or copy it and paste it there.
+					{#if bannerFeedback}
+						<span class="font-medium">{bannerFeedback}</span>
+					{/if}
+				</p>
 			</div>
-		{/if}
-
-		<!-- Head -->
-		<section>
-			<div class="grid place-items-center gap-3">
-				<img
-					alt="Favicon of '{domain}' domain"
-					src="https://www.google.com/s2/favicons?domain={domain}"
-					style="width: 48px; height: 48px;"
-				/>
-
-				<!-- Truncate text -->
-				<h1 class="truncate text-2xl font-semibold">
-					{domain}
-				</h1>
-
-				<h2 class="text-lg">
-					Learn how to install the
-					<output>{domain}</output>
-					PWA on your device in 3 simple steps
-				</h2>
-			</div>
-		</section>
-
-		<!-- Device selector & Preview -->
-		<div class="mt-6">
-			<TabGroup
-				class="grid place-items-center gap-6"
-				defaultIndex={selectedTab}
-				on:change={(e) => (selectedTab = e.detail)}
+			<button
+				class="btn btn-sm shrink-0"
+				type="button"
+				on:click={copyLinkFromBanner}
 			>
-				<TabList class="tabs-boxed tabs max-w-fit">
-					<Tab class={({ selected }) => (selected ? 'tab tab-active' : 'tab')}>Android</Tab>
-					<Tab class={({ selected }) => (selected ? 'tab tab-active' : 'tab')}>iOS / iPadOS</Tab>
-					<Tab class={({ selected }) => (selected ? 'tab tab-active' : 'tab')}>Desktop</Tab>
-				</TabList>
+				Copy link
+			</button>
+		</div>
+	{/if}
 
-				<DevicePreview
-					src={selectedDevice.capture}
-					cutout={selectedDevice.cutout}
-					cutoutMarginTop={selectedDevice.cutoutMarginTop}
-					width={selectedDevice.width}
-					height={selectedDevice.height}
-					alt={`Capture of ${domain} on ${selectedDevice.name}`}
-					{domain}
-				/>
-			</TabGroup>
+	<!-- Head -->
+	<section class="flex w-full max-w-5xl flex-col items-center gap-1 text-center">
+		<div class="flex max-w-full items-center justify-center gap-2.5">
+			<img
+				alt="Favicon of '{domain}' domain"
+				class="h-8 w-8 shrink-0 md:h-9 md:w-9"
+				height="36"
+				src="https://www.google.com/s2/favicons?domain={domain}"
+				width="36"
+			/>
+
+			<h1 class="truncate text-xl font-semibold md:text-2xl">
+				{domain}
+			</h1>
 		</div>
 
-		<!-- Instructions -->
-		<section class="mt-6">
-			<ol class="space-y-4">
-				<li>
-					<h3 class="text-lg font-semibold">Step 1</h3>
+		<h2 class="text-sm leading-snug text-base-content/80 md:text-base">
+			Learn how to install the
+			<output>{domain}</output>
+			PWA on your device in 3 simple steps
+		</h2>
+	</section>
 
-					{#if selectedTab === 0}
-						Connect to a WiFi network and
-					{/if}
+	<InstallGuide
+		{device}
+		{domain}
+		{domainUrl}
+		mode="full"
+	/>
 
-					<a
-						class="link link-info"
-						href={domainUrl}
-						rel="noopener noreferrer"
-						target="_blank"
-					>
-						Open the website
-					</a>
+	<section class="mt-3 flex w-full max-w-5xl flex-col items-center gap-1 border-t border-base-200 pt-2.5 md:mt-4">
+		<div class="flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
+			<h2 class="text-sm font-semibold md:text-base">Found this useful?</h2>
 
-					{#if selectedTab === 0}
-						in Google Chrome
-					{:else if selectedTab === 2 && isMacSafari}
-						in Safari
-					{:else if selectedTab === 2}
-						in Chrome, Edge, or Brave
-					{/if}
-				</li>
-
-				<li>
-					<h3 class="text-lg font-semibold">Step 2</h3>
-
-					{#if selectedTab === 0}
-						Click the <kbd class="kbd kbd-sm">More</kbd> button
-
-						<!--  -->
-					{:else if selectedTab === 1}
-						Click the <kbd class="kbd kbd-sm">Share</kbd> button
-
-						<!--  -->
-					{:else if isMacSafari}
-						Click the <kbd class="kbd kbd-sm">Share</kbd> button in the toolbar
-
-						<!--  -->
-					{:else}
-						Find the <kbd class="kbd kbd-sm">Install</kbd> button
-					{/if}
-				</li>
-
-				<li>
-					<h3 class="text-lg font-semibold">Step 3</h3>
-
-					{#if selectedTab === 0}
-						Click <kbd class="kbd kbd-sm">Install App</kbd>
-
-						<div
-							class="tooltip tooltip-bottom tooltip-primary mt-2 block text-left"
-							data-tip="Try again later! Or just continue, it will still work"
-						>
-							<button class="btn btn-ghost no-animation btn-xs pl-0">Only see "Add to Home Screen"?</button>
-						</div>
-
-						<!--  -->
-					{:else if selectedTab === 1}
-						Click <kbd class="kbd kbd-sm">Add to Home Screen</kbd>
-
-						<!--  -->
-					{:else if isMacSafari}
-						Choose <kbd class="kbd kbd-sm">Add to Dock</kbd>
-
-						<!--  -->
-					{:else}
-						Click <kbd class="kbd kbd-sm">Install</kbd>
-					{/if}
-				</li>
-
-				<li>
-					<h3 class="text-lg font-semibold">Done! ✨</h3>
-
-					{#if selectedTab === 0}
-						Open the <code>{domain}</code> app from your Home Screen
-
-						<!--  -->
-					{:else if selectedTab === 1}
-						Open the <code>{domain}</code> app from your Home Screen
-
-						<!--  -->
-					{:else if isMacSafari}
-						Open the <code>{domain}</code> app from Launchpad or your Applications folder
-
-						<!--  -->
-					{:else}
-						Open the <code>{domain}</code> app from your Desktop
-					{/if}
-				</li>
-			</ol>
-		</section>
-
-		<section class="mt-12 grid place-items-center gap-3">
-			<h2 class="text-lg font-semibold">Found this useful?</h2>
-
-			<div class="flex gap-3">
+			<div class="flex gap-2">
 				<!-- Copy button -->
 				<button
-					class="btn btn-ghost btn-outline btn-sm gap-2"
+					class="btn btn-ghost btn-outline btn-sm gap-1.5"
 					type="button"
 					on:click={copyUrl}
 				>
 					<!-- Heroicon name: outline/clipboard-copy -->
 					<svg
 						aria-hidden="true"
-						class="h-5 w-5"
+						class="h-4 w-4"
 						fill="none"
 						stroke="currentColor"
 						stroke-width="2"
@@ -286,14 +159,14 @@
 
 				<!-- Share button -->
 				<button
-					class="btn btn-ghost btn-outline btn-sm gap-2"
+					class="btn btn-ghost btn-outline btn-sm gap-1.5"
 					type="button"
 					on:click={shareUrl}
 				>
 					<!-- Heroicon name: outline/share -->
 					<svg
 						aria-hidden="true"
-						class="h-5 w-5"
+						class="h-4 w-4"
 						fill="none"
 						stroke="currentColor"
 						stroke-width="2"
@@ -310,14 +183,14 @@
 					Share
 				</button>
 			</div>
+		</div>
 
-			<p
-				aria-live="polite"
-				class="min-h-[1.25rem] text-sm text-base-content/80"
-				role="status"
-			>
-				{feedback}
-			</p>
-		</section>
-	</main>
-</div>
+		<p
+			aria-live="polite"
+			class="min-h-[1.25rem] text-sm text-base-content/80"
+			role="status"
+		>
+			{feedback}
+		</p>
+	</section>
+</main>

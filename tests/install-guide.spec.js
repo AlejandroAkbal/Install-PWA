@@ -484,7 +484,153 @@ test('in-app WebView shows copy-link banner', async ({ browser }) => {
 	await expect(page.getByText('Link copied to clipboard')).toBeVisible()
 	expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
 	await expect(page.getByRole('tab', { name: 'iOS / iPadOS' })).toHaveAttribute('aria-selected', 'true')
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 	expect(errors).toEqual([])
 
 	await context.close()
+})
+
+const GUIDE_TABS = [
+	{ name: 'Android', ua: ANDROID_CHROME, expectedRatio: 360 / 780 },
+	{ name: 'iOS / iPadOS', ua: IPHONE_SAFARI_26, expectedRatio: 1024 / 715 },
+	{ name: 'Desktop', ua: CHROME_WINDOWS, expectedRatio: 1920 / 1080 }
+]
+
+/**
+ * Assert that the rendered page fits within a single viewport without vertical or
+ * horizontal overflow, keeps step text legible, and preserves preview proportions.
+ * @param {import('@playwright/test').Page} page
+ * @param {{ minStepFontPx: number, expectedRatio: number, lastSelector: string }} opts
+ */
+async function assertSingleViewportFit(page, { minStepFontPx, expectedRatio, lastSelector }) {
+	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
+
+	const metrics = await page.evaluate(
+		({ lastSelector }) => {
+			const doc = document.documentElement
+			const lastEl = document.querySelector(lastSelector)
+			const lastStep = document.querySelector('ol li:last-child')
+			const figure = document.querySelector('figure')
+			const stepItems = Array.from(document.querySelectorAll('ol li'))
+			const stepHint = document.querySelector('ol button')
+			const minFontPx = Math.min(
+				...stepItems.map((el) => parseFloat(getComputedStyle(el).fontSize)),
+				...(stepHint ? [parseFloat(getComputedStyle(stepHint).fontSize)] : [])
+			)
+			const figRect = figure ? figure.getBoundingClientRect() : null
+			return {
+				innerWidth: window.innerWidth,
+				innerHeight: window.innerHeight,
+				scrollWidth: doc.scrollWidth,
+				scrollHeight: doc.scrollHeight,
+				lastBottom: lastEl ? lastEl.getBoundingClientRect().bottom : Infinity,
+				lastStepBottom: lastStep ? lastStep.getBoundingClientRect().bottom : Infinity,
+				figureWidth: figRect ? figRect.width : 0,
+				figureHeight: figRect ? figRect.height : 0,
+				figureBottom: figRect ? figRect.bottom : Infinity,
+				minFontPx,
+				cls: /** @type {any} */ (window).__cls ?? 0
+			}
+		},
+		{ lastSelector }
+	)
+
+	expect(
+		metrics.scrollHeight,
+		`scrollHeight ${metrics.scrollHeight} > innerHeight ${metrics.innerHeight}`
+	).toBeLessThanOrEqual(metrics.innerHeight)
+	expect(
+		metrics.scrollWidth,
+		`scrollWidth ${metrics.scrollWidth} > innerWidth ${metrics.innerWidth}`
+	).toBeLessThanOrEqual(metrics.innerWidth)
+	expect(metrics.lastBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
+	expect(metrics.lastStepBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
+	expect(metrics.figureWidth).toBeGreaterThan(80)
+	expect(metrics.figureHeight).toBeGreaterThan(80)
+	expect(metrics.figureBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
+	expect(metrics.minFontPx).toBeGreaterThanOrEqual(minStepFontPx)
+	expect(metrics.figureWidth / metrics.figureHeight).toBeCloseTo(expectedRatio, 1)
+	expect(metrics.cls).toBeLessThan(0.05)
+}
+
+test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, and desktop sizes', async ({
+	browser
+}) => {
+	const viewports = [
+		{ width: 375, height: 667 },
+		{ width: 393, height: 700 },
+		{ width: 640, height: 560 },
+		{ width: 800, height: 600 },
+		{ width: 1280, height: 720 }
+	]
+
+	for (const viewport of viewports) {
+		for (const tab of GUIDE_TABS) {
+			const context = await browser.newContext({
+				userAgent: tab.ua,
+				viewport,
+				isMobile: viewport.width < 640,
+				hasTouch: viewport.width < 640
+			})
+			const page = await context.newPage()
+			await stubExternal(page)
+			await installClsObserver(page)
+
+			const response = await page.goto(`${BASE}/from/r34.app/embed`)
+			expect(response?.status()).toBe(200)
+			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
+			await assertSingleViewportFit(page, {
+				minStepFontPx: 13,
+				expectedRatio: tab.expectedRatio,
+				lastSelector: 'ol li:last-child'
+			})
+
+			if (viewport.width === 640 && tab.name === 'Android') {
+				for (const target of GUIDE_TABS.slice(1)) {
+					await page.getByRole('tab', { name: target.name }).click()
+					await expect(page.getByRole('tab', { name: target.name })).toHaveAttribute('aria-selected', 'true')
+					await assertSingleViewportFit(page, {
+						minStepFontPx: 13,
+						expectedRatio: target.expectedRatio,
+						lastSelector: 'ol li:last-child'
+					})
+				}
+			}
+
+			await context.close()
+		}
+	}
+})
+
+test('/from/youtube.com fits cleanly in one viewport on mobile and desktop across all tabs', async ({ browser }) => {
+	const viewports = [
+		{ width: 393, height: 852 },
+		{ width: 1280, height: 720 },
+		{ width: 1280, height: 800 }
+	]
+
+	for (const viewport of viewports) {
+		for (const tab of GUIDE_TABS) {
+			const context = await browser.newContext({
+				userAgent: tab.ua,
+				viewport,
+				isMobile: viewport.width < 768,
+				hasTouch: viewport.width < 768
+			})
+			const page = await context.newPage()
+			await stubExternal(page)
+			await installClsObserver(page)
+
+			const response = await page.goto(`${BASE}/from/youtube.com`)
+			expect(response?.status()).toBe(200)
+			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
+			await assertSingleViewportFit(page, {
+				minStepFontPx: 14,
+				expectedRatio: tab.expectedRatio,
+				lastSelector: 'footer'
+			})
+
+			await context.close()
+		}
+	}
 })

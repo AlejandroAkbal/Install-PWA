@@ -16,6 +16,8 @@
 	export let alt
 	/** @type {string} */
 	export let domain = ''
+	/** @type {'full' | 'embed'} */
+	export let variant = 'full'
 
 	/** @type {'loading' | 'loaded' | 'error'} */
 	let status = 'loading'
@@ -54,7 +56,10 @@
 	$: topOffset = `${(cutoutMarginTop / height) * 100}%`
 </script>
 
-<div class="preview-stage flex w-full items-center justify-center">
+<div
+	class="preview-stage flex w-full items-center justify-center"
+	class:is-embed={variant === 'embed'}
+>
 	{#if ready}
 		{#key `${width}x${height}`}
 			<figure
@@ -71,11 +76,11 @@
 
 				{#if status === 'error'}
 					<div
-						class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-base-200 p-4 text-center text-sm text-base-content/70"
+						class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-base-200 p-3 text-center text-sm text-base-content/70"
 						role="status"
 					>
 						<span class="font-semibold">Preview unavailable</span>
-						<span>You can still install {domain} using the steps below.</span>
+						<span>You can still install {domain} using the steps shown.</span>
 					</div>
 				{:else}
 					<img
@@ -107,7 +112,7 @@
 						{width}
 						{height}
 						decoding="async"
-						class="pointer-events-none absolute inset-0 h-full w-full"
+						class="pointer-events-none absolute inset-0 h-full w-full object-contain"
 					/>
 				{/if}
 			</figure>
@@ -117,17 +122,28 @@
 
 <style>
 	.preview-stage {
-		--preview-stage-height: min(60vh, 420px);
+		--preview-stage-height: clamp(180px, calc(100vh - 565px), 290px);
 		height: var(--preview-stage-height);
+	}
+
+	.preview-stage.is-embed {
+		--preview-stage-height: clamp(160px, calc(100vh - 350px), 320px);
 	}
 
 	.preview-frame {
 		width: min(100%, calc(var(--preview-stage-height) * var(--preview-ratio-number)));
+		max-height: 100%;
+	}
+
+	@media (min-width: 640px) {
+		.preview-stage.is-embed {
+			--preview-stage-height: clamp(220px, calc(100vh - 160px), 440px);
+		}
 	}
 
 	@media (min-width: 768px) {
-		.preview-stage {
-			--preview-stage-height: 55vh;
+		.preview-stage:not(.is-embed) {
+			--preview-stage-height: clamp(240px, calc(100vh - 360px), 440px);
 		}
 	}
 </style>
