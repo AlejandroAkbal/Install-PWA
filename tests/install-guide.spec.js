@@ -50,6 +50,57 @@ async function installClsObserver(page) {
 }
 
 /**
+ * Assert the SSR/client preview capture is visible and opaque, with no loading
+ * pulse or skeleton overlay covering it.
+ * @param {import('@playwright/test').Page} page
+ */
+async function assertPreviewImageVisible(page) {
+	const metrics = await page
+		.locator('figure img')
+		.first()
+		.evaluate((element) => {
+			const img = /** @type {HTMLImageElement} */ (element)
+			const rect = img.getBoundingClientRect()
+			const style = getComputedStyle(img)
+			const figure = img.closest('figure')
+			const frame = figure?.getBoundingClientRect()
+			const visible = frame
+				? {
+						left: Math.max(rect.left, frame.left),
+						right: Math.min(rect.right, frame.right),
+						top: Math.max(rect.top, frame.top),
+						bottom: Math.min(rect.bottom, frame.bottom)
+					}
+				: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+			const layers = document.elementsFromPoint((visible.left + visible.right) / 2, (visible.top + visible.bottom) / 2)
+			const imageIndex = layers.indexOf(img)
+			const aboveImage = imageIndex === -1 ? [] : layers.slice(0, imageIndex)
+			return {
+				opacity: style.opacity,
+				visibility: style.visibility,
+				display: style.display,
+				width: visible.right - visible.left,
+				height: visible.bottom - visible.top,
+				loadingOverlays: figure ? figure.querySelectorAll('.animate-pulse, .skeleton, [aria-busy="true"]').length : 0,
+				imageInStack: imageIndex !== -1,
+				nonDecorativeAboveImage: aboveImage.filter((element) => {
+					const layerStyle = getComputedStyle(element)
+					return layerStyle.pointerEvents !== 'none' || element.matches('.animate-pulse, .skeleton, [aria-busy="true"]')
+				}).length
+			}
+		})
+
+	expect(metrics.opacity).toBe('1')
+	expect(metrics.visibility).toBe('visible')
+	expect(metrics.display).not.toBe('none')
+	expect(metrics.width).toBeGreaterThan(0)
+	expect(metrics.height).toBeGreaterThan(0)
+	expect(metrics.loadingOverlays).toBe(0)
+	expect(metrics.imageInStack).toBe(true)
+	expect(metrics.nonDecorativeAboveImage).toBe(0)
+}
+
+/**
  * @param {import('@playwright/test').Page} page
  */
 async function stubClipboard(page) {
@@ -309,14 +360,17 @@ test('Android Chrome without JS still renders Android guidance and preview', asy
 	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Home Screen')
 	await expect(page.locator('figure img').first()).toHaveAttribute('width', '360')
 	await expect(page.locator('figure img').first()).toHaveAttribute('height', '780')
+	await assertPreviewImageVisible(page)
 	expect(await page.content()).not.toContain('from your Desktop')
 
-	const embedResponse = await page.goto(`${BASE}/from/r34.app/embed`)
+	const embedResponse = await page.goto(`${BASE}/from/youtube.com/embed`)
 	expect(embedResponse?.status()).toBe(200)
 	await expect(page.locator('li', { hasText: 'Step 1' })).toContainText('More')
 	await expect(page.locator('li', { hasText: 'Step 2' })).toContainText('Install App')
 	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Home Screen')
 	await expect(page.locator('figure img').first()).toHaveAttribute('width', '360')
+	await expect(page.locator('figure img').first()).toHaveAttribute('height', '780')
+	await assertPreviewImageVisible(page)
 
 	await context.close()
 })
@@ -340,7 +394,7 @@ test('Android Chrome hydrated gets Android instructions and low CLS', async ({ b
 	await expect(page.locator('li', { hasText: 'Step 3' })).toContainText('Install App')
 	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Home Screen')
 	expect(await page.locator('canvas').count()).toBe(0)
-	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
+	await assertPreviewImageVisible(page)
 
 	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
 	expect(cls).toBeLessThan(0.05)
@@ -363,7 +417,7 @@ test('desktop Chrome gets desktop instructions and no canvas', async ({ browser 
 	await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', `${SITE_ORIGIN}/from/youtube.com`)
 	expect(await page.locator('canvas').count()).toBe(0)
 	expect(await page.locator('figure img').count()).toBe(2)
-	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
+	await assertPreviewImageVisible(page)
 	expect(await page.content()).not.toContain('sveltekit-prerender')
 
 	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
@@ -390,7 +444,7 @@ test('mobile Safari 26 UA gets iOS instructions and low CLS', async ({ browser }
 	await expect(page.locator('li', { hasText: 'Step 2' })).toContainText('Share')
 	await expect(page.locator('li', { hasText: 'Step 3' })).toContainText('Add to Home Screen')
 	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Home Screen')
-	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
+	await assertPreviewImageVisible(page)
 
 	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
 	expect(cls).toBeLessThan(0.05)
@@ -408,7 +462,7 @@ test('macOS Safari gets Add to Dock instructions and low CLS', async ({ browser 
 	await expect(page.getByRole('tab', { name: 'Desktop' })).toHaveAttribute('aria-selected', 'true')
 	await expect(page.locator('li', { hasText: 'Step 3' })).toContainText('Add to Dock')
 	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Applications')
-	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
+	await assertPreviewImageVisible(page)
 
 	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
 	expect(cls).toBeLessThan(0.05)
@@ -432,7 +486,7 @@ test('/from/r34.app/embed keeps its compact steps with low CLS and no canvas', a
 	expect(await page.locator('header').count()).toBe(0)
 	expect(await page.locator('footer').count()).toBe(0)
 
-	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
+	await assertPreviewImageVisible(page)
 	await page.waitForTimeout(300)
 	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
 	expect(cls).toBeLessThan(0.05)
@@ -442,9 +496,12 @@ test('/from/r34.app/embed keeps its compact steps with low CLS and no canvas', a
 
 test('preview falls back gracefully when screenshot fails', async ({ page }) => {
 	await stubExternal(page, 'abort')
+	await installClsObserver(page)
 	await page.goto(`${BASE}/from/youtube.com/embed`)
 	await expect(page.getByText('Preview unavailable')).toBeVisible()
 	await expect(page.getByText(/still install youtube.com/)).toBeVisible()
+	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
+	expect(cls).toBeLessThan(0.05)
 })
 
 test('copy URL gives feedback and Share falls back to clipboard', async ({ page }) => {
@@ -467,7 +524,8 @@ test('copy URL gives feedback and Share falls back to clipboard', async ({ page 
 test('in-app WebView shows copy-link banner and fits one viewport', async ({ browser }) => {
 	const viewports = [
 		{ width: 393, height: 852 },
-		{ width: 375, height: 667 }
+		{ width: 375, height: 667 },
+		{ width: 320, height: 480 }
 	]
 
 	for (const viewport of viewports) {
@@ -492,12 +550,21 @@ test('in-app WebView shows copy-link banner and fits one viewport', async ({ bro
 		expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
 		await expect(page.getByRole('tab', { name: 'iOS / iPadOS' })).toHaveAttribute('aria-selected', 'true')
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-		await assertSingleViewportFit(page, {
-			minStepFontPx: 14,
-			expectedRatio: 1024 / 715,
-			lastSelector: 'footer',
-			footerSelector: 'main > section:last-of-type'
-		})
+		if (viewport.width === 320 && viewport.height === 480) {
+			await assertCompactGuideWithoutPreview(page, { minStepFontPx: 14 })
+			for (const label of ['Android', 'iOS / iPadOS', 'Desktop']) {
+				await page.getByRole('tab', { name: label }).click()
+				await expect(page.getByRole('tab', { name: label })).toHaveAttribute('aria-selected', 'true')
+				await assertCompactGuideWithoutPreview(page, { minStepFontPx: 14 })
+			}
+		} else {
+			await assertSingleViewportFit(page, {
+				minStepFontPx: 14,
+				expectedRatio: 1024 / 715,
+				lastSelector: 'footer',
+				footerSelector: 'main > section:last-of-type'
+			})
+		}
 		expect(errors).toEqual([])
 
 		await context.close()
@@ -573,7 +640,7 @@ async function assertSingleViewportFit(
 		minContentSpanRatio
 	}
 ) {
-	await expect(page.locator('figure img').first()).toHaveClass(/opacity-100/)
+	await assertPreviewImageVisible(page)
 
 	const metrics = await page.evaluate(
 		({ lastSelector, footerSelector }) => {
@@ -728,6 +795,76 @@ async function assertCompactEmbedWithoutPreview(page, { minStepFontPx, expectHin
 	expect(metrics.cls).toBeLessThan(0.05)
 }
 
+/**
+ * Assert a short, narrow full guide without preview keeps the WebView banner,
+ * tabs, steps, and footer visible inside one viewport.
+ * @param {import('@playwright/test').Page} page
+ * @param {{ minStepFontPx: number }} opts
+ */
+async function assertCompactGuideWithoutPreview(page, { minStepFontPx }) {
+	const metrics = await page.evaluate(() => {
+		const doc = document.documentElement
+		const steps = Array.from(document.querySelectorAll('ol li'))
+		const stage = document.querySelector('.preview-stage')
+		const figure = document.querySelector('figure')
+		const banner = document.querySelector('.alert-warning')
+		const tabs = document.querySelector('[role="tablist"]')
+		const footer = document.querySelector('footer')
+		const stepRects = steps.map((el) => el.getBoundingClientRect())
+		const stepFonts = steps.map((el) => parseFloat(getComputedStyle(el).fontSize))
+		/** @param {Element | null} el */
+		const visibleInViewport = (el) => {
+			if (!el) return false
+			const rect = el.getBoundingClientRect()
+			return (
+				rect.width > 0 &&
+				rect.height > 0 &&
+				rect.top >= -0.5 &&
+				rect.bottom <= window.innerHeight + 0.5 &&
+				rect.left >= -0.5 &&
+				rect.right <= window.innerWidth + 0.5
+			)
+		}
+		return {
+			innerWidth: window.innerWidth,
+			innerHeight: window.innerHeight,
+			scrollWidth: doc.scrollWidth,
+			scrollHeight: doc.scrollHeight,
+			stepCount: steps.length,
+			stepTop: stepRects.length ? Math.min(...stepRects.map((rect) => rect.top)) : Infinity,
+			stepBottom: stepRects.length ? Math.max(...stepRects.map((rect) => rect.bottom)) : -Infinity,
+			minFontPx: Math.min(...stepFonts),
+			stageHidden: !stage || getComputedStyle(stage).display === 'none',
+			figureVisible: Boolean(figure && figure.getBoundingClientRect().width > 0),
+			bannerVisible: visibleInViewport(banner),
+			tabsVisible: visibleInViewport(tabs),
+			footerVisible: visibleInViewport(footer),
+			cls: /** @type {any} */ (window).__cls ?? 0
+		}
+	})
+
+	expect(
+		metrics.scrollHeight,
+		`scrollHeight ${metrics.scrollHeight} > innerHeight ${metrics.innerHeight}`
+	).toBeLessThanOrEqual(metrics.innerHeight)
+	expect(
+		metrics.scrollWidth,
+		`scrollWidth ${metrics.scrollWidth} > innerWidth ${metrics.innerWidth}`
+	).toBeLessThanOrEqual(metrics.innerWidth)
+	expect(metrics.stepCount).toBe(4)
+	expect(metrics.stepTop).toBeGreaterThanOrEqual(-0.5)
+	expect(metrics.stepBottom).toBeLessThanOrEqual(metrics.innerHeight + 0.5)
+	expect(metrics.minFontPx).toBeGreaterThanOrEqual(minStepFontPx)
+	expect(metrics.stageHidden).toBe(true)
+	expect(metrics.figureVisible).toBe(false)
+	expect(metrics.bannerVisible).toBe(true)
+	expect(metrics.tabsVisible).toBe(true)
+	expect(metrics.footerVisible).toBe(true)
+	expect(await countRenderedLines(page, 'ol li:last-child h3')).toBe(1)
+	expect(await countRenderedLines(page, 'ol a')).toBe(1)
+	expect(metrics.cls).toBeLessThan(0.05)
+}
+
 test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, and desktop sizes', async ({
 	browser
 }) => {
@@ -735,6 +872,7 @@ test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, an
 		{ width: 600, height: 300 },
 		{ width: 480, height: 360 },
 		{ width: 375, height: 320 },
+		{ width: 300, height: 180 },
 		{ width: 375, height: 667 },
 		{ width: 640, height: 560 },
 		{ width: 800, height: 600 },
@@ -758,7 +896,7 @@ test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, an
 			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
 			expect(await page.locator('h3').allTextContents()).toEqual(['Step 1', 'Step 2', 'Done! ✨'])
 
-			const hidesPreview = viewport.width < 480 && viewport.height < 360
+			const hidesPreview = viewport.width <= 479 && viewport.height <= 520
 			if (hidesPreview) {
 				await assertCompactEmbedWithoutPreview(page, {
 					minStepFontPx: 13,
@@ -835,6 +973,49 @@ test('/from/youtube.com fits cleanly in one viewport on mobile and desktop acros
 							: 80,
 				sideBySide: viewport.width >= 768
 			})
+
+			await context.close()
+		}
+	}
+})
+
+test('/from/youtube.com fits landscape phones with a usable side-by-side preview', async ({ browser }) => {
+	const viewports = [
+		{ width: 667, height: 375 },
+		{ width: 844, height: 390 }
+	]
+
+	for (const viewport of viewports) {
+		for (const tab of GUIDE_TABS) {
+			const context = await browser.newContext({
+				userAgent: tab.ua,
+				viewport,
+				isMobile: true,
+				hasTouch: true
+			})
+			const page = await context.newPage()
+			await stubExternal(page)
+			await installClsObserver(page)
+
+			const response = await page.goto(`${BASE}/from/youtube.com`)
+			expect(response?.status()).toBe(200)
+			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
+			await assertSingleViewportFit(page, {
+				minStepFontPx: 14,
+				expectedRatio: tab.expectedRatio,
+				lastSelector: 'footer',
+				footerSelector: 'main > section:last-of-type',
+				minFigureWidth: 150,
+				minFigureHeight: 120,
+				sideBySide: true
+			})
+			const stepsClearFooter = await page.evaluate(() => {
+				const steps = document.querySelector('section[aria-label="Installation steps"]')
+				const footer = document.querySelector('main > section:last-of-type')
+				if (!steps || !footer) return false
+				return steps.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top + 0.5
+			})
+			expect(stepsClearFooter).toBe(true)
 
 			await context.close()
 		}

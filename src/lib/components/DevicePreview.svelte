@@ -17,8 +17,8 @@
 	/** @type {string} */
 	export let domain = ''
 
-	/** @type {'loading' | 'loaded' | 'error'} */
-	let status = 'loading'
+	/** @type {boolean} */
+	let failed = false
 	/** @type {HTMLImageElement | undefined} */
 	let image
 	let lastSrc = ''
@@ -27,17 +27,17 @@
 	let ready = !browser || width === 360
 
 	/**
-	 * Resolve the preview image state when the browser already finished loading
-	 * before hydration attached load/error listeners.
+	 * Reflect an image that already failed before hydration attached the error
+	 * listener. Successful SSR renders stay visible without JS.
 	 */
 	function syncImageStatus() {
 		if (!image || !image.complete) return
-		status = image.naturalWidth > 0 ? 'loaded' : 'error'
+		failed = image.naturalWidth === 0
 	}
 
 	$: if (src !== lastSrc) {
 		lastSrc = src
-		status = 'loading'
+		failed = false
 		tick().then(syncImageStatus)
 	}
 
@@ -63,14 +63,7 @@
 				style={`--preview-ratio-number: ${ratio}; aspect-ratio: ${width} / ${height};`}
 				aria-label={alt}
 			>
-				{#if status === 'loading'}
-					<div
-						class="absolute inset-0 animate-pulse bg-base-300"
-						aria-hidden="true"
-					></div>
-				{/if}
-
-				{#if status === 'error'}
+				{#if failed}
 					<div
 						class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-base-200 p-3 text-center text-sm text-base-content/70"
 						role="status"
@@ -90,20 +83,15 @@
 							{width}
 							{height}
 							decoding="async"
-							class="absolute inset-x-0 h-auto w-full max-w-none transition-opacity duration-200"
-							class:opacity-0={status !== 'loaded'}
-							class:opacity-100={status === 'loaded'}
+							class="absolute inset-x-0 h-auto w-full max-w-none"
 							style={`top: ${topOffset};`}
-							on:load={() => (status = 'loaded')}
-							on:error={() => (status = 'error')}
+							on:error={() => (failed = true)}
 						/>
 
-						{#if status === 'loaded'}
-							<div
-								class="pointer-events-none absolute inset-0 bg-black/45"
-								aria-hidden="true"
-							></div>
-						{/if}
+						<div
+							class="pointer-events-none absolute inset-0 bg-black/45"
+							aria-hidden="true"
+						></div>
 
 						<img
 							src={cutout}
@@ -154,8 +142,8 @@
 		}
 	}
 
-	/* Short, narrow iframes: hide the preview first and keep the steps. */
-	@media (max-height: 359px) and (max-width: 479px) {
+	/* Short, narrow views (including WebViews with a banner): hide the preview first and keep the steps. */
+	@media (max-width: 479px) and (max-height: 520px) {
 		.preview-stage {
 			display: none;
 		}

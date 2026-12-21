@@ -47,7 +47,7 @@
 <TabGroup
 	class={isEmbed
 		? 'mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1 sm:mt-2 sm:gap-2.5'
-		: 'mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1 md:mt-2 md:gap-3'}
+		: 'guide-tabgroup mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1 md:mt-2 md:gap-3'}
 	defaultIndex={selectedTab}
 	on:change={(e) => (selectedTab = e.detail)}
 >
@@ -60,7 +60,7 @@
 	<div
 		class={isEmbed
 			? 'grid min-h-0 w-full max-w-4xl flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] items-center gap-1 min-[480px]:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] min-[480px]:grid-rows-[minmax(0,1fr)] min-[480px]:gap-3 sm:gap-4'
-			: 'grid min-h-0 w-full max-w-5xl flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] items-center gap-1 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-8'}
+			: 'guide-grid grid min-h-0 w-full max-w-5xl flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] items-center gap-1 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-8'}
 	>
 		<DevicePreview
 			src={selectedDevice.capture}
@@ -75,11 +75,13 @@
 		<section
 			aria-label="Installation steps"
 			class="min-w-0 self-center"
+			class:guide-steps={!isEmbed}
+			class:embed-steps={isEmbed}
 		>
 			<ol
 				class={isEmbed
-					? 'space-y-1 text-[13px] leading-[1.3] sm:space-y-2.5 sm:text-sm sm:leading-snug'
-					: 'space-y-1 text-sm leading-[1.3] md:space-y-4 md:text-base md:leading-snug'}
+					? 'guide-list space-y-1 text-[13px] leading-[1.3] sm:space-y-2.5 sm:text-sm sm:leading-snug'
+					: 'guide-list space-y-1 text-sm leading-[1.3] md:space-y-4 md:text-base md:leading-snug'}
 			>
 				{#if !isEmbed}
 					<li class={stepRowClass}>
@@ -189,6 +191,63 @@
 			right: 0;
 			left: auto;
 			transform: none;
+		}
+	}
+
+	/* Landscape phones: keep the preview beside the steps instead of crushing it into a sliver. */
+	@media (orientation: landscape) and (min-width: 600px) and (max-height: 480px) {
+		.guide-grid {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			grid-template-rows: minmax(0, 1fr);
+			gap: 0.75rem;
+		}
+
+		.guide-tabgroup {
+			margin-top: 0.25rem;
+			gap: 0.5rem;
+		}
+
+		.guide-grid .guide-steps .guide-list {
+			font-size: 0.875rem;
+			line-height: 1.2;
+		}
+
+		.guide-grid .guide-steps .guide-list > li {
+			display: grid;
+			grid-template-columns: 3.25rem minmax(0, 1fr);
+			align-items: baseline;
+			column-gap: 0.5rem;
+		}
+
+		.guide-grid .guide-steps .guide-list > li + li {
+			margin-top: 0.125rem;
+		}
+
+		.guide-grid .guide-steps .guide-list h3 {
+			margin-bottom: 0;
+			font-size: 0.875rem;
+			line-height: 1.2;
+		}
+
+		.guide-grid .guide-steps .guide-list button {
+			font-size: 0.875rem;
+			line-height: 1.2;
+		}
+	}
+
+	/* Tiny embed iframes: tighten step rows so every step and Done stay in view. */
+	@media (max-width: 479px) and (max-height: 220px) {
+		.embed-steps .guide-list {
+			line-height: 1.2;
+		}
+
+		.embed-steps .guide-list > li + li {
+			margin-top: 0.125rem;
+		}
+
+		.embed-steps .guide-list kbd {
+			height: 1.25rem;
+			min-height: 0;
 		}
 	}
 </style>

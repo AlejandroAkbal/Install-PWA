@@ -20,10 +20,12 @@
 	hint, and Done remain visible without scrolling.
 -->
 <div class="embed-shell via-base-0 flex flex-col bg-gradient-to-b from-base-100">
-	<main class="container mx-auto flex min-h-0 w-full flex-1 flex-col items-center px-3 py-1.5 sm:px-6 sm:py-3 lg:px-8">
+	<main
+		class="embed-main container mx-auto flex min-h-0 w-full flex-1 flex-col items-center px-3 py-1.5 sm:px-6 sm:py-3 lg:px-8"
+	>
 		<!-- Head -->
 		<section class="shrink-0 text-center">
-			<h1 class="text-sm font-semibold leading-snug sm:text-base">
+			<h1 class="embed-title text-sm font-semibold leading-snug sm:text-base">
 				Install the
 				<output>{domain}</output>
 				app in 2 simple steps
@@ -43,5 +45,18 @@
 	.embed-shell {
 		height: 100vh;
 		height: 100dvh;
+	}
+
+	/* Tiny iframe heights: keep the title on one line and use the full height for the steps. */
+	@media (max-height: 220px) {
+		.embed-main {
+			padding-top: 0;
+			padding-bottom: 0;
+		}
+
+		.embed-title {
+			font-size: 0.75rem;
+			line-height: 1.375;
+		}
 	}
 </style>

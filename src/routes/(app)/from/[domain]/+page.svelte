@@ -72,7 +72,7 @@
 </script>
 
 <main
-	class="container mx-auto flex min-h-0 w-full flex-1 flex-col items-center px-3 py-0.5 sm:px-6 sm:py-1.5 md:py-2 lg:px-8"
+	class="guide-main container mx-auto flex min-h-0 w-full flex-1 flex-col items-center px-3 py-0.5 sm:px-6 sm:py-1.5 md:py-2 lg:px-8"
 >
 	{#if device.isWebView}
 		<div
@@ -101,7 +101,7 @@
 	{/if}
 
 	<!-- Head -->
-	<section class="flex w-full max-w-5xl shrink-0 flex-col items-center gap-0.5 text-center">
+	<section class="guide-head flex w-full max-w-5xl shrink-0 flex-col items-center gap-0.5 text-center">
 		<div class="flex max-w-full items-center justify-center gap-2">
 			<img
 				alt="Favicon of '{domain}' domain"
@@ -131,7 +131,7 @@
 	/>
 
 	<section
-		class="mt-1 flex w-full max-w-5xl shrink-0 flex-col items-center gap-0.5 border-t border-base-200 pt-1 md:mt-3 md:pt-2.5"
+		class="guide-footer mt-1 flex w-full max-w-5xl shrink-0 flex-col items-center gap-0.5 border-t border-base-200 pt-1 md:mt-3 md:pt-2.5"
 	>
 		<div class="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 md:gap-x-3">
 			<h2 class="sr-only text-xs font-semibold min-[340px]:not-sr-only md:text-base">Found this useful?</h2>
@@ -200,3 +200,37 @@
 		</p>
 	</section>
 </main>
+
+<style>
+	/* Landscape phones: trade outer padding for preview height so the guide fits in one viewport. */
+	@media (orientation: landscape) and (min-width: 600px) and (max-height: 480px) {
+		.guide-main {
+			padding-top: 0.125rem;
+			padding-bottom: 0.125rem;
+		}
+
+		.guide-footer {
+			margin-top: 0.125rem;
+			padding-top: 0.125rem;
+		}
+
+		.guide-head {
+			gap: 0.125rem;
+		}
+
+		.guide-head img {
+			height: 1.25rem;
+			width: 1.25rem;
+		}
+
+		.guide-head h1 {
+			font-size: 1.125rem;
+			line-height: 1.375rem;
+		}
+
+		.guide-head h2 {
+			font-size: 0.75rem;
+			line-height: 1.1;
+		}
+	}
+</style>
