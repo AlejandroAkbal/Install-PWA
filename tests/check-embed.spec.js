@@ -864,14 +864,10 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		request
 	}) => {
 		await stubExternalAssets(page)
-		let hitLimit = false
-		for (let i = 1; i <= 35; i++) {
-			if ((await request.get(`${APP_BASE}/api/inspect?domain=rl-${i}.example`)).status() === 429) {
-				hitLimit = true
-				break
-			}
-		}
-		expect(hitLimit).toBe(true)
+		const responses = await Promise.all(
+			Array.from({ length: 35 }, (_, i) => request.get(`${APP_BASE}/api/inspect?domain=rl-${i + 1}.example`))
+		)
+		expect(responses.some((res) => res.status() === 429)).toBe(true)
 
 		const limitedRes = await page.goto(`${APP_BASE}/check?url=rl-uncached-99.example`)
 		expect(limitedRes?.status()).toBe(429)
