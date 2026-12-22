@@ -72,7 +72,7 @@ const COULD_NOT_CHECK_REASONS = {
 	],
 	http_error: [
 		'This site returned an HTTP error',
-		'The server returned an HTTP error when we requested this page. Visitors can still open the site in their browser and install it manually from the browser menu.'
+		'The server returned an HTTP error when we requested this page, so we could not read its manifest. Try again in a moment, or check whether the site is reachable in your browser.'
 	],
 	manifest_http_error: [
 		'We found a manifest link, but could not fetch it',
@@ -296,6 +296,9 @@ export function buildCheckReport(record, context = {}) {
 			headline = `Page not found (HTTP ${httpStatus})`
 			detail =
 				'The server reported that this page does not exist. Check the address and path for typos, or try the site’s homepage instead.'
+		} else if (reason === 'http_error' && httpStatus !== null && httpStatus >= 500) {
+			headline = `This site returned an HTTP ${httpStatus} error`
+			detail = `The server responded with HTTP ${httpStatus} when we requested this page, so we could not read its manifest. Try again in a moment, or check whether the site is reachable in your browser.`
 		} else if (reason === 'http_error' && httpStatus !== null) {
 			headline = `This site returned an HTTP ${httpStatus} error`
 			detail = `The server responded with HTTP ${httpStatus} when we requested this page, so we could not read its manifest. Visitors can still open the site in their browser and install it manually from the browser menu.`

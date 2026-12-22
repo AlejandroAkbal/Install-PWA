@@ -267,8 +267,24 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 				)
 			}
 			if (host === 'blocked-403.example') return sendHtml(res, '<html><body>Access Denied</body></html>', 403)
-			if (host === 'missing-404.example') return sendHtml(res, '<html><body>Not Found</body></html>', 404)
+			if (host === 'server-error-503.example') return sendHtml(res, '<html><body>Unavailable</body></html>', 503)
+			if (host === 'missing-404.example' || host.startsWith('missing-404-'))
+				return sendHtml(res, '<html><body>Not Found</body></html>', 404)
 			if (host === 'gone-410.example') return sendHtml(res, '<html><body>Gone</body></html>', 410)
+			if (host.startsWith('refresh-')) {
+				if (path === '/manifest.json') {
+					return sendManifest(res, {
+						name: `Refresh ${host}`,
+						start_url: '/',
+						display: 'standalone',
+						icons: [{ src: '/192.png', sizes: '192x192', type: 'image/png' }]
+					})
+				}
+				return sendHtml(
+					res,
+					`<!doctype html><html><head><title>${host}</title><link rel="manifest" href="/manifest.json"></head></html>`
+				)
+			}
 
 			if (host === 'hostile-text.example') {
 				if (path === '/manifest.json') {
@@ -454,22 +470,176 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		await page.goto(`${APP_BASE}/check?url=blocked-403.example`)
 		await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
 		await expect(page.locator('#verdict-heading')).toHaveText('This site returned an HTTP 403 error')
+		await expect(page.locator('main')).toContainText(/install it manually/i)
+
+		await page.goto(`${APP_BASE}/check?url=server-error-503.example`)
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
+		await expect(page.locator('#verdict-heading')).toHaveText('This site returned an HTTP 503 error')
+		await expect(page.locator('main')).not.toContainText(/Visitors can still open the site/i)
 
 		for (const domain of ['private-dns.example', 'nxdomain.example']) {
 			await page.goto(`${APP_BASE}/check?url=${encodeURIComponent(domain)}`)
 			await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
 		}
 
-		// Broken -> fixed -> Check again shows fresh verdict after cooldown
+		// Broken -> fixed -> Check again shows fresh verdict after cooldown with no false cooldown warning
 		await page.goto(`${APP_BASE}/check?url=fixable.example`)
 		await expect(page.getByTestId('verdict-badge')).toHaveText('No automatic prompt')
 		const firstTime = await page.getByTestId('checked-at').getAttribute('datetime')
 
 		fixableFixed = true
 		await new Promise((r) => setTimeout(r, 5200))
-		await page.getByRole('link', { name: 'Check again' }).click()
+		const checkAgainLink = page.getByRole('link', { name: 'Check again' })
+		/** @type {string[]} */
+		const checkAgainReqs = []
+		const onReq = (/** @type {import('@playwright/test').Request} */ req) => {
+			if (req.url().startsWith(`${APP_BASE}/check`)) checkAgainReqs.push(req.url())
+		}
+		page.on('request', onReq)
+		const box = await checkAgainLink.boundingBox()
+		expect(box).not.toBeNull()
+		if (box) {
+			await page.mouse.move(box.x + 2, box.y + 2)
+			await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 3 })
+		}
+		await page.waitForTimeout(200)
+		expect(checkAgainReqs).toHaveLength(0)
+		await checkAgainLink.click()
 		await expect(page.getByTestId('verdict-badge')).toHaveText('Install prompt ready')
 		expect(await page.getByTestId('checked-at').getAttribute('datetime')).not.toBe(firstTime)
+		await expect(page.locator('main')).not.toContainText(/Checked a moment ago/i)
+		expect(checkAgainReqs).toHaveLength(1)
+		page.off('request', onReq)
+	})
+
+	test('hover never preloads live checks and Check again runs once via hover+click, tap, and keyboard (404 survives)', async ({
+		browser
+	}) => {
+		const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+		const desktopPage = await desktopCtx.newPage()
+		await stubExternalAssets(desktopPage)
+
+		// Hovering example chips on /check or check links on /embed must not preload /check?url=...
+		/** @type {string[]} */
+		const hoverReqs = []
+		desktopPage.on('request', (req) => {
+			if (req.url().startsWith(`${APP_BASE}/check`) && req.url().includes('url=')) hoverReqs.push(req.url())
+		})
+
+		await desktopPage.goto(`${APP_BASE}/check`)
+		const chip = desktopPage.getByRole('link', { name: 'youtube.com', exact: true })
+		const chipBox = await chip.boundingBox()
+		expect(chipBox).not.toBeNull()
+		if (chipBox) {
+			await desktopPage.mouse.move(chipBox.x + 2, chipBox.y + 2)
+			await desktopPage.mouse.move(chipBox.x + chipBox.width / 2, chipBox.y + chipBox.height / 2, { steps: 3 })
+		}
+		await desktopPage.waitForTimeout(250)
+		expect(hoverReqs).toHaveLength(0)
+
+		await desktopPage.goto(`${APP_BASE}/embed?domain=installable.example`)
+		for (const name of ['PWA Install Prompt Checker', 'Check install prompt']) {
+			const link = desktopPage.getByRole('link', { name })
+			const b = await link.boundingBox()
+			expect(b).not.toBeNull()
+			if (b) {
+				await desktopPage.mouse.move(b.x + 2, b.y + 2)
+				await desktopPage.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 3 })
+			}
+			await desktopPage.waitForTimeout(250)
+		}
+		expect(hoverReqs).toHaveLength(0)
+
+		// Seed fresh domains so one 5.2s cooldown covers hover+click, tap, and keyboard for both ok and 404 results.
+		const touchCtx = await browser.newContext({
+			viewport: { width: 393, height: 852 },
+			hasTouch: true,
+			isMobile: true
+		})
+		const touchPage = await touchCtx.newPage()
+		await stubExternalAssets(touchPage)
+
+		const kbdPage = await desktopCtx.newPage()
+		await stubExternalAssets(kbdPage)
+
+		const ok404HoverPage = await desktopCtx.newPage()
+		await stubExternalAssets(ok404HoverPage)
+		const ok404TapPage = await touchCtx.newPage()
+		await stubExternalAssets(ok404TapPage)
+		const ok404KbdPage = await desktopCtx.newPage()
+		await stubExternalAssets(ok404KbdPage)
+
+		await Promise.all([
+			desktopPage.goto(`${APP_BASE}/check?url=refresh-hover.example`),
+			touchPage.goto(`${APP_BASE}/check?url=refresh-tap.example`),
+			kbdPage.goto(`${APP_BASE}/check?url=refresh-kbd.example`),
+			ok404HoverPage.goto(`${APP_BASE}/check?url=missing-404-hover.example`),
+			ok404TapPage.goto(`${APP_BASE}/check?url=missing-404-tap.example`),
+			ok404KbdPage.goto(`${APP_BASE}/check?url=missing-404-kbd.example`)
+		])
+
+		const firstTimes = await Promise.all([
+			desktopPage.getByTestId('checked-at').getAttribute('datetime'),
+			touchPage.getByTestId('checked-at').getAttribute('datetime'),
+			kbdPage.getByTestId('checked-at').getAttribute('datetime')
+		])
+
+		await new Promise((r) => setTimeout(r, 5200))
+
+		/**
+		 * @param {import('@playwright/test').Page} p
+		 * @param {'hover-click' | 'tap' | 'keyboard'} mode
+		 * @param {string | null} prevTime
+		 * @param {boolean} is404
+		 */
+		async function verifyCheckAgain(p, mode, prevTime, is404) {
+			/** @type {string[]} */
+			const reqs = []
+			const listener = (/** @type {import('@playwright/test').Request} */ req) => {
+				if (req.url().startsWith(`${APP_BASE}/check`)) reqs.push(req.url())
+			}
+			p.on('request', listener)
+			const link = p.getByRole('link', { name: 'Check again' })
+			if (mode === 'hover-click') {
+				const b = await link.boundingBox()
+				expect(b).not.toBeNull()
+				if (b) {
+					await p.mouse.move(b.x + 2, b.y + 2)
+					await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 3 })
+				}
+				await p.waitForTimeout(200)
+				expect(reqs, `${mode} hover must not fire request`).toHaveLength(0)
+				await link.click()
+			} else if (mode === 'tap') {
+				await link.tap()
+			} else {
+				await link.focus()
+				await p.keyboard.press('Enter')
+			}
+
+			if (is404) {
+				await p.waitForTimeout(400)
+				await expect(p.locator('#verdict-heading')).toHaveText('Page not found (HTTP 404)')
+				await expect(p.locator('main')).not.toContainText(/Wait \d+ second|Checked a moment ago/i)
+			} else {
+				await expect(p.getByTestId('verdict-badge')).toHaveText('Install prompt ready')
+				await expect.poll(() => p.getByTestId('checked-at').getAttribute('datetime')).not.toBe(prevTime)
+				await expect(p.locator('main')).not.toContainText(/Checked a moment ago/i)
+			}
+			await p.waitForTimeout(200)
+			expect(reqs, `${mode} (${is404 ? '404' : 'ok'}) must make exactly 1 request`).toHaveLength(1)
+			p.off('request', listener)
+		}
+
+		await verifyCheckAgain(desktopPage, 'hover-click', firstTimes[0], false)
+		await verifyCheckAgain(touchPage, 'tap', firstTimes[1], false)
+		await verifyCheckAgain(kbdPage, 'keyboard', firstTimes[2], false)
+		await verifyCheckAgain(ok404HoverPage, 'hover-click', null, true)
+		await verifyCheckAgain(ok404TapPage, 'tap', null, true)
+		await verifyCheckAgain(ok404KbdPage, 'keyboard', null, true)
+
+		await touchCtx.close()
+		await desktopCtx.close()
 	})
 
 	test('/check shows immediate loading progress, prevents double submits, moves focus, and respects reduced motion', async ({
