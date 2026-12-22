@@ -1,0 +1,470 @@
+import { expect, test } from '@playwright/test'
+import { GUIDES, GUIDES_LAST_VERIFIED } from '../src/lib/data/guides.js'
+import { SITE_ORIGIN } from '../src/lib/domain.js'
+
+const BASE = process.env.BASE_URL ?? 'http://localhost:4173'
+const TINY_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+
+const USER_AGENTS = {
+	iphone:
+		'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1',
+	androidChrome:
+		'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36',
+	samsungInternet:
+		'Mozilla/5.0 (Linux; Android 15; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/28.0 Chrome/130.0.0.0 Mobile Safari/537.36',
+	macSafari:
+		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+	windowsChrome:
+		'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36',
+	windowsEdge:
+		'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0',
+	instagramIos:
+		'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0.0'
+}
+
+/** @type {WeakMap<import('@playwright/test').Page, { paintObserved: boolean, jsRequestCount: number, painted: Promise<void> }>} */
+const paintGates = new WeakMap()
+
+/**
+ * Block external network calls and optionally gate hydration JS until SSR first-contentful-paint
+ * finishes so layout shifts caused by hydration are guaranteed to be measured.
+ * @param {import('@playwright/test').Page} page
+ * @param {{ waitForPaint?: boolean }} [options]
+ */
+async function stubExternal(page, { waitForPaint = false } = {}) {
+	const state = {
+		paintObserved: false,
+		jsRequestCount: 0,
+		painted: Promise.resolve()
+	}
+	paintGates.set(page, state)
+
+	/** @type {() => void} */
+	let resolvePainted = () => {}
+
+	function armGate() {
+		state.paintObserved = false
+		state.jsRequestCount = 0
+		state.painted = new Promise((resolve) => {
+			resolvePainted = resolve
+		})
+	}
+
+	if (waitForPaint) {
+		armGate()
+		page.once('close', () => resolvePainted())
+		await page.exposeFunction('__guidesOnSsrPainted', () => {
+			state.paintObserved = true
+			resolvePainted()
+		})
+		await page.addInitScript(() => {
+			new PerformanceObserver((list) => {
+				if (list.getEntriesByName('first-contentful-paint').length > 0) {
+					requestAnimationFrame(() => requestAnimationFrame(() => /** @type {any} */ (window).__guidesOnSsrPainted?.()))
+				}
+			}).observe({ type: 'paint', buffered: true })
+		})
+	}
+
+	await page.route('**/*', async (route) => {
+		const url = route.request().url()
+		if (url.startsWith(BASE)) {
+			if (waitForPaint && route.request().resourceType() === 'document') {
+				armGate()
+			} else if (waitForPaint && new URL(url).pathname.endsWith('.js')) {
+				state.jsRequestCount += 1
+				await state.painted
+				if (page.isClosed()) return
+			}
+			return route.continue()
+		}
+		if (url.startsWith('https://screenshot.akbal.dev/') || url.startsWith('https://www.google.com/s2/favicons')) {
+			return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
+		}
+		return route.abort()
+	})
+}
+
+/** @param {import('@playwright/test').Page} page */
+async function installClsObserver(page) {
+	await page.addInitScript(() => {
+		const w = /** @type {any} */ (window)
+		w.__cls = 0
+		let lastInput = -Infinity
+		for (const type of ['pointerdown', 'keydown', 'mousedown', 'touchstart']) {
+			window.addEventListener(
+				type,
+				(event) => {
+					lastInput = event.timeStamp
+				},
+				{ capture: true, passive: true }
+			)
+		}
+		new PerformanceObserver((list) => {
+			for (const entry of list.getEntries()) {
+				const shift = /** @type {any} */ (entry)
+				if (shift.startTime - lastInput > 500) w.__cls += shift.value
+			}
+		}).observe({ type: 'layout-shift', buffered: true })
+	})
+}
+
+/** @param {import('@playwright/test').Page} page */
+async function readSettledCls(page) {
+	const gate = paintGates.get(page)
+	if (gate) {
+		await gate.painted
+		expect(gate.paintObserved).toBe(true)
+		expect(gate.jsRequestCount).toBeGreaterThan(0)
+	}
+	return page.evaluate(
+		() =>
+			new Promise((resolve) => {
+				const w = /** @type {any} */ (window)
+				let prev = -1
+				let stable = 0
+				let frames = 0
+				const tick = () => {
+					frames += 1
+					if (document.readyState === 'complete' && w.__cls === prev) stable += 1
+					else {
+						stable = 0
+						prev = w.__cls
+					}
+					if (stable >= 5 || frames >= 120) return resolve(w.__cls)
+					requestAnimationFrame(tick)
+				}
+				requestAnimationFrame(tick)
+			})
+	)
+}
+
+test('/guides and all six guide pages return 200 with title, canonical, social tags, structured data, and sitemap entries', async ({
+	page,
+	request
+}) => {
+	await stubExternal(page)
+
+	const hubRes = await request.get(`${BASE}/guides`)
+	expect(hubRes.status()).toBe(200)
+	expect(hubRes.headers()['cache-control']).toContain('public, max-age=3600')
+
+	await page.goto(`${BASE}/guides`)
+	await expect(page).toHaveTitle(/How to install a website as an app.*Install PWA/)
+	await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${SITE_ORIGIN}/guides`)
+	await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', `${SITE_ORIGIN}/guides`)
+	await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', /screenshot\.akbal\.dev/)
+	await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /iPhone/)
+
+	const hubLdText = await page.locator('script[type="application/ld+json"]').textContent()
+	const hubLd = JSON.parse(hubLdText ?? '')
+	expect(hubLd['@type']).toBe('BreadcrumbList')
+	expect(hubLdText).not.toContain('HowTo')
+	expect(hubLdText).not.toContain('FAQPage')
+
+	for (const guide of GUIDES) {
+		const url = `${BASE}/guides/${guide.slug}`
+		const res = await request.get(url)
+		expect(res.status(), url).toBe(200)
+		expect(res.headers()['cache-control']).toContain('public, max-age=3600')
+
+		await page.goto(url)
+		await expect(page).toHaveTitle(new RegExp(`${guide.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} – Install PWA`))
+		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${SITE_ORIGIN}/guides/${guide.slug}`)
+		await expect(page.locator('meta[property="og:url"]')).toHaveAttribute(
+			'content',
+			`${SITE_ORIGIN}/guides/${guide.slug}`
+		)
+		await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', guide.metaDescription)
+		await expect(page.locator('h1')).toHaveText(guide.title)
+		await expect(page.locator(`time[datetime="${GUIDES_LAST_VERIFIED}"]`).first()).toBeVisible()
+		await expect(page.locator('nav[aria-label="Breadcrumb"]')).toContainText(guide.shortTitle)
+
+		const ldText = await page.locator('script[type="application/ld+json"]').textContent()
+		const ld = JSON.parse(ldText ?? '')
+		expect(Array.isArray(ld)).toBe(true)
+		expect(ld[0]['@type']).toBe('Article')
+		expect(ld[0].headline).toBe(guide.title)
+		expect(ld[1]['@type']).toBe('BreadcrumbList')
+		expect(ldText).not.toContain('HowTo')
+		expect(ldText).not.toContain('FAQPage')
+	}
+
+	const missingRes = await request.get(`${BASE}/guides/nonexistent-device`)
+	expect(missingRes.status()).toBe(404)
+
+	const sitemap = await (await request.get(`${BASE}/sitemap.xml`)).text()
+	expect(sitemap).toContain(`<loc>${SITE_ORIGIN}/guides</loc>`)
+	for (const guide of GUIDES) {
+		expect(sitemap).toContain(`<loc>${SITE_ORIGIN}/guides/${guide.slug}</loc>`)
+	}
+	expect(sitemap).toContain(`<lastmod>${GUIDES_LAST_VERIFIED}</lastmod>`)
+})
+
+test('served HTML for /guides is identical regardless of User-Agent', async ({ request }) => {
+	const bodies = await Promise.all(
+		Object.values(USER_AGENTS).map(async (ua) => {
+			const res = await request.get(`${BASE}/guides`, { headers: { 'user-agent': ua } })
+			expect(res.status()).toBe(200)
+			return res.text()
+		})
+	)
+
+	for (const body of bodies.slice(1)) {
+		expect(body).toBe(bodies[0])
+	}
+	expect(bodies[0]).not.toContain('data-testid="device-pointer"')
+})
+
+test('internal linking connects homepage, hub, guides, and /check without touching /from/<domain> or embed', async ({
+	page
+}) => {
+	await stubExternal(page)
+
+	await page.goto(`${BASE}/`)
+	const homeGuidesLink = page.locator('a[href="/guides"]')
+	await expect(homeGuidesLink).toBeVisible()
+	await homeGuidesLink.click()
+	await page.waitForURL('**/guides')
+
+	await expect(page.locator('a[href="/check"]').first()).toBeVisible()
+	for (const guide of GUIDES) {
+		await expect(page.locator(`a[href="/guides/${guide.slug}"]`).first()).toBeVisible()
+	}
+
+	await page.locator('a[href="/guides/ios-safari"]').first().click()
+	await page.waitForURL('**/guides/ios-safari')
+	await expect(page.locator('a[href="/check"]').first()).toBeVisible()
+	await expect(page.locator('a[href="/guides"]').first()).toBeVisible()
+	for (const other of GUIDES.filter((g) => g.slug !== 'ios-safari')) {
+		await expect(page.locator(`a[href="/guides/${other.slug}"]`)).toBeVisible()
+	}
+
+	// Ensure /from/<domain> and /from/<domain>/embed have no /guides link added
+	await page.goto(`${BASE}/from/youtube.com`)
+	await expect(page.locator('a[href*="/guides"]')).toHaveCount(0)
+	await page.goto(`${BASE}/from/youtube.com/embed`)
+	await expect(page.locator('a[href*="/guides"]')).toHaveCount(0)
+})
+
+test('guide website input works with and without JavaScript and rejects bad input', async ({ browser }) => {
+	// With JavaScript
+	const jsCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+	const jsPage = await jsCtx.newPage()
+	await stubExternal(jsPage)
+
+	await jsPage.goto(`${BASE}/guides/ios-safari`)
+	for (const bad of ['', 'not a url', '127.0.0.1', 'localhost', 'javascript:alert(1)']) {
+		await jsPage.locator('#guide-site-input').fill(bad)
+		await jsPage.getByRole('button', { name: 'Open install page' }).click()
+		await expect(jsPage.getByRole('alert')).toContainText(/Enter a valid public website address/i)
+		expect(jsPage.url()).toBe(`${BASE}/guides/ios-safari`)
+	}
+
+	await jsPage.locator('#guide-site-input').fill('https://open.spotify.com/playlist/123')
+	await jsPage.getByRole('button', { name: 'Open install page' }).click()
+	await jsPage.waitForURL('**/from/open.spotify.com')
+	await jsCtx.close()
+
+	// Without JavaScript
+	const noJsCtx = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 393, height: 852 } })
+	const noJsPage = await noJsCtx.newPage()
+	await stubExternal(noJsPage)
+
+	await noJsPage.goto(`${BASE}/guides/android-chrome`)
+	await noJsPage.locator('#guide-site-input').fill('127.0.0.1')
+	const errNavPromise = noJsPage.waitForResponse((r) => r.url().includes('/guides/android-chrome?site='))
+	await noJsPage.getByRole('button', { name: 'Open install page' }).click()
+	const errRes = await errNavPromise
+	expect(errRes.headers()['cache-control']).toBe('no-store')
+	await expect(noJsPage.getByRole('alert')).toContainText(/Enter a valid public website address/i)
+	await expect(noJsPage.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex')
+
+	await noJsPage.locator('#guide-site-input').fill('youtube.com')
+	await noJsPage.getByRole('button', { name: 'Open install page' }).click()
+	await noJsPage.waitForURL('**/from/youtube.com')
+	await noJsCtx.close()
+})
+
+test('hub device pointer appears for each device type in browser with CLS < 0.05', async ({ browser }) => {
+	const cases = [
+		{ ua: USER_AGENTS.iphone, expectedSlug: 'ios-safari', viewport: { width: 393, height: 852 }, isMobile: true },
+		{
+			ua: USER_AGENTS.androidChrome,
+			expectedSlug: 'android-chrome',
+			viewport: { width: 375, height: 667 },
+			isMobile: true
+		},
+		{
+			ua: USER_AGENTS.samsungInternet,
+			expectedSlug: 'samsung-internet',
+			viewport: { width: 375, height: 667 },
+			isMobile: true
+		},
+		{
+			ua: USER_AGENTS.macSafari,
+			expectedSlug: 'macos-safari',
+			viewport: { width: 1280, height: 800 },
+			isMobile: false
+		},
+		{
+			ua: USER_AGENTS.windowsChrome,
+			expectedSlug: 'windows-mac-chrome-edge',
+			viewport: { width: 1280, height: 800 },
+			isMobile: false
+		},
+		{
+			ua: USER_AGENTS.windowsEdge,
+			expectedSlug: 'windows-mac-chrome-edge',
+			viewport: { width: 1280, height: 800 },
+			isMobile: false
+		},
+		{
+			ua: USER_AGENTS.instagramIos,
+			expectedSlug: 'in-app-browsers',
+			viewport: { width: 393, height: 852 },
+			isMobile: true
+		}
+	]
+
+	for (const c of cases) {
+		const ctx = await browser.newContext({
+			userAgent: c.ua,
+			viewport: c.viewport,
+			isMobile: c.isMobile,
+			hasTouch: c.isMobile
+		})
+		const page = await ctx.newPage()
+		await stubExternal(page, { waitForPaint: true })
+		await installClsObserver(page)
+
+		await page.goto(`${BASE}/guides`)
+		const pointer = page.getByTestId('device-pointer')
+		await expect(pointer).toBeVisible()
+		await expect(pointer).toHaveAttribute('data-guide-slug', c.expectedSlug)
+		await expect(pointer.locator(`a[href="/guides/${c.expectedSlug}"]`)).toBeVisible()
+
+		const cls = await readSettledCls(page)
+		expect(cls, `CLS too high for ${c.expectedSlug}`).toBeLessThan(0.05)
+		await ctx.close()
+	}
+})
+
+test('no horizontal overflow at 320px and automated accessibility checks pass on hub and all guides', async ({
+	browser
+}) => {
+	const ctx = await browser.newContext({ viewport: { width: 320, height: 568 } })
+	const page = await ctx.newPage()
+	await stubExternal(page)
+
+	const paths = ['/guides', ...GUIDES.map((g) => `/guides/${g.slug}`), '/guides/ios-safari?site=bad']
+
+	for (const path of paths) {
+		await page.goto(`${BASE}${path}`)
+
+		const audit = await page.evaluate(() => {
+			/** @param {string} cssColor */
+			function parseRgb(cssColor) {
+				const m = cssColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/)
+				if (!m) return null
+				return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) }
+			}
+			/** @param {{ r: number, g: number, b: number }} c */
+			function luminance(c) {
+				const [r, g, b] = [c.r, c.g, c.b].map((v) => {
+					const s = v / 255
+					return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+				})
+				return 0.2126 * r + 0.7152 * g + 0.0722 * b
+			}
+			/** @param {Element} el */
+			function effectiveBg(el) {
+				/** @type {Element | null} */
+				let cur = el
+				while (cur) {
+					const parsed = parseRgb(getComputedStyle(cur).backgroundColor)
+					if (parsed && parsed.a > 0.9) return parsed
+					cur = cur.parentElement
+				}
+				return { r: 255, g: 255, b: 255, a: 1 }
+			}
+
+			const overflow = document.documentElement.scrollWidth > window.innerWidth
+			const h1Count = document.querySelectorAll('h1').length
+			const hasMain = Boolean(document.querySelector('main'))
+			const hasLang = Boolean(document.documentElement.lang)
+
+			// Heading levels must not skip (e.g. h1 -> h3)
+			const headingLevels = [...document.querySelectorAll('main h1, main h2, main h3, main h4')].map((h) =>
+				Number(h.tagName.slice(1))
+			)
+			let skippedHeading = false
+			for (let i = 1; i < headingLevels.length; i++) {
+				if (headingLevels[i] - headingLevels[i - 1] > 1) skippedHeading = true
+			}
+
+			// Every form input inside main must have a label
+			const unlabeledInputs = [...document.querySelectorAll('main input, main textarea, main select')].filter((el) => {
+				const id = el.getAttribute('id')
+				const hasLabel = id ? Boolean(document.querySelector(`label[for="${CSS.escape(id)}"]`)) : false
+				return !hasLabel && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')
+			}).length
+
+			// Every image must have alt attribute
+			const missingAlt = [...document.querySelectorAll('img')].filter((img) => !img.hasAttribute('alt')).length
+
+			// Every interactive link/button in main must have an accessible name
+			const unnamedControls = [...document.querySelectorAll('main a, main button')].filter((el) => {
+				const text = (el.textContent || '').trim()
+				return !text && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')
+			}).length
+
+			// WCAG AA contrast check on main text & buttons
+			/** @type {string[]} */
+			const lowContrast = []
+			for (const el of document.querySelectorAll('main h1, main h2, main h3, main p, main a, main button, main li')) {
+				const rect = el.getBoundingClientRect()
+				if (rect.width === 0 || rect.height === 0) continue
+				const style = getComputedStyle(el)
+				if (style.visibility === 'hidden' || style.display === 'none') continue
+				if (style.backgroundImage && style.backgroundImage !== 'none') continue
+				const fg = parseRgb(style.color)
+				if (!fg) continue
+				const bg = effectiveBg(el)
+				const l1 = Math.max(luminance(fg), luminance(bg))
+				const l2 = Math.min(luminance(fg), luminance(bg))
+				const ratio = (l1 + 0.05) / (l2 + 0.05)
+				const fontSize = parseFloat(style.fontSize)
+				const isLarge = fontSize >= 24 || (fontSize >= 18.66 && Number(style.fontWeight) >= 700)
+				const minRatio = isLarge ? 3.0 : 4.5
+				if (ratio < minRatio) {
+					lowContrast.push(`${el.tagName}:${(el.textContent || '').trim().slice(0, 30)}=${ratio.toFixed(2)}`)
+				}
+			}
+
+			return {
+				overflow,
+				h1Count,
+				hasMain,
+				hasLang,
+				skippedHeading,
+				unlabeledInputs,
+				missingAlt,
+				unnamedControls,
+				lowContrast
+			}
+		})
+
+		expect(audit.overflow, `Horizontal overflow at 320px on ${path}`).toBe(false)
+		expect(audit.h1Count, `Expected exactly 1 h1 on ${path}`).toBe(1)
+		expect(audit.hasMain, `Missing <main> on ${path}`).toBe(true)
+		expect(audit.hasLang, `Missing html[lang] on ${path}`).toBe(true)
+		expect(audit.skippedHeading, `Skipped heading level on ${path}`).toBe(false)
+		expect(audit.unlabeledInputs, `Unlabeled inputs on ${path}`).toBe(0)
+		expect(audit.missingAlt, `Images missing alt on ${path}`).toBe(0)
+		expect(audit.unnamedControls, `Unnamed controls on ${path}`).toBe(0)
+		expect(audit.lowContrast, `Low contrast elements on ${path}`).toEqual([])
+	}
+
+	await ctx.close()
+})

@@ -389,7 +389,10 @@ test('robots.txt, favicon.ico, manifest.webmanifest and sitemap.xml are served',
 	expect(sitemapXml).not.toMatch(/twitter\.com|debenhams\.com/i)
 	const lastmods = [...sitemapXml.matchAll(/<lastmod>(.*?)<\/lastmod>/g)].map((match) => match[1])
 	expect(lastmods.length).toBe(locations.length)
-	expect(new Set(lastmods)).toEqual(new Set(['2026-12-20']))
+	for (const date of lastmods) {
+		expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+	}
+	expect(new Set(lastmods)).toEqual(new Set(['2026-12-20', '2026-12-22']))
 })
 
 test('invalid domain returns HTTP 400 with no-store and a friendly message', async ({ page, request }) => {

@@ -1,0 +1,234 @@
+<script>
+	import { onMount } from 'svelte'
+	import GuideIcon from '$lib/components/GuideIcon.svelte'
+	import {
+		buildGuidesHubStructuredData,
+		GUIDES,
+		GUIDES_LAST_VERIFIED,
+		GUIDES_LAST_VERIFIED_LABEL,
+		matchGuideForDevice
+	} from '$lib/data/guides.js'
+	import { detectDevice } from '$lib/device.js'
+
+	const FOCUS_RING =
+		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2'
+
+	const structuredData = buildGuidesHubStructuredData()
+
+	/** @type {{ guide: import('$lib/data/guides.js').Guide, label: string } | null} */
+	let pointer = null
+
+	onMount(() => {
+		const device = detectDevice({
+			userAgent: navigator.userAgent,
+			maxTouchPoints: navigator.maxTouchPoints,
+			platform: navigator.platform
+		})
+		pointer = matchGuideForDevice(device)
+	})
+</script>
+
+<svelte:head>
+	{@html `<script type="application/ld+json">${structuredData}</script>`}
+</svelte:head>
+
+<main class="via-base-0 bg-gradient-to-b from-base-100 pb-16 pt-2 sm:pt-6">
+	<div class="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
+		<nav
+			aria-label="Breadcrumb"
+			class="mb-6 flex flex-wrap items-center justify-between gap-3 text-sm text-gray-700"
+		>
+			<ol class="flex flex-wrap items-center gap-2">
+				<li>
+					<a
+						class={`inline-flex min-h-[44px] items-center rounded-md px-1 text-sky-900 underline decoration-sky-900/40 hover:decoration-sky-900 ${FOCUS_RING}`}
+						href="/">Home</a
+					>
+				</li>
+				<li
+					aria-hidden="true"
+					class="text-gray-500"
+				>
+					/
+				</li>
+				<li
+					aria-current="page"
+					class="font-medium text-gray-900"
+				>
+					Guides
+				</li>
+			</ol>
+
+			<div class="flex flex-wrap items-center gap-2">
+				<a
+					class={`inline-flex min-h-[44px] items-center rounded-full border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 ${FOCUS_RING}`}
+					href="/check"
+				>
+					PWA Checker
+				</a>
+				<a
+					class={`inline-flex min-h-[44px] items-center rounded-full border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 ${FOCUS_RING}`}
+					href="/embed"
+				>
+					Embed &amp; Badge
+				</a>
+			</div>
+		</nav>
+
+		<section class="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-8">
+			<h1 class="text-2xl font-bold tracking-tight text-gray-900 sm:text-4xl">How to install a website as an app</h1>
+			<p class="mt-2 max-w-2xl text-base leading-relaxed text-gray-700">
+				You can add a website to your phone, tablet, or computer so it opens like an app from your Home Screen or Dock.
+				Choose your device and browser below for exact button names, checks, and removal steps.
+			</p>
+
+			<div
+				class="mt-5 flex h-[112px] items-center rounded-xl border border-sky-200 bg-sky-50 px-4 sm:h-[68px]"
+				data-guide-slug={pointer ? pointer.guide.slug : undefined}
+				data-testid={pointer ? 'device-pointer' : 'device-pointer-slot'}
+			>
+				{#if pointer}
+					<div class="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+						<p class="text-sm font-semibold text-sky-950">
+							{pointer.label}
+							<span class="font-normal text-sky-900">Start with the guide for this device.</span>
+						</p>
+						<a
+							class={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg bg-sky-900 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-950 ${FOCUS_RING}`}
+							href={`/guides/${pointer.guide.slug}`}
+						>
+							Open {pointer.guide.shortTitle} guide
+						</a>
+					</div>
+				{:else}
+					<p class="text-sm text-sky-950">
+						Choose your device and browser below to see the exact install steps, how to check it worked, and how to
+						remove it.
+					</p>
+				{/if}
+			</div>
+
+			<p class="mt-4 text-xs text-gray-600">
+				Last verified against official vendor documentation on
+				<time datetime={GUIDES_LAST_VERIFIED}>{GUIDES_LAST_VERIFIED_LABEL}</time>.
+			</p>
+		</section>
+
+		<section
+			aria-labelledby="all-guides-heading"
+			class="mt-6"
+		>
+			<h2
+				class="text-xl font-bold text-gray-900 sm:text-2xl"
+				id="all-guides-heading"
+			>
+				Device and browser guides
+			</h2>
+
+			<ul class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+				{#each GUIDES as guide (guide.slug)}
+					<li class="flex">
+						<a
+							class={`group flex w-full flex-col justify-between rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-sky-300 hover:shadow ${FOCUS_RING}`}
+							href={`/guides/${guide.slug}`}
+						>
+							<div>
+								<div class="flex items-center gap-3">
+									<span
+										class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-900"
+									>
+										<GuideIcon icon={guide.icon} />
+									</span>
+									<h3 class="text-base font-bold text-gray-900 group-hover:text-sky-900">
+										{guide.cardTitle}
+									</h3>
+								</div>
+								<p class="mt-3 text-sm leading-relaxed text-gray-700">
+									{guide.cardSummary}
+								</p>
+							</div>
+
+							<div class="mt-4 border-t border-gray-100 pt-3">
+								<p class="text-xs text-gray-600">{guide.covers}</p>
+								<span class="mt-2 inline-flex items-center text-sm font-semibold text-sky-900">
+									Read guide &rarr;
+								</span>
+							</div>
+						</a>
+					</li>
+				{/each}
+			</ul>
+		</section>
+
+		<section
+			aria-labelledby="quick-comparison-heading"
+			class="mt-8 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-8"
+		>
+			<h2
+				class="text-xl font-bold text-gray-900 sm:text-2xl"
+				id="quick-comparison-heading"
+			>
+				Quick reference by device
+			</h2>
+			<p class="mt-2 text-sm text-gray-700">
+				Exact menu path documented by each browser vendor. Select any platform to see full steps and troubleshooting.
+			</p>
+
+			<div class="mt-4">
+				<table class="w-full table-fixed border-collapse text-left text-xs sm:text-sm">
+					<thead>
+						<tr class="border-b border-gray-200 text-gray-900">
+							<th class="w-[34%] py-2.5 pr-2 font-semibold sm:pr-4">Platform</th>
+							<th class="w-[66%] py-2.5 font-semibold">Documented install path</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-gray-200 text-gray-700 [overflow-wrap:anywhere]">
+						{#each GUIDES as guide (guide.slug)}
+							<tr>
+								<td class="py-2.5 pr-2 font-medium text-gray-900 sm:pr-4">
+									<a
+										class={`inline-flex min-h-[44px] items-center text-sky-900 underline decoration-sky-900/40 hover:decoration-sky-900 ${FOCUS_RING}`}
+										href={`/guides/${guide.slug}`}
+									>
+										{guide.shortTitle}
+									</a>
+								</td>
+								<td class="py-2.5">{guide.quickAction}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		</section>
+
+		<section
+			aria-labelledby="site-owner-tools-heading"
+			class="mt-6 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-8"
+		>
+			<h2
+				class="text-lg font-bold text-gray-900 sm:text-xl"
+				id="site-owner-tools-heading"
+			>
+				Building or running a website?
+			</h2>
+			<p class="mt-1.5 text-sm leading-relaxed text-gray-700">
+				Test whether your website triggers an automatic install prompt in Chrome and Edge, or create a shareable install
+				page for your visitors.
+			</p>
+			<div class="mt-4 flex flex-wrap gap-3">
+				<a
+					class={`inline-flex min-h-[44px] items-center justify-center rounded-lg bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-800 ${FOCUS_RING}`}
+					href="/check"
+				>
+					Check your site on /check
+				</a>
+				<a
+					class={`inline-flex min-h-[44px] items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-900 hover:bg-gray-50 ${FOCUS_RING}`}
+					href="/embed"
+				>
+					Embed an install guide
+				</a>
+			</div>
+		</section>
+	</div>
+</main>
