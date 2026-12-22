@@ -479,6 +479,44 @@ describe('buildCheckReport wording & untrusted text sanitization', () => {
 		assert.match(waitReport.headline, /Wait 4 seconds/i)
 		assert.match(waitReport.summary, /4 seconds/i)
 
+		// Missing pages (404 / 410) report page not found and suggest checking the address; other HTTP errors stay neutral.
+		for (const httpStatus of [404, 410]) {
+			const missing = buildCheckReport({
+				status: 'fallback',
+				domain: 'missing.example',
+				reason: 'http_error',
+				httpStatus,
+				meta: {}
+			})
+			assert.equal(missing.outcome, 'could_not_check')
+			assert.match(missing.headline, new RegExp(`Page not found \\(HTTP ${httpStatus}\\)`))
+			assert.match(missing.summary, /check the address/i)
+			assert.doesNotMatch(missing.headline, /blocked|rejected/i)
+			assert.doesNotMatch(missing.summary, /blocked|rejected/i)
+		}
+
+		const serverError = buildCheckReport({
+			status: 'fallback',
+			domain: 'error.example',
+			reason: 'http_error',
+			httpStatus: 503,
+			meta: {}
+		})
+		assert.equal(serverError.outcome, 'could_not_check')
+		assert.match(serverError.headline, /HTTP 503 error/i)
+		assert.doesNotMatch(serverError.headline, /blocked|rejected/i)
+		assert.doesNotMatch(serverError.summary, /blocked|rejected/i)
+
+		const genericHttpError = buildCheckReport({
+			status: 'fallback',
+			domain: 'error.example',
+			reason: 'http_error',
+			meta: {}
+		})
+		assert.equal(genericHttpError.outcome, 'could_not_check')
+		assert.doesNotMatch(genericHttpError.headline, /blocked|rejected/i)
+		assert.doesNotMatch(genericHttpError.summary, /blocked|rejected/i)
+
 		for (const reason of [
 			'bot_challenge',
 			'http_error',

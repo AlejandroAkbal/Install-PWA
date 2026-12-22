@@ -267,6 +267,8 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 				)
 			}
 			if (host === 'blocked-403.example') return sendHtml(res, '<html><body>Access Denied</body></html>', 403)
+			if (host === 'missing-404.example') return sendHtml(res, '<html><body>Not Found</body></html>', 404)
+			if (host === 'gone-410.example') return sendHtml(res, '<html><body>Gone</body></html>', 410)
 
 			if (host === 'hostile-text.example') {
 				if (path === '/manifest.json') {
@@ -440,7 +442,20 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 			await expect(page.locator('main')).toContainText(/private, local, or restricted/i)
 		}
 
-		for (const domain of ['blocked-403.example', 'private-dns.example', 'nxdomain.example']) {
+		await page.goto(`${APP_BASE}/check?url=missing-404.example`)
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
+		await expect(page.locator('#verdict-heading')).toHaveText('Page not found (HTTP 404)')
+		await expect(page.locator('main')).toContainText(/check the address/i)
+
+		await page.goto(`${APP_BASE}/check?url=gone-410.example`)
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
+		await expect(page.locator('#verdict-heading')).toHaveText('Page not found (HTTP 410)')
+
+		await page.goto(`${APP_BASE}/check?url=blocked-403.example`)
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
+		await expect(page.locator('#verdict-heading')).toHaveText('This site returned an HTTP 403 error')
+
+		for (const domain of ['private-dns.example', 'nxdomain.example']) {
 			await page.goto(`${APP_BASE}/check?url=${encodeURIComponent(domain)}`)
 			await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
 		}

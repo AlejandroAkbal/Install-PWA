@@ -71,8 +71,8 @@ const COULD_NOT_CHECK_REASONS = {
 		'The server returned an automated verification challenge instead of the page itself, so our checker could not read its manifest. Open the site in Chrome DevTools → Application → Manifest to confirm installability.'
 	],
 	http_error: [
-		'This site blocked or rejected our check',
-		'The server returned an HTTP error or blocked automated requests. Visitors can still open the site and install it manually from their browser menu.'
+		'This site returned an HTTP error',
+		'The server returned an HTTP error when we requested this page. Visitors can still open the site in their browser and install it manually from the browser menu.'
 	],
 	manifest_http_error: [
 		'We found a manifest link, but could not fetch it',
@@ -284,8 +284,22 @@ export function buildCheckReport(record, context = {}) {
 			}
 		}
 
+		const httpStatus =
+			typeof record?.httpStatus === 'number' &&
+			Number.isInteger(record.httpStatus) &&
+			record.httpStatus >= 400 &&
+			record.httpStatus <= 599
+				? record.httpStatus
+				: null
 		let [headline, detail] = COULD_NOT_CHECK_REASONS[reason] || COULD_NOT_CHECK_REASONS.upstream_error
-		if (reason === 'rate_limited' && base.retryAfterSeconds > 0) {
+		if (reason === 'http_error' && (httpStatus === 404 || httpStatus === 410)) {
+			headline = `Page not found (HTTP ${httpStatus})`
+			detail =
+				'The server reported that this page does not exist. Check the address and path for typos, or try the site’s homepage instead.'
+		} else if (reason === 'http_error' && httpStatus !== null) {
+			headline = `This site returned an HTTP ${httpStatus} error`
+			detail = `The server responded with HTTP ${httpStatus} when we requested this page, so we could not read its manifest. Visitors can still open the site in their browser and install it manually from the browser menu.`
+		} else if (reason === 'rate_limited' && base.retryAfterSeconds > 0) {
 			const unit = base.retryAfterSeconds === 1 ? 'second' : 'seconds'
 			headline = `Wait ${base.retryAfterSeconds} ${unit} before checking another page on ${domain || 'this site'}`
 			detail = `To avoid flooding ${domain || 'this website'}, we allow a short burst of pages and then pause briefly. Wait about ${base.retryAfterSeconds} ${unit} and select Check again.`

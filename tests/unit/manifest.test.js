@@ -1123,6 +1123,35 @@ describe('createManifestInspector against real local servers', () => {
 				return res.end('Service Unavailable')
 			}
 
+			if (host === 'not-found-404.example') {
+				res.writeHead(404, { 'content-type': 'text/html' })
+				return res.end('<html><head><title>Not Found</title></head><body>404</body></html>')
+			}
+
+			if (host === 'gone-410.example') {
+				res.writeHead(410, { 'content-type': 'text/html' })
+				return res.end('<html><head><title>Gone</title></head><body>410</body></html>')
+			}
+
+			if (host === 'amzn-waf-retry.example') {
+				const ua = String(req.headers['user-agent'] || '')
+				if (ua.includes('Mobile')) {
+					res.writeHead(202, { 'content-type': 'text/html', 'x-amzn-waf-action': 'challenge' })
+					return res.end(
+						'<html><head><title>WAF Challenge</title></head><body><div id="challenge"></div></body></html>'
+					)
+				}
+				res.writeHead(200, { 'content-type': 'text/html' })
+				return res.end(
+					'<html><head><title>Real Storefront</title><link rel="apple-touch-icon" href="/real-apple.png"></head><body>Shop</body></html>'
+				)
+			}
+
+			if (host === 'amzn-waf-always.example') {
+				res.writeHead(202, { 'content-type': 'text/html', 'x-amzn-waf-action': 'challenge' })
+				return res.end('<html><head><title>WAF Challenge</title></head><body><div id="challenge"></div></body></html>')
+			}
+
 			if (host === 'badjson.example' || host === 'huge-manifest.example') {
 				if (path === '/') {
 					res.writeHead(200, { 'content-type': 'text/html' })
@@ -1431,6 +1460,35 @@ describe('createManifestInspector against real local servers', () => {
 		assert.equal(first.status, 'ok')
 		assert.equal(second.status, 'fallback')
 		assert.equal(second.reason, 'busy')
+	})
+
+	test('treats x-amzn-waf-action: challenge on HTTP 202 as a bot challenge so retry result is used', async () => {
+		const inspector = makeInspector({ domainCooldownMs: 0 })
+
+		const retried = await inspector.inspect('amzn-waf-retry.example')
+		assert.equal(retried.status, 'fallback')
+		assert.equal(retried.reason, 'no_manifest')
+		assert.equal(retried.meta.title, 'Real Storefront')
+		assert.equal(retried.meta.appleTouchIcon, 'http://amzn-waf-retry.example/real-apple.png')
+
+		const alwaysChallenged = await inspector.inspect('amzn-waf-always.example')
+		assert.equal(alwaysChallenged.status, 'fallback')
+		assert.equal(alwaysChallenged.reason, 'bot_challenge')
+	})
+
+	test('preserves HTTP status on http_error fallback records (404, 410, 503)', async () => {
+		const inspector = makeInspector({ domainCooldownMs: 0 })
+
+		for (const [domain, status] of [
+			['not-found-404.example', 404],
+			['gone-410.example', 410],
+			['http-error.example', 503]
+		]) {
+			const res = await inspector.inspect(/** @type {string} */ (domain))
+			assert.equal(res.status, 'fallback')
+			assert.equal(res.reason, 'http_error')
+			assert.equal(res.httpStatus, status)
+		}
 	})
 
 	test('does not cache timeout failures so a subsequent retry succeeds', async () => {

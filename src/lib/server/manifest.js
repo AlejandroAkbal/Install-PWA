@@ -1222,6 +1222,13 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 	}
 }
 
+/** @param {import('node:http').IncomingHttpHeaders} headers */
+function hasBotChallengeHeader(headers) {
+	const raw = headers['x-amzn-waf-action']
+	const values = Array.isArray(raw) ? raw : raw ? [raw] : []
+	return values.some((v) => v.split(',').some((part) => part.trim().toLowerCase() === 'challenge'))
+}
+
 /**
  * Build a graceful fallback inspection record with unknown (null) checks so upstream failures never surface as 5xx.
  * @param {string} domain
@@ -1230,6 +1237,7 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
  * @param {{
  *   pageUrl?: string | null,
  *   manifestUrl?: string | null,
+ *   httpStatus?: number,
  *   retryAfterSeconds?: number,
  *   meta?: { title: string | null, description: string | null, themeColor: string | null, appleTouchIcon: string | null }
  * }} [extra]
@@ -1242,6 +1250,12 @@ function buildFallbackRecord(domain, reason, fetchedAt, extra = {}) {
 		fetchedAt,
 		pageUrl: extra.pageUrl || null,
 		manifestUrl: extra.manifestUrl || null,
+		...(typeof extra.httpStatus === 'number' &&
+		Number.isInteger(extra.httpStatus) &&
+		extra.httpStatus >= 100 &&
+		extra.httpStatus <= 599
+			? { httpStatus: extra.httpStatus }
+			: {}),
 		...(typeof extra.retryAfterSeconds === 'number' && extra.retryAfterSeconds > 0
 			? { retryAfterSeconds: extra.retryAfterSeconds }
 			: {}),
@@ -1330,6 +1344,7 @@ export function createManifestInspector(options = {}) {
 			lookup: options.lookup,
 			agent: options.agent,
 			onChunk: (chunk, { finalUrl, headers }) => {
+				if (hasBotChallengeHeader(headers)) return false
 				if (!headParser) headParser = createHtmlHeadParser(finalUrl, headers['content-type'])
 				return headParser.write(chunk)
 			}
@@ -1337,6 +1352,16 @@ export function createManifestInspector(options = {}) {
 
 		if (htmlRes.status < 200 || htmlRes.status >= 400) {
 			return { ok: /** @type {const} */ (false), htmlRes, htmlMeta: null, meta: null }
+		}
+
+		if (hasBotChallengeHeader(htmlRes.headers)) {
+			const emptyMeta = { title: null, description: null, themeColor: null, appleTouchIcon: null }
+			return {
+				ok: /** @type {const} */ (true),
+				htmlRes,
+				htmlMeta: { manifestUrl: null, ...emptyMeta, isBotChallenge: true },
+				meta: emptyMeta
+			}
 		}
 
 		if (!headParser) headParser = createHtmlHeadParser(htmlRes.finalUrl, htmlRes.headers['content-type'])
@@ -1381,7 +1406,10 @@ export function createManifestInspector(options = {}) {
 			}
 
 			if (!page.ok) {
-				return buildFallbackRecord(domain, 'http_error', fetchedAt, { pageUrl: page.htmlRes.finalUrl })
+				return buildFallbackRecord(domain, 'http_error', fetchedAt, {
+					pageUrl: page.htmlRes.finalUrl,
+					httpStatus: page.htmlRes.status
+				})
 			}
 
 			const { htmlRes, htmlMeta, meta } = page
@@ -1418,9 +1446,10 @@ export function createManifestInspector(options = {}) {
 			if (!parsed) {
 				const manifestCt = String(manifestRes.headers['content-type'] || '').toLowerCase()
 				const isChallenge =
-					manifestCt.includes('text/html') &&
-					extractHtmlMeta(manifestRes.body, manifestRes.finalUrl, undefined, manifestRes.headers['content-type'])
-						.isBotChallenge
+					hasBotChallengeHeader(manifestRes.headers) ||
+					(manifestCt.includes('text/html') &&
+						extractHtmlMeta(manifestRes.body, manifestRes.finalUrl, undefined, manifestRes.headers['content-type'])
+							.isBotChallenge)
 				return buildFallbackRecord(domain, isChallenge ? 'bot_challenge' : 'invalid_manifest', fetchedAt, {
 					pageUrl: htmlRes.finalUrl,
 					manifestUrl: manifestRes.finalUrl,
