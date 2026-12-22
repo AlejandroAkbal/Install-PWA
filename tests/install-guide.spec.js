@@ -588,8 +588,13 @@ test('copy URL gives feedback and Share falls back to clipboard', async ({ page 
 	await expect(page.getByRole('status').filter({ hasText: 'URL copied to clipboard' })).toBeVisible()
 	expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
 
+	await page.evaluate(() => {
+		const w = /** @type {any} */ (window)
+		w.__copiedText = undefined
+	})
 	await page.getByRole('button', { name: 'Share' }).click()
 	await expect(page.getByRole('status').filter({ hasText: 'Sharing is unavailable here' })).toBeVisible()
+	expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
 	expect(errors).toEqual([])
 })
 
