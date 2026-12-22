@@ -1,5 +1,5 @@
 <script>
-	import { onMount } from 'svelte'
+	import { onMount, tick } from 'svelte'
 	import { browser } from '$app/environment'
 	import { Tab, TabGroup, TabList } from '@rgossiaux/svelte-headlessui'
 	import DevicePreview from '$lib/components/DevicePreview.svelte'
@@ -29,13 +29,28 @@
 	 */
 	let selectedTab = device.tab
 	let hydrated = browser && document.documentElement.dataset.hydrated === '1'
+	/** @type {HTMLDivElement | undefined} */
+	let tabGroupEl
 
-	onMount(() => {
+	onMount(async () => {
 		if (!hydrated) {
+			const active = document.activeElement
+			const focusedRadioTab =
+				active instanceof HTMLInputElement && active.classList.contains('guide-radio')
+					? tabIndexForDeviceKey(active.value)
+					: null
 			if (document.documentElement.dataset.device) {
 				selectedTab = tabIndexForDeviceKey(document.documentElement.dataset.device)
 			}
 			hydrated = true
+			syncDeviceDataset(device)
+			document.documentElement.dataset.hydrated = '1'
+			if (focusedRadioTab !== null) {
+				await tick()
+				const target = tabGroupEl?.querySelectorAll('[role="tab"]')[focusedRadioTab]
+				if (target instanceof HTMLElement) target.focus({ preventScroll: true })
+			}
+			return
 		}
 		syncDeviceDataset(device)
 		document.documentElement.dataset.hydrated = '1'
@@ -68,6 +83,7 @@
 	class:is-full={!isEmbed}
 >
 	<div
+		bind:this={tabGroupEl}
 		class={isEmbed
 			? 'embed-tabgroup mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1'
 			: 'guide-tabgroup mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1 md:mt-2 md:gap-3'}

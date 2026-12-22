@@ -2177,3 +2177,56 @@ test('tabs still switch when external JS bundles fail to load', async ({ browser
 		await context.close()
 	}
 })
+
+test('pre-hydration radio selection and keyboard focus transfer cleanly on hydration', async ({ browser }) => {
+	const context = await browser.newContext({
+		userAgent: IPHONE_SAFARI_26,
+		viewport: { width: 393, height: 852 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+
+	/** @type {() => void} */
+	let releaseScripts = () => {}
+	const scriptsHeld = new Promise((resolve) => {
+		releaseScripts = () => resolve(undefined)
+	})
+
+	await page.route('**/*', async (route) => {
+		const url = route.request().url()
+		if (url.startsWith(BASE)) {
+			if (new URL(url).pathname.endsWith('.js')) {
+				await scriptsHeld
+				if (page.isClosed()) return
+			}
+			return route.continue()
+		}
+		if (url.startsWith('https://screenshot.akbal.dev/')) {
+			return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
+		}
+		return route.abort()
+	})
+
+	const navigation = page.goto(`${BASE}/from/youtube.com`, { waitUntil: 'load' })
+	await page.waitForSelector('.guide-nojs-tablist label')
+
+	// Select Android before JS bundles hydrate and keep focus on the Android radio input.
+	await page.locator('.guide-nojs-tablist label', { hasText: 'Android' }).click()
+	await page.locator('#guide-tab-android').focus()
+
+	releaseScripts()
+	await navigation
+
+	const androidTab = page.getByRole('tab', { name: 'Android' })
+	await expect(androidTab).toHaveAttribute('aria-selected', 'true')
+	await expect(page.locator('.steps-pane')).toContainText('Install App')
+	expect(
+		await page.evaluate(() => ({
+			role: document.activeElement?.getAttribute('role'),
+			text: document.activeElement?.textContent?.trim()
+		}))
+	).toEqual({ role: 'tab', text: 'Android' })
+
+	await context.close()
+})
