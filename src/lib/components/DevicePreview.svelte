@@ -64,11 +64,11 @@
 >
 	{#if failed}
 		<div
-			class="absolute inset-0 flex flex-col items-center justify-center gap-1 overflow-hidden bg-base-200 p-3 text-center text-sm text-base-content/70 [overflow-wrap:anywhere]"
+			class="preview-fallback absolute inset-0 flex flex-col items-center justify-center gap-1 overflow-hidden bg-base-200 p-3 text-center text-sm text-base-content/70 [overflow-wrap:anywhere]"
 			role="status"
 		>
 			<span class="font-semibold">Preview unavailable</span>
-			<span class="max-w-full">You can still install {domain} using the steps shown.</span>
+			<span class="preview-fallback-detail max-w-full">You can still install {domain} using the steps shown.</span>
 		</div>
 	{:else}
 		<div
@@ -165,6 +165,29 @@
 			bottom: auto;
 			height: calc(100cqh + 2px);
 			transform: translateY(-50%);
+		}
+	}
+
+	/*
+	 * On short preview stages, hide the secondary fallback sentence so the primary
+	 * status label stays centered and unclipped.
+	 */
+	@container (max-height: 120px) {
+		.preview-fallback {
+			padding: 0.375rem 0.5rem;
+			font-size: 0.75rem;
+			line-height: 1.25;
+		}
+
+		.preview-fallback-detail {
+			display: none;
+		}
+
+		.preview-capture::before {
+			content: 'Preview unavailable';
+			padding: 0.375rem 0.5rem;
+			font-size: 0.75rem;
+			line-height: 1.25;
 		}
 	}
 </style>

@@ -2377,15 +2377,175 @@ test('360px Android phones fit long and internationalized domains in Chrome and 
 	}
 })
 
-test('late Inter font arrival loads Inter without shifting installation steps at 768 to 1000px', async ({
+test('Inter var loads and paints on fast visits, is rejected when blocked, and late arrival never shifts desktop or 360px phone layout', async ({
 	browser
 }) => {
-	const widths = [768, 840, 900, 1000]
+	/** @param {import('@playwright/test').Page} page */
+	const hasLoadedInterVar = (page) =>
+		page.evaluate(() =>
+			Array.from(document.fonts).some(
+				(f) =>
+					f.family
+						.replace(/^['"]|['"]$/g, '')
+						.trim()
+						.toLowerCase() === 'inter var' && f.status === 'loaded'
+			)
+		)
 
-	for (const width of widths) {
+	/** @param {import('@playwright/test').CDPSession} cdp */
+	const readPaintedFonts = async (cdp) => {
+		const { root } = await cdp.send('DOM.getDocument', { depth: 0 })
+		const families = new Set()
+		for (const selector of ['h1', 'ol > li']) {
+			const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector })
+			if (!nodeId) continue
+			const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId })
+			for (const font of fonts) families.add(font.familyName)
+		}
+		return Array.from(families)
+	}
+
+	// 1. Fast visit: real Inter var loads and paints; blocking .woff2 must fail the exact family check.
+	{
 		const context = await browser.newContext({
-			userAgent: CHROME_WINDOWS,
-			viewport: { width, height: 720 }
+			userAgent: ANDROID_CHROME,
+			viewport: { width: 360, height: 640 },
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		const cdp = await context.newCDPSession(page)
+		await cdp.send('DOM.enable')
+		await cdp.send('CSS.enable')
+		await stubExternal(page)
+
+		await page.goto(`${BASE}/from/chromewebstore.google.com`, { waitUntil: 'networkidle' })
+		await page.evaluate(() => document.fonts.ready)
+		expect(await hasLoadedInterVar(page), 'Inter var should load on fast visit').toBe(true)
+		const fastFonts = await readPaintedFonts(cdp)
+		expect(
+			fastFonts.some((name) => name.toLowerCase().includes('inter')),
+			`expected Inter platform font on fast visit, got ${JSON.stringify(fastFonts)}`
+		).toBe(true)
+		await context.close()
+	}
+
+	{
+		const context = await browser.newContext({
+			userAgent: ANDROID_CHROME,
+			viewport: { width: 360, height: 640 },
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		const cdp = await context.newCDPSession(page)
+		await cdp.send('DOM.enable')
+		await cdp.send('CSS.enable')
+		await page.route('**/*', (route) => {
+			const url = route.request().url()
+			if (url.startsWith(BASE)) {
+				if (new URL(url).pathname.endsWith('.woff2')) return route.abort()
+				return route.continue()
+			}
+			if (url.startsWith('https://screenshot.akbal.dev/')) {
+				return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
+			}
+			return route.abort()
+		})
+
+		await page.goto(`${BASE}/from/chromewebstore.google.com`, { waitUntil: 'networkidle' })
+		await page.evaluate(() => document.fonts.ready)
+		expect(await hasLoadedInterVar(page), 'Inter Fallback must not satisfy Inter var check').toBe(false)
+		const blockedFonts = await readPaintedFonts(cdp)
+		expect(
+			blockedFonts.some((name) => name.toLowerCase().includes('inter')),
+			`blocked .woff2 must not paint Inter, got ${JSON.stringify(blockedFonts)}`
+		).toBe(false)
+		await context.close()
+	}
+
+	// 2. Late Inter arrival: measure tabs, preview, steps, and buttons across desktop and 360x640 phone cases.
+	const lateCases = [
+		{
+			label: 'Desktop 768 youtube.com',
+			ua: CHROME_WINDOWS,
+			viewport: { width: 768, height: 720 },
+			isMobile: false,
+			hasTouch: false,
+			domain: 'youtube.com',
+			tab: 'Desktop'
+		},
+		{
+			label: 'Desktop 840 youtube.com',
+			ua: CHROME_WINDOWS,
+			viewport: { width: 840, height: 720 },
+			isMobile: false,
+			hasTouch: false,
+			domain: 'youtube.com',
+			tab: 'Desktop'
+		},
+		{
+			label: 'Desktop 900 youtube.com',
+			ua: CHROME_WINDOWS,
+			viewport: { width: 900, height: 720 },
+			isMobile: false,
+			hasTouch: false,
+			domain: 'youtube.com',
+			tab: 'Desktop'
+		},
+		{
+			label: 'Desktop 1000 youtube.com',
+			ua: CHROME_WINDOWS,
+			viewport: { width: 1000, height: 720 },
+			isMobile: false,
+			hasTouch: false,
+			domain: 'youtube.com',
+			tab: 'Desktop'
+		},
+		{
+			label: 'Android 360x640 chromewebstore.google.com',
+			ua: ANDROID_CHROME,
+			viewport: { width: 360, height: 640 },
+			isMobile: true,
+			hasTouch: true,
+			domain: 'chromewebstore.google.com',
+			tab: 'Android'
+		},
+		{
+			label: 'Android 360x640 long domain',
+			ua: ANDROID_CHROME,
+			viewport: { width: 360, height: 640 },
+			isMobile: true,
+			hasTouch: true,
+			domain: 'a-very-long-domain-name-for-testing.example.com',
+			tab: 'Android'
+		},
+		{
+			label: 'Instagram iPhone 360x640 chromewebstore.google.com',
+			ua: INSTAGRAM_IOS,
+			viewport: { width: 360, height: 640 },
+			isMobile: true,
+			hasTouch: true,
+			domain: 'chromewebstore.google.com',
+			tab: 'iOS / iPadOS'
+		},
+		{
+			label: 'Instagram iPhone 360x640 long domain',
+			ua: INSTAGRAM_IOS,
+			viewport: { width: 360, height: 640 },
+			isMobile: true,
+			hasTouch: true,
+			domain: 'a-very-long-domain-name-for-testing.example.com',
+			tab: 'iOS / iPadOS'
+		}
+	]
+
+	for (const c of lateCases) {
+		const context = await browser.newContext({
+			userAgent: c.ua,
+			viewport: c.viewport,
+			isMobile: c.isMobile,
+			hasTouch: c.hasTouch
 		})
 		const page = await context.newPage()
 
@@ -2393,6 +2553,19 @@ test('late Inter font arrival loads Inter without shifting installation steps at
 		let releaseFont = () => {}
 		const fontGate = new Promise((resolve) => {
 			releaseFont = () => resolve(undefined)
+		})
+		let fontStatus = 0
+		/** @type {() => void} */
+		let markFontDone = () => {}
+		const fontDone = new Promise((resolve) => {
+			markFontDone = () => resolve(undefined)
+		})
+
+		page.on('response', (res) => {
+			if (res.url().startsWith(BASE) && new URL(res.url()).pathname.endsWith('.woff2')) {
+				fontStatus = res.status()
+				res.finished().then(markFontDone, markFontDone)
+			}
 		})
 
 		await page.route('**/*', async (route) => {
@@ -2404,63 +2577,163 @@ test('late Inter font arrival loads Inter without shifting installation steps at
 				}
 				return route.continue()
 			}
-			if (url.startsWith('https://rsms.me/')) {
-				await fontGate
-				if (page.isClosed()) return
-				return route.continue()
-			}
 			if (url.startsWith('https://screenshot.akbal.dev/')) {
 				return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
 			}
 			return route.abort()
 		})
 
-		await page.goto(`${BASE}/from/youtube.com`, { waitUntil: 'domcontentloaded' })
-		await expect(page.getByRole('tab', { name: 'Desktop' })).toHaveAttribute('aria-selected', 'true')
+		await page.goto(`${BASE}/from/${c.domain}`, { waitUntil: 'domcontentloaded' })
+		await expect(page.getByRole('tab', { name: c.tab })).toHaveAttribute('aria-selected', 'true')
+		await page.waitForTimeout(150)
 		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 
-		const readSteps = () =>
-			page.evaluate(() =>
-				Array.from(document.querySelectorAll('ol > li')).map((el) => {
+		const readTrackedRects = () =>
+			page.evaluate(() => {
+				/** @param {Element | null} el */
+				const box = (el) => {
+					if (!el) return null
 					const r = el.getBoundingClientRect()
+					if (r.width <= 0 || r.height <= 0) return null
 					return { top: r.top, left: r.left, width: r.width, height: r.height }
-				})
-			)
-
-		const before = await readSteps()
-		releaseFont()
-
-		const interLoaded = await page.evaluate(async () => {
-			const start = Date.now()
-			while (Date.now() - start < 8000) {
-				await document.fonts.ready
-				if ([...document.fonts].some((f) => f.family.toLowerCase().includes('inter') && f.status === 'loaded')) {
-					return true
 				}
-				await new Promise((r) => setTimeout(r, 50))
-			}
-			return false
-		})
+				/** @type {Record<string, { top: number, left: number, width: number, height: number }>} */
+				const out = {}
+				document.querySelectorAll('.tabs .tab').forEach((el, i) => {
+					const r = box(el)
+					if (r) out[`tab-${i}`] = r
+				})
+				const preview = Array.from(document.querySelectorAll('figure')).find((el) => box(el) !== null) ?? null
+				const previewBox = box(preview)
+				if (previewBox) out.preview = previewBox
+				document.querySelectorAll('ol > li').forEach((el, i) => {
+					const r = box(el)
+					if (r) out[`step-${i + 1}`] = r
+				})
+				Array.from(document.querySelectorAll('main button'))
+					.filter((el) => el.getAttribute('role') !== 'tab')
+					.forEach((el, i) => {
+						const r = box(el)
+						if (r) out[`button-${i}`] = r
+					})
+				return out
+			})
+
+		const before = await readTrackedRects()
+		expect(Object.keys(before)).toContain('preview')
+		expect(Object.keys(before)).toContain('tab-0')
+		expect(Object.keys(before)).toContain('step-1')
+		expect(Object.keys(before)).toContain('button-0')
+
+		releaseFont()
+		await Promise.race([fontDone, page.waitForTimeout(5000)])
+		await page.evaluate(() => document.fonts.ready)
+		await page.waitForTimeout(100)
 		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
 
-		const after = await readSteps()
-		expect(interLoaded, `Inter font should load at ${width}px`).toBe(true)
-		expect(after.length).toBe(before.length)
+		const after = await readTrackedRects()
+		expect(fontStatus, `${c.label}: Inter .woff2 request should complete with HTTP 200`).toBe(200)
+		expect(Object.keys(after)).toEqual(Object.keys(before))
 
 		let maxDelta = 0
-		for (let i = 0; i < before.length; i += 1) {
-			maxDelta = Math.max(
-				maxDelta,
-				Math.abs(before[i].top - after[i].top),
-				Math.abs(before[i].height - after[i].height),
-				Math.abs(before[i].left - after[i].left),
-				Math.abs(before[i].width - after[i].width)
+		let worstDetail = ''
+		for (const [key, b] of Object.entries(before)) {
+			const a = after[key]
+			const d = Math.max(
+				Math.abs(b.top - a.top),
+				Math.abs(b.left - a.left),
+				Math.abs(b.width - a.width),
+				Math.abs(b.height - a.height)
 			)
+			if (d > maxDelta) {
+				maxDelta = d
+				worstDetail = `${key}: top ${b.top.toFixed(1)}->${a.top.toFixed(1)} h ${b.height.toFixed(1)}->${a.height.toFixed(1)} left ${b.left.toFixed(1)}->${a.left.toFixed(1)} w ${b.width.toFixed(1)}->${a.width.toFixed(1)}`
+			}
 		}
-		expect(maxDelta, `step shift on late Inter load at ${width}px`).toBeLessThanOrEqual(2)
+		expect(maxDelta, `${c.label} shifted on late Inter arrival (${worstDetail})`).toBeLessThanOrEqual(2)
 
 		await context.close()
 	}
+})
+
+test('320x568 Instagram Android long domain keeps failed preview message unclipped after both copy buttons fail', async ({
+	browser
+}) => {
+	const context = await browser.newContext({
+		userAgent: INSTAGRAM_ANDROID,
+		viewport: { width: 320, height: 568 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+	await stubExternal(page, 'abort', { waitForPaint: true })
+	await page.addInitScript(() => {
+		Object.defineProperty(navigator, 'clipboard', {
+			configurable: true,
+			value: {
+				writeText: () => Promise.reject(new DOMException('Denied', 'NotAllowedError'))
+			}
+		})
+	})
+
+	const response = await page.goto(`${BASE}/from/a-very-long-domain-name-for-testing.example.com`)
+	expect(response?.status()).toBe(200)
+	await expect(page.getByText('Preview unavailable')).toBeVisible()
+
+	await page.getByRole('button', { name: 'Copy link' }).click()
+	await page.getByRole('button', { name: 'Copy URL' }).click()
+	await expect(page.locator('.webview-banner-feedback')).toContainText('Could not copy the link')
+	await expect(page.locator('.guide-footer-feedback')).toContainText('Could not copy URL')
+
+	const metrics = await page.evaluate(() => {
+		const fig = document.querySelector('figure')
+		const status = fig?.querySelector('[role="status"]')
+		const figRect = fig ? fig.getBoundingClientRect() : null
+		/** @type {DOMRect[]} */
+		const textRects = []
+		if (status) {
+			const walker = document.createTreeWalker(status, NodeFilter.SHOW_TEXT)
+			let node
+			while ((node = walker.nextNode())) {
+				if (!node.textContent?.trim()) continue
+				const parent = node.parentElement
+				if (!parent || getComputedStyle(parent).display === 'none') continue
+				const range = document.createRange()
+				range.selectNodeContents(node)
+				for (const rect of Array.from(range.getClientRects())) {
+					if (rect.width > 0 && rect.height > 0) textRects.push(rect)
+				}
+			}
+		}
+		const minClearance =
+			figRect && textRects.length > 0
+				? Math.min(
+						...textRects.flatMap((r) => [
+							r.top - figRect.top,
+							figRect.bottom - r.bottom,
+							r.left - figRect.left,
+							figRect.right - r.right
+						])
+					)
+				: -999
+		return {
+			overflowY: document.documentElement.scrollHeight - window.innerHeight,
+			overflowX: document.documentElement.scrollWidth - window.innerWidth,
+			figH: figRect ? figRect.height : 0,
+			textRectCount: textRects.length,
+			minClearance
+		}
+	})
+
+	expect(metrics.overflowY, 'vertical overflow').toBeLessThanOrEqual(0)
+	expect(metrics.overflowX, 'horizontal overflow').toBeLessThanOrEqual(0)
+	expect(metrics.textRectCount, 'visible failed-preview text rects').toBeGreaterThan(0)
+	expect(
+		metrics.minClearance,
+		`failed-preview text must stay inside the ${metrics.figH.toFixed(1)}px preview without touching edges`
+	).toBeGreaterThanOrEqual(4)
+
+	await context.close()
 })
 
 test('pending copy operations started before domain navigation do not show stale feedback on the new guide', async ({

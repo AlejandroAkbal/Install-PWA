@@ -472,7 +472,7 @@ async function measureRouteStreaming(browser, proxy, profile, route, viewport, c
 			releaseStream()
 			await navPromise
 
-			await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0, {
+			await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0, undefined, {
 				timeout: 10000
 			})
 			await page.evaluate(
