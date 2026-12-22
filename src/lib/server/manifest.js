@@ -1296,7 +1296,7 @@ export function createManifestInspector(options = {}) {
 	const cache = new Map()
 	/** @type {Map<string, Promise<any>>} */
 	const inFlight = new Map()
-	/** @type {Map<string, number>} */
+	/** @type {Map<string, { at: number, fallback: any }>} */
 	const lastTargetFetchAt = new Map()
 	const maxTrackedTargets = Math.max(maxEntries * 2, 100)
 	// Allow a small burst of distinct paths on the same domain (default 3) while keeping the
@@ -1497,12 +1497,13 @@ export function createManifestInspector(options = {}) {
 		if (
 			domainCooldownMs > 0 &&
 			previousTargetAttempt !== undefined &&
-			currentTime - previousTargetAttempt < domainCooldownMs
+			currentTime - previousTargetAttempt.at < domainCooldownMs
 		) {
-			const waitSeconds = Math.max(1, Math.ceil((domainCooldownMs - (currentTime - previousTargetAttempt)) / 1000))
-			if (cached) {
+			const waitSeconds = Math.max(1, Math.ceil((domainCooldownMs - (currentTime - previousTargetAttempt.at)) / 1000))
+			const previous = previousTargetAttempt.fallback || cached
+			if (previous) {
 				return {
-					...cached,
+					...previous,
 					refreshCooldownSeconds: waitSeconds
 				}
 			}
@@ -1516,9 +1517,15 @@ export function createManifestInspector(options = {}) {
 		if (domainBurstLimiter) {
 			const burst = domainBurstLimiter.consume(domain)
 			if (!burst.allowed) {
-				if (cached) {
+				const recentFallback =
+					previousTargetAttempt?.fallback &&
+					currentTime - previousTargetAttempt.at < domainCooldownMs * DEFAULT_DOMAIN_MAX_BURST
+						? previousTargetAttempt.fallback
+						: null
+				const previous = recentFallback || cached
+				if (previous) {
 					return {
-						...cached,
+						...previous,
 						refreshCooldownSeconds: burst.retryAfterSeconds
 					}
 				}
@@ -1528,8 +1535,9 @@ export function createManifestInspector(options = {}) {
 			}
 		}
 
+		const attempt = { at: currentTime, fallback: /** @type {any} */ (null) }
 		lastTargetFetchAt.delete(target)
-		lastTargetFetchAt.set(target, currentTime)
+		lastTargetFetchAt.set(target, attempt)
 		while (lastTargetFetchAt.size > maxTrackedTargets) {
 			lastTargetFetchAt.delete(/** @type {string} */ (lastTargetFetchAt.keys().next().value))
 		}
@@ -1542,6 +1550,8 @@ export function createManifestInspector(options = {}) {
 					setCached(target, record, notInstallableTtlMs)
 				} else if (CACHEABLE_FALLBACK_REASONS.has(record.reason)) {
 					setCached(target, record, MISS_TTL_MS)
+				} else if (domainCooldownMs > 0) {
+					attempt.fallback = record
 				}
 				return record
 			})

@@ -16,6 +16,8 @@ let upstreamServer = null
 let appProcess = null
 let fixableFixed = false
 let slowHits = 0
+/** @type {Record<string, number>} */
+let upstreamHits = {}
 
 /** @param {http.ServerResponse} res @param {string} body @param {number} [status] */
 function sendHtml(res, body, status = 200) {
@@ -97,9 +99,11 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 	test.beforeAll(async () => {
 		fixableFixed = false
 		slowHits = 0
+		upstreamHits = {}
 		upstreamServer = http.createServer((req, res) => {
 			const host = String(req.headers.host || '').split(':')[0]
 			const path = req.url || '/'
+			upstreamHits[host] = (upstreamHits[host] || 0) + 1
 
 			if (host === 'installable.example' || host === LONG_VALID_DOMAIN || host === 'xn--mnchen-3ya.de') {
 				if (path === '/manifest.webmanifest') {
@@ -463,6 +467,16 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		await expect(page.locator('#verdict-heading')).toHaveText('Page not found (HTTP 404)')
 		await expect(page.locator('main')).toContainText(/check the address/i)
 
+		// Immediate Check again within 5 s keeps the 404 verdict, adds the short wait note, and sends 0 upstream fetches.
+		const missing404HitsBefore = upstreamHits['missing-404.example'] || 0
+		await page.getByRole('link', { name: 'Check again' }).click()
+		await expect(page.locator('#verdict-heading')).toHaveText('Page not found (HTTP 404)')
+		await expect(page.locator('main')).toContainText(
+			/Checked a moment ago — wait \d+ seconds? before requesting a fresh copy/i
+		)
+		await expect(page.locator('main')).not.toContainText(/before checking another page/i)
+		expect(upstreamHits['missing-404.example'] || 0).toBe(missing404HitsBefore)
+
 		await page.goto(`${APP_BASE}/check?url=gone-410.example`)
 		await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
 		await expect(page.locator('#verdict-heading')).toHaveText('Page not found (HTTP 410)')
@@ -699,6 +713,18 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		await expect(page.locator('#snippet-iframe')).toHaveValue(/installable\.example\/embed/)
 		await page.getByRole('link', { name: /Minimal/i }).click()
 		await expect(page.locator('#snippet-iframe')).toHaveValue(/height="180"/)
+
+		// Without JavaScript, clicking Check again within 5 s on a 404 keeps the 404 verdict + wait note with 0 upstream hits.
+		await page.goto(`${APP_BASE}/check?url=missing-404-nojs.example`)
+		await expect(page.locator('#verdict-heading')).toHaveText('Page not found (HTTP 404)')
+		const noJsHitsBefore = upstreamHits['missing-404-nojs.example'] || 0
+		await page.getByRole('link', { name: 'Check again' }).click()
+		await expect(page.locator('#verdict-heading')).toHaveText('Page not found (HTTP 404)')
+		await expect(page.locator('main')).toContainText(
+			/Checked a moment ago — wait \d+ seconds? before requesting a fresh copy/i
+		)
+		await expect(page.locator('main')).not.toContainText(/before checking another page/i)
+		expect(upstreamHits['missing-404-nojs.example'] || 0).toBe(noJsHitsBefore)
 		await ctx.close()
 	})
 
