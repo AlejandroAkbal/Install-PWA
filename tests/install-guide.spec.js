@@ -55,41 +55,44 @@ async function installClsObserver(page) {
  * @param {import('@playwright/test').Page} page
  */
 async function assertPreviewImageVisible(page) {
-	const metrics = await page
-		.locator('figure img')
-		.first()
-		.evaluate((element) => {
-			const img = /** @type {HTMLImageElement} */ (element)
-			const rect = img.getBoundingClientRect()
-			const style = getComputedStyle(img)
-			const figure = img.closest('figure')
-			const frame = figure?.getBoundingClientRect()
-			const visible = frame
-				? {
-						left: Math.max(rect.left, frame.left),
-						right: Math.min(rect.right, frame.right),
-						top: Math.max(rect.top, frame.top),
-						bottom: Math.min(rect.bottom, frame.bottom)
-					}
-				: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
-			const layers = document.elementsFromPoint((visible.left + visible.right) / 2, (visible.top + visible.bottom) / 2)
-			const imageIndex = layers.indexOf(img)
-			const aboveImage = imageIndex === -1 ? [] : layers.slice(0, imageIndex)
-			return {
-				opacity: style.opacity,
-				visibility: style.visibility,
-				display: style.display,
-				width: visible.right - visible.left,
-				height: visible.bottom - visible.top,
-				loadingOverlays: figure ? figure.querySelectorAll('.animate-pulse, .skeleton, [aria-busy="true"]').length : 0,
-				imageInStack: imageIndex !== -1,
-				nonDecorativeAboveImage: aboveImage.filter((element) => {
-					const layerStyle = getComputedStyle(element)
-					return layerStyle.pointerEvents !== 'none' || element.matches('.animate-pulse, .skeleton, [aria-busy="true"]')
-				}).length
-			}
-		})
+	const image = page.locator('figure img').first()
+	await expect(image).toHaveJSProperty('complete', true)
+	const metrics = await image.evaluate((element) => {
+		const img = /** @type {HTMLImageElement} */ (element)
+		const rect = img.getBoundingClientRect()
+		const style = getComputedStyle(img)
+		const figure = img.closest('figure')
+		const frame = figure?.getBoundingClientRect()
+		const visible = frame
+			? {
+					left: Math.max(rect.left, frame.left),
+					right: Math.min(rect.right, frame.right),
+					top: Math.max(rect.top, frame.top),
+					bottom: Math.min(rect.bottom, frame.bottom)
+				}
+			: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+		const layers = document.elementsFromPoint((visible.left + visible.right) / 2, (visible.top + visible.bottom) / 2)
+		const imageIndex = layers.indexOf(img)
+		const aboveImage = imageIndex === -1 ? [] : layers.slice(0, imageIndex)
+		return {
+			complete: img.complete,
+			naturalWidth: img.naturalWidth,
+			opacity: style.opacity,
+			visibility: style.visibility,
+			display: style.display,
+			width: visible.right - visible.left,
+			height: visible.bottom - visible.top,
+			loadingOverlays: figure ? figure.querySelectorAll('.animate-pulse, .skeleton, [aria-busy="true"]').length : 0,
+			imageInStack: imageIndex !== -1,
+			nonDecorativeAboveImage: aboveImage.filter((element) => {
+				const layerStyle = getComputedStyle(element)
+				return layerStyle.pointerEvents !== 'none' || element.matches('.animate-pulse, .skeleton, [aria-busy="true"]')
+			}).length
+		}
+	})
 
+	expect(metrics.complete, 'preview image should finish loading').toBe(true)
+	expect(metrics.naturalWidth, 'preview image should decode with a non-zero width').toBeGreaterThan(0)
 	expect(metrics.opacity).toBe('1')
 	expect(metrics.visibility).toBe('visible')
 	expect(metrics.display).not.toBe('none')
