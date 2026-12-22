@@ -506,6 +506,144 @@ describe('extractHtmlMeta & parseManifest', () => {
 		assert.equal(utf16LeMeta.title, 'UTF-16 日本語')
 	})
 
+	test('prescans first 1024 bytes for meta charset and http-equiv per WHATWG order without backtracking', () => {
+		const sjisTitle = Buffer.from([0x89, 0xbf, 0x8a, 0x69]) // "価格" in Shift_JIS
+
+		// <meta charset> only (no header charset).
+		const metaCharsetOnly = Buffer.concat([
+			Buffer.from('<!doctype html><html><head><meta charset="shift_jis"><title>', 'ascii'),
+			sjisTitle,
+			Buffer.from('.com</title><meta name="description" content="', 'ascii'),
+			sjisTitle,
+			Buffer.from('"></head></html>', 'ascii')
+		])
+		const fromMetaCharset = extractHtmlMeta(metaCharsetOnly, 'https://meta-charset.example/', undefined, 'text/html')
+		assert.equal(fromMetaCharset.title, '価格.com')
+		assert.equal(fromMetaCharset.description, '価格')
+
+		// <meta http-equiv="Content-Type" content="..."> only, including single-quoted charset and reversed attribute order.
+		const metaHttpEquivOnly = Buffer.concat([
+			Buffer.from(
+				'<html><head><meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS"><title>',
+				'ascii'
+			),
+			sjisTitle,
+			Buffer.from('</title></head></html>', 'ascii')
+		])
+		assert.equal(
+			extractHtmlMeta(metaHttpEquivOnly, 'https://http-equiv.example/', undefined, 'text/html').title,
+			'価格'
+		)
+
+		const metaReversedSingleQuoted = Buffer.concat([
+			Buffer.from(
+				'<html><head><meta content="text/html; charset=\'shift_jis\'" http-equiv="content-type"><title>',
+				'ascii'
+			),
+			sjisTitle,
+			Buffer.from('</title></head></html>', 'ascii')
+		])
+		assert.equal(
+			extractHtmlMeta(metaReversedSingleQuoted, 'https://http-equiv2.example/', undefined, 'text/html').title,
+			'価格'
+		)
+
+		// Commented-out meta tag and content without http-equiv="content-type" are ignored.
+		const commentAndMissingPragma = Buffer.concat([
+			Buffer.from(
+				'<html><head><!-- <meta charset="windows-1252"> --><meta content="text/html; charset=windows-1252"><meta charset="shift_jis"><title>',
+				'ascii'
+			),
+			sjisTitle,
+			Buffer.from('</title></head></html>', 'ascii')
+		])
+		assert.equal(
+			extractHtmlMeta(commentAndMissingPragma, 'https://comment-meta.example/', undefined, 'text/html').title,
+			'価格'
+		)
+
+		// HTTP header charset disagrees with meta tag: header wins per WHATWG order.
+		const win1252WithSjisMeta = Buffer.concat([
+			Buffer.from('<html><head><meta charset="shift_jis"><title>', 'ascii'),
+			Buffer.from([0x43, 0x61, 0x66, 0xe9, 0x20, 0x97, 0x20, 0x80, 0x31, 0x30]),
+			Buffer.from('</title></head></html>', 'ascii')
+		])
+		assert.equal(
+			extractHtmlMeta(win1252WithSjisMeta, 'https://header-wins.example/', undefined, 'text/html; charset=windows-1252')
+				.title,
+			'Café — €10'
+		)
+
+		// Invalid/unknown header charset falls through to valid meta charset.
+		assert.equal(
+			extractHtmlMeta(
+				metaCharsetOnly,
+				'https://bad-header-meta.example/',
+				undefined,
+				'text/html; charset=nonexistent-xyz'
+			).title,
+			'価格.com'
+		)
+
+		// Meta UTF-16 maps to UTF-8 and replacement/invalid meta labels fall back to UTF-8 safely.
+		const utf8WithUtf16Meta = Buffer.from(
+			'<html><head><meta charset="utf-16"><title>UTF-8 — 日本語</title></head></html>',
+			'utf8'
+		)
+		assert.equal(
+			extractHtmlMeta(utf8WithUtf16Meta, 'https://meta-utf16.example/', undefined, 'text/html').title,
+			'UTF-8 — 日本語'
+		)
+		const utf8WithReplacementMeta = Buffer.from(
+			'<html><head><meta charset="replacement"><meta charset="hz-gb-2312"><title>UTF-8 — 日本語</title></head></html>',
+			'utf8'
+		)
+		assert.equal(
+			extractHtmlMeta(utf8WithReplacementMeta, 'https://meta-repl.example/', undefined, 'text/html').title,
+			'UTF-8 — 日本語'
+		)
+
+		// Page shorter than 1024 bytes with no meta charset still decodes as UTF-8 without losing data.
+		const shortUtf8 = Buffer.from('<html><head><title>短いページ</title></head></html>', 'utf8')
+		assert.ok(shortUtf8.length < 1024)
+		assert.equal(extractHtmlMeta(shortUtf8, 'https://short.example/', undefined, 'text/html').title, '短いページ')
+
+		// Meta tag starting after byte 1024 or straddling byte 1024 is ignored (decoded as UTF-8).
+		const after1024 = Buffer.from(
+			`<html><head>${' '.repeat(1024)}<meta charset="shift_jis"><title>UTF-8 日本語</title></head></html>`,
+			'utf8'
+		)
+		assert.equal(extractHtmlMeta(after1024, 'https://late-meta.example/', undefined, 'text/html').title, 'UTF-8 日本語')
+
+		const straddlePrefix = `<html><head>${' '.repeat(1004)}`
+		assert.equal(Buffer.byteLength(straddlePrefix, 'ascii'), 1016)
+		const straddle1024 = Buffer.from(
+			`${straddlePrefix}<meta charset="shift_jis"><title>UTF-8 Straddle 日本語</title></head></html>`,
+			'utf8'
+		)
+		assert.equal(
+			extractHtmlMeta(straddle1024, 'https://straddle-meta.example/', undefined, 'text/html').title,
+			'UTF-8 Straddle 日本語'
+		)
+
+		// Hostile 1024-byte prefixes (classic regex backtracking traps & malformed tags) stay fast and bounded.
+		const hostilePrefixes = [
+			`<meta http-equiv="content-type" content="${'charset '.repeat(120)}">`,
+			`<meta http-equiv="content-type" content="text/html; ${'charset='.repeat(120)}">`,
+			`<meta ${'a="b" '.repeat(165)}>`,
+			`<!--${' '.repeat(1020)}`,
+			`<meta charset="${'a'.repeat(1020)}`,
+			`${'>'.repeat(1024)}`
+		]
+		for (const prefix of hostilePrefixes) {
+			const payload = Buffer.from(`${prefix}<title>Safe Title</title></head></html>`, 'utf8')
+			const cpuMs = measureMinCpuMs(() =>
+				extractHtmlMeta(payload, 'https://hostile-meta.example/', undefined, 'text/html')
+			)
+			assert.ok(cpuMs < 20, `Hostile 1024-byte prefix took ${cpuMs.toFixed(2)}ms`)
+		}
+	})
+
 	test('parses hostile HTML shapes with linear CPU growth and stops early on 1.5 MB repeated manifest links (< 150 ms)', () => {
 		/** @type {Array<[string, (n: number) => string]>} */
 		const shapes = [
@@ -770,6 +908,95 @@ describe('createManifestInspector against real local servers', () => {
 				return
 			}
 
+			if (host === 'meta-charset-split.example') {
+				res.socket?.setNoDelay(true)
+				res.writeHead(200, { 'content-type': 'text/html' })
+				// Split <meta charset="shift_jis"> across chunks, plus a short (< 1024 byte) total response.
+				const part1 = Buffer.from('<!doctype html><html><head><meta char', 'ascii')
+				const part2 = Buffer.from('set="shift_jis"><title>', 'ascii')
+				const part3 = Buffer.concat([
+					Buffer.from([0x89, 0xbf, 0x8a, 0x69]),
+					Buffer.from(' Split</title></head></html>', 'ascii')
+				])
+				res.write(part1)
+				setTimeout(() => {
+					res.write(part2)
+					setTimeout(() => res.end(part3), 15)
+				}, 15)
+				return
+			}
+
+			if (host === 'meta-short-under-1024.example') {
+				res.writeHead(200, { 'content-type': 'text/html' })
+				return res.end(
+					Buffer.concat([
+						Buffer.from(
+							'<html><head><meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS"><title>',
+							'ascii'
+						),
+						Buffer.from([0x88, 0xa2, 0x95, 0x94, 0x8a, 0xb0]), // "阿部寛" in Shift_JIS
+						Buffer.from('</title></head></html>', 'ascii')
+					])
+				)
+			}
+
+			if (host === 'slow-short-no-meta.example') {
+				res.socket?.setNoDelay(true)
+				res.writeHead(200, { 'content-type': 'text/html' })
+				res.write(Buffer.from('<html><head><title>Slow ', 'utf8'))
+				setTimeout(() => {
+					res.write(Buffer.from('短い', 'utf8'))
+					setTimeout(() => res.end(Buffer.from('</title></head></html>', 'utf8')), 15)
+				}, 15)
+				return
+			}
+
+			if (host === 'meta-header-disagree.example') {
+				res.writeHead(200, { 'content-type': 'text/html; charset=windows-1252' })
+				return res.end(
+					Buffer.concat([
+						Buffer.from('<html><head><meta charset="shift_jis"><title>', 'ascii'),
+						Buffer.from([0x43, 0x61, 0x66, 0xe9]),
+						Buffer.from('</title></head></html>', 'ascii')
+					])
+				)
+			}
+
+			if (host === 'meta-after-1024.example') {
+				res.writeHead(200, { 'content-type': 'text/html' })
+				return res.end(
+					Buffer.from(
+						`<html><head>${' '.repeat(1024)}<meta charset="shift_jis"><title>UTF-8 After 1024 日本語</title></head></html>`,
+						'utf8'
+					)
+				)
+			}
+
+			if (host === 'manifest-timeout.example') {
+				if (path === '/') {
+					res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+					return res.end(
+						'<html><head><title>Timeout Page</title><meta name="description" content="Timeout desc"><meta name="theme-color" content="#123456"><link rel="apple-touch-icon" href="/apple-t.png"><link rel="manifest" href="/slow-manifest.json"></head></html>'
+					)
+				}
+				const t = setTimeout(() => {
+					if (!res.destroyed) {
+						res.writeHead(200, { 'content-type': 'application/json' })
+						res.end('{}')
+					}
+				}, 1500)
+				t.unref()
+				res.on('close', () => clearTimeout(t))
+				return
+			}
+
+			if (host === 'manifest-dns-error.example') {
+				res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+				return res.end(
+					'<html><head><title>DNS Error Page</title><meta name="description" content="DNS desc"><meta name="theme-color" content="#654321"><link rel="apple-touch-icon" href="/apple-d.png"><link rel="manifest" href="http://nxdomain-manifest.example/manifest.json"></head></html>'
+				)
+			}
+
 			if (host === 'nomanifest.example') {
 				res.writeHead(200, { 'content-type': 'text/html' })
 				return res.end('<html><head><title>Plain Site</title></head><body>Hello</body></html>')
@@ -783,7 +1010,9 @@ describe('createManifestInspector against real local servers', () => {
 			if (host === 'badjson.example' || host === 'huge-manifest.example') {
 				if (path === '/') {
 					res.writeHead(200, { 'content-type': 'text/html' })
-					return res.end('<html><head><link rel="manifest" href="/manifest.json"></head></html>')
+					return res.end(
+						'<html><head><title>Oversized Page</title><meta name="description" content="Oversized desc"><meta name="theme-color" content="#abcdef"><link rel="apple-touch-icon" href="/apple-h.png"><link rel="manifest" href="/manifest.json"></head></html>'
+					)
 				}
 				res.writeHead(200, { 'content-type': 'application/json' })
 				return res.end(host === 'badjson.example' ? '{not-valid-json' : `{"name":"${'a'.repeat(150 * 1024)}"}`)
@@ -860,8 +1089,15 @@ describe('createManifestInspector against real local servers', () => {
 		await new Promise((resolve) => trapServer.close(() => resolve(undefined)))
 	})
 
-	const lookup = async (/** @type {string} */ hostname) =>
-		hostname === 'private-target.example' ? [{ address: '10.0.0.1', family: 4 }] : [{ address: PUBLIC_IP, family: 4 }]
+	const lookup = async (/** @type {string} */ hostname) => {
+		if (hostname === 'nxdomain-manifest.example') {
+			const err = Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' })
+			throw err
+		}
+		return hostname === 'private-target.example'
+			? [{ address: '10.0.0.1', family: 4 }]
+			: [{ address: PUBLIC_IP, family: 4 }]
+	}
 
 	const makeInspector = (/** @type {Record<string, unknown>} */ opts = {}) =>
 		createManifestInspector({
@@ -944,6 +1180,55 @@ describe('createManifestInspector against real local servers', () => {
 
 		const bomSplit = await inspector.inspect('utf16-bom-split.example')
 		assert.equal(bomSplit.meta.title, 'Split BOM 日本語')
+
+		const metaSplit = await inspector.inspect('meta-charset-split.example')
+		assert.equal(metaSplit.meta.title, '価格 Split')
+
+		const metaShort = await inspector.inspect('meta-short-under-1024.example')
+		assert.equal(metaShort.meta.title, '阿部寛')
+
+		const slowShort = await inspector.inspect('slow-short-no-meta.example')
+		assert.equal(slowShort.meta.title, 'Slow 短い')
+
+		const headerDisagree = await inspector.inspect('meta-header-disagree.example')
+		assert.equal(headerDisagree.meta.title, 'Café')
+
+		const after1024 = await inspector.inspect('meta-after-1024.example')
+		assert.equal(after1024.meta.title, 'UTF-8 After 1024 日本語')
+	})
+
+	test('preserves parsed page data when manifest fetch throws (timeout, DNS error, oversized manifest)', async () => {
+		const inspector = makeInspector({ timeoutMs: 250, domainCooldownMs: 0 })
+
+		const timedOut = await inspector.inspect('manifest-timeout.example')
+		assert.equal(timedOut.status, 'fallback')
+		assert.equal(timedOut.reason, 'timeout')
+		assert.equal(timedOut.pageUrl, 'http://manifest-timeout.example/')
+		assert.equal(timedOut.manifestUrl, 'http://manifest-timeout.example/slow-manifest.json')
+		assert.equal(timedOut.meta.title, 'Timeout Page')
+		assert.equal(timedOut.meta.description, 'Timeout desc')
+		assert.equal(timedOut.meta.themeColor, '#123456')
+		assert.equal(timedOut.meta.appleTouchIcon, 'http://manifest-timeout.example/apple-t.png')
+
+		const dnsErr = await inspector.inspect('manifest-dns-error.example')
+		assert.equal(dnsErr.status, 'fallback')
+		assert.equal(dnsErr.reason, 'dns_error')
+		assert.equal(dnsErr.pageUrl, 'http://manifest-dns-error.example/')
+		assert.equal(dnsErr.manifestUrl, 'http://nxdomain-manifest.example/manifest.json')
+		assert.equal(dnsErr.meta.title, 'DNS Error Page')
+		assert.equal(dnsErr.meta.description, 'DNS desc')
+		assert.equal(dnsErr.meta.themeColor, '#654321')
+		assert.equal(dnsErr.meta.appleTouchIcon, 'http://manifest-dns-error.example/apple-d.png')
+
+		const huge = await inspector.inspect('huge-manifest.example')
+		assert.equal(huge.status, 'fallback')
+		assert.equal(huge.reason, 'response_too_large')
+		assert.equal(huge.pageUrl, 'http://huge-manifest.example/')
+		assert.equal(huge.manifestUrl, 'http://huge-manifest.example/manifest.json')
+		assert.equal(huge.meta.title, 'Oversized Page')
+		assert.equal(huge.meta.description, 'Oversized desc')
+		assert.equal(huge.meta.themeColor, '#abcdef')
+		assert.equal(huge.meta.appleTouchIcon, 'http://huge-manifest.example/apple-h.png')
 	})
 
 	test('reports null (unknown) for installable, checks, and recommendations on all fallback records', async () => {

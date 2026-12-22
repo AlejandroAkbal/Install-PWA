@@ -31,6 +31,7 @@ const MAX_ATTR_BUFFER = 512
 const MAX_TITLE_BUFFER = 512
 const MAX_HEAD_TAGS = 1500
 const MAX_TAGS_AFTER_MANIFEST = 256
+const PRESCAN_MAX_BYTES = 1024
 
 const HEAD_ALLOWED_TAGS = new Set([
 	'html',
@@ -245,20 +246,178 @@ function parseContentTypeCharset(headerValue) {
 	}
 }
 
+/** @param {number} code */
+function isAsciiWhitespace(code) {
+	return code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20
+}
+
 /**
- * Create a streaming WHATWG TextDecoder for a charset label, falling back to UTF-8.
+ * Resolve a WHATWG encoding label to a canonical TextDecoder name, or null if unsupported.
+ * Per WHATWG HTML prescan rules, meta-declared UTF-16 maps to UTF-8 and x-user-defined to windows-1252.
+ * @param {string | null | undefined} label
+ * @param {boolean} [fromMeta]
+ * @returns {string | null}
+ */
+function resolveEncodingLabel(label, fromMeta = false) {
+	if (!label) return null
+	const trimmed = label.trim()
+	if (!trimmed) return null
+	if (fromMeta && trimmed.toLowerCase() === 'x-user-defined') return 'windows-1252'
+	try {
+		const canonical = new TextDecoder(trimmed).encoding
+		if (fromMeta && (canonical === 'utf-16le' || canonical === 'utf-16be')) return 'utf-8'
+		return canonical
+	} catch {
+		return null
+	}
+}
+
+/**
+ * Create a streaming WHATWG TextDecoder for an encoding label, falling back to UTF-8.
  * @param {string | null | undefined} label
  * @returns {TextDecoder}
  */
 function createHtmlDecoder(label) {
-	if (label) {
-		try {
-			return new TextDecoder(label)
-		} catch {
-			// Unknown or invalid charset labels fall back to UTF-8.
+	return new TextDecoder(resolveEncodingLabel(label) || 'utf-8')
+}
+
+/**
+ * Extract a charset label from a <meta http-equiv="content-type" content="..."> value
+ * per WHATWG HTML "algorithm for extracting a character encoding from a meta element".
+ * Linear-time scan with no backtracking regular expressions.
+ * @param {string} value
+ * @returns {string | null}
+ */
+function extractMetaContentCharset(value) {
+	const lower = value.toLowerCase()
+	let pos = 0
+	while (pos < lower.length) {
+		const idx = lower.indexOf('charset', pos)
+		if (idx === -1) return null
+		pos = idx + 7
+		while (pos < lower.length && isAsciiWhitespace(lower.charCodeAt(pos))) pos++
+		if (pos >= lower.length) return null
+		if (lower.charCodeAt(pos) !== 0x3d) continue
+		pos++
+		while (pos < lower.length && isAsciiWhitespace(lower.charCodeAt(pos))) pos++
+		if (pos >= lower.length) return null
+
+		const ch = lower.charCodeAt(pos)
+		if (ch === 0x22 || ch === 0x27) {
+			const end = lower.indexOf(ch === 0x22 ? '"' : "'", pos + 1)
+			return end === -1 ? null : value.slice(pos + 1, end)
 		}
+		let end = pos
+		while (end < lower.length && !isAsciiWhitespace(lower.charCodeAt(end)) && lower.charCodeAt(end) !== 0x3b) end++
+		return value.slice(pos, end)
 	}
-	return new TextDecoder('utf-8')
+	return null
+}
+
+/**
+ * Prescan up to the first 1024 bytes for <meta charset> or <meta http-equiv="Content-Type">
+ * per WHATWG HTML "prescan a byte stream to determine its encoding".
+ * @param {Uint8Array} bytes
+ * @returns {string | null}
+ */
+function prescanMetaCharset(bytes) {
+	const limit = Math.min(bytes.length, PRESCAN_MAX_BYTES)
+	if (limit === 0) return null
+	const sample = Buffer.from(bytes.buffer, bytes.byteOffset, limit).toString('latin1')
+
+	/** @type {string | null} */
+	let detected = null
+	let inMeta = false
+	/** @type {Set<string> | null} */
+	let seenAttrs = null
+	let gotPragma = false
+	/** @type {boolean | null} */
+	let needPragma = null
+	/** @type {string | null} */
+	let tagCharset = null
+	let attrName = ''
+	let attrVal = ''
+
+	const resetMeta = () => {
+		inMeta = false
+		seenAttrs = null
+		gotPragma = false
+		needPragma = null
+		tagCharset = null
+		attrName = ''
+		attrVal = ''
+	}
+
+	const finishMetaTag = () => {
+		if (inMeta && !detected && needPragma !== null && (!needPragma || gotPragma) && tagCharset) {
+			detected = tagCharset
+			tokenizer.pause()
+		}
+		resetMeta()
+	}
+
+	const noop = () => {}
+	const tokenizer = new Tokenizer(
+		{ decodeEntities: false },
+		{
+			onopentagname(start, end) {
+				if (detected) return
+				resetMeta()
+				if (end - start === 4 && sample.slice(start, end).toLowerCase() === 'meta') {
+					inMeta = true
+					seenAttrs = new Set()
+				}
+			},
+			onattribname(start, end) {
+				if (!inMeta || !seenAttrs) return
+				const name = end - start <= 10 ? sample.slice(start, end).toLowerCase() : ''
+				attrName = name === 'http-equiv' || name === 'content' || name === 'charset' ? name : ''
+				attrVal = ''
+			},
+			onattribdata(start, end) {
+				if (inMeta && attrName) attrVal += sample.slice(start, end)
+			},
+			onattribend() {
+				if (!inMeta || !seenAttrs || !attrName || seenAttrs.has(attrName)) {
+					attrName = ''
+					attrVal = ''
+					return
+				}
+				seenAttrs.add(attrName)
+				if (attrName === 'http-equiv') {
+					if (attrVal.trim().toLowerCase() === 'content-type') gotPragma = true
+				} else if (attrName === 'content') {
+					if (!tagCharset) {
+						const extracted = resolveEncodingLabel(extractMetaContentCharset(attrVal), true)
+						if (extracted) {
+							tagCharset = extracted
+							needPragma = true
+						}
+					}
+				} else if (attrName === 'charset') {
+					tagCharset = resolveEncodingLabel(attrVal, true)
+					needPragma = false
+				}
+				attrName = ''
+				attrVal = ''
+			},
+			onattribentity: noop,
+			onopentagend: finishMetaTag,
+			onselfclosingtag: finishMetaTag,
+			ontext: noop,
+			ontextentity: noop,
+			onclosetag: noop,
+			oncomment: noop,
+			ondeclaration: noop,
+			oncdata: noop,
+			onprocessinginstruction: noop,
+			onend: noop
+		}
+	)
+
+	tokenizer.write(sample)
+	if (!detected) tokenizer.end()
+	return detected
 }
 
 /**
@@ -330,11 +489,11 @@ function createHtmlHeadParser(pageUrl, contentType) {
 	let currentAttrName = ''
 	let currentAttrVal = ''
 	let capturingAttr = false
-	const headerCharset = parseContentTypeCharset(contentType)
+	const headerEncoding = resolveEncodingLabel(parseContentTypeCharset(contentType))
 	/** @type {TextDecoder | null} */
 	let decoder = null
 	/** @type {Buffer} */
-	let bomPending = Buffer.alloc(0)
+	let pendingBytes = Buffer.alloc(0)
 
 	function stopParsing() {
 		done = true
@@ -558,14 +717,22 @@ function createHtmlHeadParser(pageUrl, contentType) {
 				}
 			} else if (chunk.length > 0) {
 				if (!decoder) {
-					const combined = bomPending.length > 0 ? Buffer.concat([bomPending, chunk]) : chunk
+					const combined = pendingBytes.length > 0 ? Buffer.concat([pendingBytes, chunk]) : chunk
 					const bom = sniffBom(combined)
 					if (bom === 'more') {
-						bomPending = Buffer.from(combined)
+						pendingBytes = pendingBytes.length > 0 ? combined : Buffer.from(chunk)
 						return !done
 					}
-					bomPending = Buffer.alloc(0)
-					decoder = createHtmlDecoder(bom || headerCharset)
+					const resolved =
+						bom ||
+						headerEncoding ||
+						(combined.length >= PRESCAN_MAX_BYTES || chunk.includes(0x3e) ? prescanMetaCharset(combined) : null)
+					if (!resolved && combined.length < PRESCAN_MAX_BYTES) {
+						pendingBytes = pendingBytes.length > 0 ? combined : Buffer.from(chunk)
+						return !done
+					}
+					pendingBytes = Buffer.alloc(0)
+					decoder = createHtmlDecoder(resolved)
 					str = decoder.decode(combined, { stream: true })
 				} else {
 					str = decoder.decode(chunk, { stream: true })
@@ -581,10 +748,12 @@ function createHtmlHeadParser(pageUrl, contentType) {
 		finish(linkHeader) {
 			if (!done) {
 				let tail = ''
-				if (!decoder && bomPending.length > 0) {
-					decoder = createHtmlDecoder(headerCharset)
-					tail = decoder.decode(bomPending)
-					bomPending = Buffer.alloc(0)
+				if (!decoder && pendingBytes.length > 0) {
+					const bom = sniffBom(pendingBytes)
+					const resolved = (bom !== 'more' ? bom : null) || headerEncoding || prescanMetaCharset(pendingBytes)
+					decoder = createHtmlDecoder(resolved)
+					tail = decoder.decode(pendingBytes)
+					pendingBytes = Buffer.alloc(0)
 				} else if (decoder) {
 					tail = decoder.decode()
 				}
@@ -999,6 +1168,8 @@ export function createManifestInspector(options = {}) {
 	async function fetchAndInspect(domain) {
 		const fetchedAt = new Date(now()).toISOString()
 		const deadline = Date.now() + timeoutMs
+		/** @type {{ pageUrl?: string | null, manifestUrl?: string | null, meta?: { title: string | null, description: string | null, themeColor: string | null, appleTouchIcon: string | null } }} */
+		let fallbackExtra = {}
 		try {
 			let activeUserAgent = MOBILE_USER_AGENT
 			let page = await fetchHtmlHead(domain, deadline, activeUserAgent)
@@ -1027,13 +1198,11 @@ export function createManifestInspector(options = {}) {
 				return buildFallbackRecord(domain, 'no_manifest', fetchedAt, { pageUrl: htmlRes.finalUrl, meta })
 			}
 
+			fallbackExtra = { pageUrl: htmlRes.finalUrl, manifestUrl: htmlMeta.manifestUrl, meta }
+
 			const remainingForManifest = deadline - Date.now()
 			if (remainingForManifest <= 0) {
-				return buildFallbackRecord(domain, 'timeout', fetchedAt, {
-					pageUrl: htmlRes.finalUrl,
-					manifestUrl: htmlMeta.manifestUrl,
-					meta
-				})
+				return buildFallbackRecord(domain, 'timeout', fetchedAt, fallbackExtra)
 			}
 
 			const manifestRes = await safeFetch(htmlMeta.manifestUrl, {
@@ -1076,7 +1245,7 @@ export function createManifestInspector(options = {}) {
 			}
 		} catch (err) {
 			const reason = err instanceof SsrfError ? ERROR_REASON_MAP[err.code] || 'upstream_error' : 'upstream_error'
-			return buildFallbackRecord(domain, reason, fetchedAt)
+			return buildFallbackRecord(domain, reason, fetchedAt, fallbackExtra)
 		}
 	}
 
