@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
+import http from 'node:http'
+import net from 'node:net'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { describe, test } from 'node:test'
+import zlib from 'node:zlib'
+import { createManifestInspector, HTML_MAX_BYTES } from '../../src/lib/server/manifest.js'
 import { _createInspectGetHandler, _createRateLimiter } from '../../src/routes/api/inspect/+server.js'
+
+const HOSTILE_PORT = 4216
+const PUBLIC_IP = '93.184.216.34'
 
 /**
  * @param {string} query
@@ -85,7 +93,7 @@ describe('/api/inspect GET handler', () => {
 		assert.equal(body.reason, 'timeout')
 	})
 
-	test('uses getClientAddress() by default and ignores spoofed cf-connecting-ip headers', async () => {
+	test('isolates clients via getClientAddress() and ignores spoofed cf-connecting-ip headers', async () => {
 		let fakeNow = 50000
 		const rateLimiter = _createRateLimiter({
 			maxRequests: 2,
@@ -99,7 +107,7 @@ describe('/api/inspect GET handler', () => {
 			rateLimiter
 		})
 
-		// Varying cf-connecting-ip from the same socket address must not bypass rate limiting.
+		// Varying cf-connecting-ip from the same getClientAddress() must not bypass rate limiting.
 		const r1 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.1' }))
 		const r2 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.2' }))
 		const r3 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.3' }))
@@ -111,10 +119,13 @@ describe('/api/inspect GET handler', () => {
 		assert.equal(r3.headers.get('x-robots-tag'), 'noindex')
 		assert.ok(Number(r3.headers.get('retry-after')) >= 1)
 
-		// Distinct getClientAddress() clients should not exceed maxClients bound.
-		await handler(makeEvent('?domain=example.com', { ip: '198.51.100.2' }))
-		await handler(makeEvent('?domain=example.com', { ip: '198.51.100.3' }))
-		await handler(makeEvent('?domain=example.com', { ip: '198.51.100.4' }))
+		// Distinct getClientAddress() clients get independent buckets and respect maxClients bound.
+		const c2 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.2' }))
+		const c3 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.3' }))
+		const c4 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.4' }))
+		assert.equal(c2.status, 200)
+		assert.equal(c3.status, 200)
+		assert.equal(c4.status, 200)
 		assert.equal(rateLimiter.getClientCount(), 3)
 
 		// Advancing time refills tokens.
@@ -123,54 +134,78 @@ describe('/api/inspect GET handler', () => {
 		assert.equal(r4.status, 200)
 	})
 
-	test('trusts cf-connecting-ip only when explicitly enabled via option or TRUST_CF_CONNECTING_IP env', async () => {
-		const rateLimiter = _createRateLimiter({
-			maxRequests: 1,
-			windowMs: 60000,
-			maxClients: 10
-		})
+	test('handles compressed hostile HTML pages through the real handler without stalling the event loop', async () => {
+		const makeRepeated = (/** @type {string} */ token) =>
+			zlib.gzipSync(Buffer.from(token.repeat(Math.ceil(HTML_MAX_BYTES / token.length)).slice(0, HTML_MAX_BYTES)))
 
-		const trustedHandler = _createInspectGetHandler({
-			inspect: async (domain) => ({ status: 'ok', domain }),
-			rateLimiter,
-			trustCfConnectingIp: true
-		})
+		/** @type {Record<string, Buffer>} */
+		const payloads = {
+			'comment-1.example': makeRepeated('<!--'),
+			'comment-2.example': makeRepeated('<!--'),
+			'link-1.example': makeRepeated('<link '),
+			'title-1.example': makeRepeated('<title '),
+			'comment-3.example': makeRepeated('<!--')
+		}
 
-		// Same proxy IP, distinct cf-connecting-ip clients get independent buckets.
-		const a1 = await trustedHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1', cfIp: '198.51.100.50' }))
-		const b1 = await trustedHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1', cfIp: '198.51.100.51' }))
-		const a2 = await trustedHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1', cfIp: '198.51.100.50' }))
-		// Missing cf-connecting-ip falls back to getClientAddress().
-		const fallback1 = await trustedHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1' }))
-		const fallback2 = await trustedHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1' }))
-
-		assert.equal(a1.status, 200)
-		assert.equal(b1.status, 200)
-		assert.equal(a2.status, 429)
-		assert.equal(fallback1.status, 200)
-		assert.equal(fallback2.status, 429)
-
-		// Env var mode: TRUST_CF_CONNECTING_IP=true enables cf-connecting-ip dynamically.
-		const prevEnv = process.env.TRUST_CF_CONNECTING_IP
-		process.env.TRUST_CF_CONNECTING_IP = 'true'
-		try {
-			const envLimiter = _createRateLimiter({ maxRequests: 1, windowMs: 60000 })
-			const envHandler = _createInspectGetHandler({
-				inspect: async (domain) => ({ status: 'ok', domain }),
-				rateLimiter: envLimiter
+		const server = http.createServer((req, res) => {
+			const host = String(req.headers.host || '').split(':')[0]
+			const body = payloads[host]
+			if (!body) {
+				res.writeHead(404)
+				res.end()
+				return
+			}
+			res.writeHead(200, {
+				'content-type': 'text/html; charset=utf-8',
+				'content-encoding': 'gzip'
 			})
-			const e1 = await envHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1', cfIp: '198.51.100.60' }))
-			const e2 = await envHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1', cfIp: '198.51.100.61' }))
-			const e3 = await envHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1', cfIp: '198.51.100.60' }))
-			assert.equal(e1.status, 200)
-			assert.equal(e2.status, 200)
-			assert.equal(e3.status, 429)
-		} finally {
-			if (prevEnv === undefined) {
-				delete process.env.TRUST_CF_CONNECTING_IP
-			} else {
-				process.env.TRUST_CF_CONNECTING_IP = prevEnv
+			res.end(body)
+		})
+
+		await new Promise((resolve) => server.listen(HOSTILE_PORT, '127.0.0.1', () => resolve(undefined)))
+
+		class LocalAgent extends http.Agent {
+			constructor() {
+				super({ keepAlive: false })
+			}
+			/**
+			 * @param {any} _opts
+			 * @param {(err: Error | null, socket?: any) => void} [cb]
+			 */
+			createConnection(_opts, cb) {
+				if (cb) cb(null, net.connect({ host: '127.0.0.1', port: HOSTILE_PORT }))
+				return undefined
 			}
 		}
+
+		const inspector = createManifestInspector({
+			protocol: 'http:',
+			lookup: async () => [{ address: PUBLIC_IP, family: 4 }],
+			agent: new LocalAgent()
+		})
+		const handler = _createInspectGetHandler({
+			inspect: (domain) => inspector.inspect(domain),
+			rateLimiter: _createRateLimiter({ maxRequests: 30, windowMs: 60000 })
+		})
+
+		const monitor = monitorEventLoopDelay({ resolution: 10 })
+		monitor.enable()
+		try {
+			const responses = await Promise.all(
+				Object.keys(payloads).map((host) => handler(makeEvent(`?domain=${host}`, { ip: '198.51.100.99' })))
+			)
+			for (const res of responses) {
+				assert.equal(res.status, 200)
+				const body = await res.json()
+				assert.equal(body.status, 'fallback')
+				assert.equal(body.reason, 'no_manifest')
+			}
+		} finally {
+			monitor.disable()
+			await new Promise((resolve) => server.close(() => resolve(undefined)))
+		}
+
+		const maxStallMs = monitor.max / 1e6
+		assert.ok(maxStallMs < 100, `Expected event-loop stall < 100 ms, got ${maxStallMs.toFixed(2)} ms`)
 	})
 })

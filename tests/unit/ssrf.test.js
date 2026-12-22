@@ -596,6 +596,32 @@ describe('safeFetch against real local servers', () => {
 			() => safeFetch('http://public.example/gzip-bomb', { lookup, agent, maxBytes: 4096 }),
 			(err) => err instanceof SsrfError && err.code === 'RESPONSE_TOO_LARGE'
 		)
+
+		// Streaming onChunk can stop early even when Content-Length exceeds maxBytes,
+		// while still aborting a gzip bomb that exceeds maxBytes before stopping.
+		let streamedChunks = 0
+		const earlyStop = await safeFetch('http://public.example/oversized-cl', {
+			lookup,
+			agent,
+			maxBytes: 4096,
+			onChunk: () => {
+				streamedChunks += 1
+				return false
+			}
+		})
+		assert.equal(earlyStop.status, 200)
+		assert.equal(streamedChunks, 1)
+
+		await assert.rejects(
+			() =>
+				safeFetch('http://public.example/gzip-bomb', {
+					lookup,
+					agent,
+					maxBytes: 4096,
+					onChunk: () => true
+				}),
+			(err) => err instanceof SsrfError && err.code === 'RESPONSE_TOO_LARGE'
+		)
 	})
 
 	test('stops slow headers, slow body drip, and slow DNS lookups', async () => {

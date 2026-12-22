@@ -11,6 +11,7 @@ const MAX_REDIRECTS = 3
 const DEFAULT_MAX_BYTES = 256 * 1024
 
 const USER_AGENT = 'InstallPWA-Inspect/1.0 (+https://www.installpwa.com)'
+const ZLIB_CHUNK_SIZE = 16 * 1024
 const IPV4_COMPAT_DOTTED = /^::(?=\d+\.\d+\.\d+\.\d+$)/
 const FALLBACK_CONNECT_ERROR_CODES = new Set(['ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ETIMEDOUT'])
 
@@ -140,6 +141,7 @@ export function validateHopUrl(rawUrl) {
 /**
  * @typedef {{ address: string, family: number }} LookupRecord
  * @typedef {(hostname: string, options: { all: true, verbatim: true }) => Promise<LookupRecord[]>} LookupAllFn
+ * @typedef {(chunk: Buffer, meta: { status: number, headers: http.IncomingHttpHeaders, finalUrl: string }) => boolean | void} OnChunkFn
  */
 
 /**
@@ -199,7 +201,7 @@ async function resolveAndPin(hostname, lookup, remainingMs) {
  * @param {URL} url
  * @param {string} hostname
  * @param {LookupRecord} pinned
- * @param {{ accept: string, maxBytes: number, remainingMs: number, connectTimeoutMs?: number, agent?: http.Agent | false }} opts
+ * @param {{ accept: string, maxBytes: number, remainingMs: number, connectTimeoutMs?: number, agent?: http.Agent | false, onChunk?: OnChunkFn }} opts
  * @returns {Promise<{ status: number, headers: http.IncomingHttpHeaders, body: Buffer }>}
  */
 function requestPinned(url, hostname, pinned, opts) {
@@ -257,24 +259,35 @@ function requestPinned(url, hostname, pinned, opts) {
 			}
 		}
 
+		const cleanupStreams = () => {
+			if (activeRes && activeStream && activeStream !== activeRes) {
+				activeRes.unpipe()
+			}
+			if (activeStream && activeStream !== activeRes) activeStream.destroy()
+			if (activeRes) activeRes.destroy()
+			req.destroy()
+		}
+
 		/** @param {Error} err */
 		const fail = (err) => {
 			if (settled) return
 			settled = true
 			clearTimeout(timer)
 			clearConnectTimer()
-			if (activeStream && activeStream !== activeRes) activeStream.destroy()
-			if (activeRes) activeRes.destroy()
-			req.destroy()
+			cleanupStreams()
 			reject(err)
 		}
 
-		/** @param {{ status: number, headers: http.IncomingHttpHeaders, body: Buffer }} result */
-		const succeed = (result) => {
+		/**
+		 * @param {{ status: number, headers: http.IncomingHttpHeaders, body: Buffer }} result
+		 * @param {boolean} [closeEarly]
+		 */
+		const succeed = (result, closeEarly = false) => {
 			if (settled) return
 			settled = true
 			clearTimeout(timer)
 			clearConnectTimer()
+			if (closeEarly) cleanupStreams()
 			resolve(result)
 		}
 
@@ -284,17 +297,23 @@ function requestPinned(url, hostname, pinned, opts) {
 			const status = res.statusCode || 0
 
 			if (status >= 300 && status < 400) {
-				res.destroy()
-				succeed({ status, headers: res.headers, body: Buffer.alloc(0) })
+				succeed({ status, headers: res.headers, body: Buffer.alloc(0) }, true)
 				return
 			}
 
-			const contentLength = res.headers['content-length']
-			if (typeof contentLength === 'string') {
-				const parsedLength = Number(contentLength)
-				if (Number.isFinite(parsedLength) && parsedLength > opts.maxBytes) {
-					fail(new SsrfError('RESPONSE_TOO_LARGE', `Response exceeds ${opts.maxBytes} bytes`))
-					return
+			if (opts.onChunk && (status < 200 || status >= 400)) {
+				succeed({ status, headers: res.headers, body: Buffer.alloc(0) }, true)
+				return
+			}
+
+			if (!opts.onChunk) {
+				const contentLength = res.headers['content-length']
+				if (typeof contentLength === 'string') {
+					const parsedLength = Number(contentLength)
+					if (Number.isFinite(parsedLength) && parsedLength > opts.maxBytes) {
+						fail(new SsrfError('RESPONSE_TOO_LARGE', `Response exceeds ${opts.maxBytes} bytes`))
+						return
+					}
 				}
 			}
 
@@ -319,17 +338,18 @@ function requestPinned(url, hostname, pinned, opts) {
 			/** @type {import('node:stream').Readable} */
 			let stream = res
 			if (encoding === 'gzip' || encoding === 'x-gzip') {
-				stream = res.pipe(zlib.createGunzip())
+				stream = res.pipe(zlib.createGunzip({ chunkSize: ZLIB_CHUNK_SIZE }))
 			} else if (encoding === 'deflate') {
-				stream = res.pipe(zlib.createInflate())
+				stream = res.pipe(zlib.createInflate({ chunkSize: ZLIB_CHUNK_SIZE }))
 			} else if (encoding === 'br') {
-				stream = res.pipe(zlib.createBrotliDecompress())
+				stream = res.pipe(zlib.createBrotliDecompress({ chunkSize: ZLIB_CHUNK_SIZE }))
 			}
 			activeStream = stream
 
 			if (stream !== res) {
 				let rawBytes = 0
 				res.on('data', (chunk) => {
+					if (settled) return
 					rawBytes += chunk.length
 					if (rawBytes > opts.maxBytes) {
 						fail(new SsrfError('RESPONSE_TOO_LARGE', `Response exceeds ${opts.maxBytes} bytes`))
@@ -344,7 +364,28 @@ function requestPinned(url, hostname, pinned, opts) {
 			stream.on('data', (chunk) => {
 				if (settled) return
 				const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+				const prevDecoded = decodedBytes
 				decodedBytes += buf.length
+				if (opts.onChunk) {
+					const exceeded = decodedBytes > opts.maxBytes
+					const slice = exceeded ? buf.subarray(0, Math.max(0, opts.maxBytes - prevDecoded)) : buf
+					try {
+						if (slice.length > 0) {
+							const keepReading = opts.onChunk(slice, { status, headers: res.headers, finalUrl: url.href })
+							if (keepReading === false) {
+								succeed({ status, headers: res.headers, body: Buffer.alloc(0) }, true)
+								return
+							}
+						}
+					} catch {
+						fail(new SsrfError('REQUEST_FAILED', 'Failed to process upstream response'))
+						return
+					}
+					if (exceeded) {
+						fail(new SsrfError('RESPONSE_TOO_LARGE', `Decoded response exceeds ${opts.maxBytes} bytes`))
+					}
+					return
+				}
 				if (decodedBytes > opts.maxBytes) {
 					fail(new SsrfError('RESPONSE_TOO_LARGE', `Decoded response exceeds ${opts.maxBytes} bytes`))
 					return
@@ -357,7 +398,7 @@ function requestPinned(url, hostname, pinned, opts) {
 			})
 
 			stream.on('end', () => {
-				succeed({ status, headers: res.headers, body: Buffer.concat(chunks) })
+				succeed({ status, headers: res.headers, body: opts.onChunk ? Buffer.alloc(0) : Buffer.concat(chunks) })
 			})
 		})
 
@@ -400,7 +441,7 @@ function requestPinned(url, hostname, pinned, opts) {
  * @param {URL} url
  * @param {string} hostname
  * @param {LookupRecord[]} pinnedRecords
- * @param {{ accept: string, maxBytes: number, deadline: number, agent?: http.Agent | false }} opts
+ * @param {{ accept: string, maxBytes: number, deadline: number, agent?: http.Agent | false, onChunk?: OnChunkFn }} opts
  * @returns {Promise<{ status: number, headers: http.IncomingHttpHeaders, body: Buffer }>}
  */
 async function requestWithFallback(url, hostname, pinnedRecords, opts) {
@@ -422,7 +463,8 @@ async function requestWithFallback(url, hostname, pinnedRecords, opts) {
 				maxBytes: opts.maxBytes,
 				remainingMs,
 				connectTimeoutMs,
-				agent: opts.agent
+				agent: opts.agent,
+				onChunk: opts.onChunk
 			})
 		} catch (err) {
 			if (err instanceof RetryableConnectError) {
@@ -452,7 +494,8 @@ function defaultLookup(hostname, options) {
  *   timeoutMs?: number,
  *   accept?: string,
  *   lookup?: LookupAllFn,
- *   agent?: http.Agent | false
+ *   agent?: http.Agent | false,
+ *   onChunk?: OnChunkFn
  * }} [options]
  * @returns {Promise<{ status: number, headers: http.IncomingHttpHeaders, body: Buffer, finalUrl: string }>}
  */
@@ -480,7 +523,8 @@ export async function safeFetch(rawUrl, options = {}) {
 			accept,
 			maxBytes,
 			deadline,
-			agent: options.agent
+			agent: options.agent,
+			onChunk: options.onChunk
 		})
 
 		if (res.status >= 300 && res.status < 400) {

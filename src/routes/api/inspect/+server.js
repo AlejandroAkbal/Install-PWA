@@ -71,30 +71,12 @@ export function _createRateLimiter(options = {}) {
 }
 
 /**
- * Check whether cf-connecting-ip should be trusted via explicit proxy configuration.
- * @returns {boolean}
- */
-function shouldTrustCfConnectingIp() {
-	const value = (process.env.TRUST_CF_CONNECTING_IP || '').trim().toLowerCase()
-	return value === 'true' || value === '1'
-}
-
-/**
- * Extract a client identifier for per-client rate limiting.
- * Uses adapter-node's native getClientAddress() by default (which also honors
- * adapter-node's ADDRESS_HEADER / XFF_DEPTH when configured). Only reads
- * cf-connecting-ip directly when explicitly enabled.
- * @param {Request} request
- * @param {() => string} [getClientAddress]
- * @param {boolean} [trustCfConnectingIp]
+ * Extract a client identifier for per-client rate limiting using SvelteKit's
+ * native getClientAddress() (which honors adapter-node's ADDRESS_HEADER / XFF_DEPTH).
+ * @param {(() => string) | undefined} getClientAddress
  * @returns {string}
  */
-function resolveClientKey(request, getClientAddress, trustCfConnectingIp = false) {
-	if (trustCfConnectingIp) {
-		const cfIp = request.headers.get('cf-connecting-ip')
-		if (cfIp && cfIp.trim()) return cfIp.trim().slice(0, 64)
-	}
-
+function resolveClientKey(getClientAddress) {
 	if (typeof getClientAddress === 'function') {
 		try {
 			const addr = getClientAddress()
@@ -111,8 +93,7 @@ function resolveClientKey(request, getClientAddress, trustCfConnectingIp = false
  * Build a GET handler for /api/inspect with injectable inspector and rate limiter.
  * @param {{
  *   inspect?: (domain: string) => Promise<any>,
- *   rateLimiter?: ReturnType<typeof _createRateLimiter>,
- *   trustCfConnectingIp?: boolean
+ *   rateLimiter?: ReturnType<typeof _createRateLimiter>
  * }} [deps]
  */
 export function _createInspectGetHandler(deps = {}) {
@@ -120,14 +101,13 @@ export function _createInspectGetHandler(deps = {}) {
 	const rateLimiter = deps.rateLimiter || _createRateLimiter()
 
 	/** @type {import('./$types').RequestHandler} */
-	return async function GET({ url, request, getClientAddress }) {
+	return async function GET({ url, getClientAddress }) {
 		const domain = normalizeDomain(url.searchParams.get('domain'))
 		if (!domain) {
 			return json({ error: 'Invalid domain' }, { status: 400, headers: NO_STORE_HEADERS })
 		}
 
-		const trustCf = deps.trustCfConnectingIp !== undefined ? deps.trustCfConnectingIp : shouldTrustCfConnectingIp()
-		const clientKey = resolveClientKey(request, getClientAddress, trustCf)
+		const clientKey = resolveClientKey(getClientAddress)
 		const rate = rateLimiter.consume(clientKey)
 		if (!rate.allowed) {
 			return json(

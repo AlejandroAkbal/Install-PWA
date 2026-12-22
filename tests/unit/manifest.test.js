@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import net from 'node:net'
 import { after, before, describe, test } from 'node:test'
-import { createManifestInspector, extractHtmlMeta, parseManifest } from '../../src/lib/server/manifest.js'
+import zlib from 'node:zlib'
+import {
+	createManifestInspector,
+	extractHtmlMeta,
+	HTML_MAX_BYTES,
+	parseManifest
+} from '../../src/lib/server/manifest.js'
 
 const PUBLIC_IP = '93.184.216.34'
 const SERVER_PORT = 4212
@@ -37,7 +43,7 @@ class ManifestTestAgent extends http.Agent {
 }
 
 describe('extractHtmlMeta & parseManifest', () => {
-	test('extracts manifest link, largest apple-touch-icon, theme-color, title, and SW hint', () => {
+	test('extracts manifest link, largest apple-touch-icon, theme-color, title, and description', () => {
 		const html = `<!doctype html>
 <html>
   <head>
@@ -50,7 +56,7 @@ describe('extractHtmlMeta & parseManifest', () => {
     <link href="/app.webmanifest" rel="manifest">
   </head>
   <body>
-    <script>navigator.serviceWorker.register('/sw.js')</script>
+    <link rel="manifest" href="/ignored-body.json">
   </body>
 </html>`
 
@@ -60,17 +66,15 @@ describe('extractHtmlMeta & parseManifest', () => {
 		assert.equal(meta.themeColor, '#0f172a')
 		assert.equal(meta.title, 'Sample & App')
 		assert.equal(meta.description, 'Fast web app')
-		assert.equal(meta.swHint, true)
 	})
 
-	test('falls back to HTTP Link header for manifest and serviceworker', () => {
+	test('falls back to HTTP Link header for manifest', () => {
 		const meta = extractHtmlMeta(
 			'<html><head><title>Header App</title></head></html>',
 			'https://header.example/',
-			'</site.webmanifest>; rel="manifest", </sw.js>; rel="serviceworker"'
+			'</site.webmanifest>; rel="manifest"'
 		)
 		assert.equal(meta.manifestUrl, 'https://header.example/site.webmanifest')
-		assert.equal(meta.swHint, true)
 	})
 
 	test('parses BOM-prefixed manifest, evaluates installability checks, and filters unsafe icon URLs', () => {
@@ -94,7 +98,7 @@ describe('extractHtmlMeta & parseManifest', () => {
 		})}`
 
 		const htmlMeta = extractHtmlMeta(
-			'<html><head><link rel="apple-touch-icon" href="/apple.png"></head><script>navigator.serviceWorker.register("/sw.js")</script></html>',
+			'<html><head><link rel="apple-touch-icon" href="/apple.png"></head></html>',
 			'https://sample.example/'
 		)
 
@@ -109,6 +113,7 @@ describe('extractHtmlMeta & parseManifest', () => {
 		assert.equal(parsed.manifest.explicitId, true)
 		assert.equal(parsed.manifest.name, 'Example App')
 		assert.equal(parsed.manifest.shortName, 'Example')
+		assert.equal(parsed.manifest.preferRelatedApplications, false)
 		assert.equal(parsed.manifest.bestIcon, 'https://sample.example/icons/512-mask.png')
 		assert.equal(parsed.manifest.icons.length, 2, 'javascript: icon URL must be dropped')
 		assert.equal(parsed.checks.https, true)
@@ -122,8 +127,80 @@ describe('extractHtmlMeta & parseManifest', () => {
 		assert.equal(parsed.checks.hasNarrowScreenshot, true)
 		assert.equal(parsed.checks.hasWideScreenshot, true)
 		assert.equal(parsed.checks.hasRichInstallScreenshots, true)
-		assert.equal(parsed.checks.swHint, true)
 		assert.equal(parsed.checks.installable, true)
+	})
+
+	test('marks installable false when prefer_related_applications is true or display_override resolves to browser', () => {
+		const htmlMeta = extractHtmlMeta('<html><head></head></html>', 'https://sample.example/')
+		const baseManifest = {
+			name: 'Criteria App',
+			start_url: '/',
+			display: 'standalone',
+			icons: [
+				{ src: '/192.png', sizes: '192x192', type: 'image/png' },
+				{ src: '/512.png', sizes: '512x512', type: 'image/png' }
+			]
+		}
+
+		const preferRelated = parseManifest(
+			JSON.stringify({ ...baseManifest, prefer_related_applications: true }),
+			'https://sample.example/manifest.json',
+			'https://sample.example/',
+			htmlMeta
+		)
+		if (!preferRelated) throw new Error('Expected parsed manifest')
+		assert.equal(preferRelated.manifest.preferRelatedApplications, true)
+		assert.equal(preferRelated.checks.installable, false)
+
+		const preferFalse = parseManifest(
+			JSON.stringify({ ...baseManifest, prefer_related_applications: false }),
+			'https://sample.example/manifest.json',
+			'https://sample.example/',
+			htmlMeta
+		)
+		if (!preferFalse) throw new Error('Expected parsed manifest')
+		assert.equal(preferFalse.manifest.preferRelatedApplications, false)
+		assert.equal(preferFalse.checks.installable, true)
+
+		const browserOverride = parseManifest(
+			JSON.stringify({ ...baseManifest, display_override: ['browser', 'standalone'] }),
+			'https://sample.example/manifest.json',
+			'https://sample.example/',
+			htmlMeta
+		)
+		if (!browserOverride) throw new Error('Expected parsed manifest')
+		assert.equal(browserOverride.checks.hasInstallableDisplay, false)
+		assert.equal(browserOverride.checks.installable, false)
+
+		const unknownThenBrowser = parseManifest(
+			JSON.stringify({ ...baseManifest, display_override: ['future-mode', 'browser', 'standalone'] }),
+			'https://sample.example/manifest.json',
+			'https://sample.example/',
+			htmlMeta
+		)
+		if (!unknownThenBrowser) throw new Error('Expected parsed manifest')
+		assert.equal(unknownThenBrowser.checks.hasInstallableDisplay, false)
+		assert.equal(unknownThenBrowser.checks.installable, false)
+
+		const wcoOverride = parseManifest(
+			JSON.stringify({ ...baseManifest, display: 'browser', display_override: ['window-controls-overlay', 'browser'] }),
+			'https://sample.example/manifest.json',
+			'https://sample.example/',
+			htmlMeta
+		)
+		if (!wcoOverride) throw new Error('Expected parsed manifest')
+		assert.equal(wcoOverride.checks.hasInstallableDisplay, true)
+		assert.equal(wcoOverride.checks.installable, true)
+
+		const unknownOverrideFallback = parseManifest(
+			JSON.stringify({ ...baseManifest, display: 'standalone', display_override: ['future-mode'] }),
+			'https://sample.example/manifest.json',
+			'https://sample.example/',
+			htmlMeta
+		)
+		if (!unknownOverrideFallback) throw new Error('Expected parsed manifest')
+		assert.equal(unknownOverrideFallback.checks.hasInstallableDisplay, true)
+		assert.equal(unknownOverrideFallback.checks.installable, true)
 	})
 
 	test('rejects monochrome-only icons and undersized/extreme screenshots from installability and rich install checks', () => {
@@ -225,14 +302,13 @@ describe('extractHtmlMeta & parseManifest', () => {
 
 		const linkHeader = [
 			'</decoy.json>; title="; rel=manifest"; rel="preload", </style.css>; title="Main, \\"Quoted\\"; v1"; rel="stylesheet"',
-			'</assets/v1,2/site.webmanifest>; title="One, Two"; rel="preload manifest", </sw,v2.js>; rel=serviceworker'
+			'</assets/v1,2/site.webmanifest>; title="One, Two"; rel="preload manifest"'
 		]
 
 		const meta = extractHtmlMeta(html, 'https://header.example/', linkHeader)
 		assert.equal(meta.title, 'Idea \u{1F4A1} \u2014 Code {A\u00a0B} &lt;ok> \u00a9')
 		assert.equal(meta.description, "Fast \u2014 reliable 'web'\u2026 \uFFFD")
 		assert.equal(meta.manifestUrl, 'https://header.example/assets/v1,2/site.webmanifest')
-		assert.equal(meta.swHint, true)
 	})
 })
 
@@ -335,6 +411,56 @@ describe('createManifestInspector against real local servers', () => {
 				return
 			}
 
+			if (host === 'large-early-link.example') {
+				if (path === '/') {
+					const head =
+						'<!doctype html><html><head><title>Large Early</title><link rel="manifest" href="/manifest.json"></head>'
+					const body = `<body>${'x'.repeat(2 * 1024 * 1024)}</body></html>`
+					const full = Buffer.from(head + body)
+					res.writeHead(200, {
+						'content-type': 'text/html; charset=utf-8',
+						'content-length': String(full.length)
+					})
+					res.end(full)
+					return
+				}
+				if (path === '/manifest.json') {
+					res.writeHead(200, { 'content-type': 'application/manifest+json' })
+					res.end(JSON.stringify({ name: 'Large Early App', display: 'standalone', icons: [] }))
+					return
+				}
+			}
+
+			if (host === 'deep-head-850kb.example') {
+				if (path === '/') {
+					const padding = `<style>${'a{color:#000}'.repeat(67000)}</style>`
+					const head = `<!doctype html><html><head><title>Deep Head</title>${padding}<link rel="manifest" href="/manifest.json"></head>`
+					const body = `<body>${'y'.repeat(1024 * 1024)}</body></html>`
+					const gzipped = zlib.gzipSync(Buffer.from(head + body))
+					res.writeHead(200, {
+						'content-type': 'text/html; charset=utf-8',
+						'content-encoding': 'gzip'
+					})
+					res.end(gzipped)
+					return
+				}
+				if (path === '/manifest.json') {
+					res.writeHead(200, { 'content-type': 'application/manifest+json' })
+					res.end(JSON.stringify({ name: 'Deep Head App', display: 'standalone', icons: [] }))
+					return
+				}
+			}
+
+			if (host === 'oversized-head.example') {
+				const hugeHead = `<!doctype html><html><head>${'z'.repeat(HTML_MAX_BYTES + 64 * 1024)}<link rel="manifest" href="/manifest.json"></head></html>`
+				res.writeHead(200, {
+					'content-type': 'text/html',
+					'content-encoding': 'gzip'
+				})
+				res.end(zlib.gzipSync(Buffer.from(hugeHead)))
+				return
+			}
+
 			if (host === 'slow-timeout.example') {
 				const timer = setTimeout(() => {
 					if (!res.destroyed) {
@@ -383,7 +509,25 @@ describe('createManifestInspector against real local servers', () => {
 		assert.equal(result.checks.hasIcon512, true)
 		assert.equal(result.checks.hasMaskableIcon, true)
 		assert.equal(result.checks.hasAppleTouchIcon, true)
-		assert.equal(result.checks.swHint, true)
+	})
+
+	test('streams large HTML pages with early manifest links and links ~850 KB into <head>, while capping oversized heads', async () => {
+		const agent = new ManifestTestAgent({ serverPort: SERVER_PORT, trapPort: TRAP_PORT })
+		const inspector = createManifestInspector({ protocol: 'http:', lookup, agent })
+
+		const early = await inspector.inspect('large-early-link.example')
+		assert.equal(early.status, 'ok')
+		assert.equal(early.manifest.name, 'Large Early App')
+		assert.equal(early.meta.title, 'Large Early')
+
+		const deep = await inspector.inspect('deep-head-850kb.example')
+		assert.equal(deep.status, 'ok')
+		assert.equal(deep.manifest.name, 'Deep Head App')
+		assert.equal(deep.meta.title, 'Deep Head')
+
+		const oversized = await inspector.inspect('oversized-head.example')
+		assert.equal(oversized.status, 'fallback')
+		assert.equal(oversized.reason, 'response_too_large')
 	})
 
 	test('returns graceful fallback records for missing, malformed, oversized, and SSRF-blocked manifests', async () => {
