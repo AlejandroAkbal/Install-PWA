@@ -2230,3 +2230,300 @@ test('pre-hydration radio selection and keyboard focus transfer cleanly on hydra
 
 	await context.close()
 })
+
+test('Instagram iPhone keeps full-size preview and unclipped error text at 320x568, 375x667, and 390x664', async ({
+	browser
+}) => {
+	const cases = [
+		{ viewport: { width: 320, height: 568 }, domain: 'youtube.com', minW: 240, minH: 165 },
+		{ viewport: { width: 320, height: 568 }, domain: 'chromewebstore.google.com', minW: 240, minH: 165 },
+		{ viewport: { width: 375, height: 667 }, domain: 'youtube.com', minW: 315, minH: 220 },
+		{ viewport: { width: 390, height: 664 }, domain: 'youtube.com', minW: 320, minH: 220 }
+	]
+
+	for (const c of cases) {
+		const context = await browser.newContext({
+			userAgent: INSTAGRAM_IOS,
+			viewport: c.viewport,
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		await stubExternal(page, 'abort', { waitForPaint: true })
+		await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+		const response = await page.goto(`${BASE}/from/${c.domain}`)
+		expect(response?.status()).toBe(200)
+		await expect(page.getByText('Preview unavailable')).toBeVisible()
+		await readSettledCls(page)
+
+		const metrics = await page.evaluate(() => {
+			const fig = document.querySelector('figure')
+			const status = fig?.querySelector('[role="status"]')
+			const figRect = fig ? fig.getBoundingClientRect() : null
+			const spans = status ? Array.from(status.querySelectorAll('span')).map((el) => el.getBoundingClientRect()) : []
+			const gf = document.querySelector('.guide-footer')?.getBoundingClientRect()
+			const sf = document.querySelector('footer')?.getBoundingClientRect()
+			return {
+				overflowY: document.documentElement.scrollHeight - window.innerHeight,
+				overflowX: document.documentElement.scrollWidth - window.innerWidth,
+				figW: figRect ? figRect.width : 0,
+				figH: figRect ? figRect.height : 0,
+				maxSpill:
+					figRect && spans.length
+						? Math.max(
+								0,
+								...spans.flatMap((r) => [
+									figRect.top - r.top,
+									r.bottom - figRect.bottom,
+									figRect.left - r.left,
+									r.right - figRect.right
+								])
+							)
+						: 999,
+				tailGap: gf && sf ? sf.top - gf.bottom : 999
+			}
+		})
+
+		const tag = `${c.viewport.width}x${c.viewport.height} ${c.domain}`
+		expect(metrics.overflowY, `${tag}: vertical overflow`).toBeLessThanOrEqual(0)
+		expect(metrics.overflowX, `${tag}: horizontal overflow`).toBeLessThanOrEqual(0)
+		expect(metrics.figW, `${tag}: preview width`).toBeGreaterThanOrEqual(c.minW)
+		expect(metrics.figH, `${tag}: preview height`).toBeGreaterThanOrEqual(c.minH)
+		expect(metrics.maxSpill, `${tag}: failed preview text spill`).toBeLessThanOrEqual(1)
+		expect(metrics.tailGap, `${tag}: unused gap above footer`).toBeLessThanOrEqual(24)
+
+		await context.close()
+	}
+})
+
+test('360px Android phones fit long and internationalized domains in Chrome and Instagram WebView', async ({
+	browser
+}) => {
+	const cases = [
+		{
+			ua: ANDROID_CHROME,
+			name: 'Android Chrome',
+			viewport: { width: 360, height: 600 },
+			domain: 'a-very-long-domain-name-for-testing.example.com'
+		},
+		{
+			ua: ANDROID_CHROME,
+			name: 'Android Chrome',
+			viewport: { width: 360, height: 640 },
+			domain: 'a-very-long-domain-name-for-testing.example.com'
+		},
+		{
+			ua: ANDROID_CHROME,
+			name: 'Android Chrome',
+			viewport: { width: 360, height: 740 },
+			domain: 'a-very-long-domain-name-for-testing.example.com'
+		},
+		{
+			ua: INSTAGRAM_ANDROID,
+			name: 'Instagram Android',
+			viewport: { width: 360, height: 600 },
+			domain: 'a-very-long-domain-name-for-testing.example.com'
+		},
+		{
+			ua: INSTAGRAM_ANDROID,
+			name: 'Instagram Android',
+			viewport: { width: 360, height: 640 },
+			domain: 'a-very-long-domain-name-for-testing.example.com'
+		},
+		{
+			ua: INSTAGRAM_ANDROID,
+			name: 'Instagram Android',
+			viewport: { width: 360, height: 740 },
+			domain: 'a-very-long-domain-name-for-testing.example.com'
+		},
+		{
+			ua: INSTAGRAM_ANDROID,
+			name: 'Instagram Android',
+			viewport: { width: 360, height: 740 },
+			domain: 'chromewebstore.google.com'
+		},
+		{
+			ua: INSTAGRAM_ANDROID,
+			name: 'Instagram Android',
+			viewport: { width: 360, height: 640 },
+			domain: 'xn--mnchen-3ya.de'
+		}
+	]
+
+	for (const c of cases) {
+		const context = await browser.newContext({
+			userAgent: c.ua,
+			viewport: c.viewport,
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		await stubExternal(page, 'fulfill', { waitForPaint: true })
+		await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+		const response = await page.goto(`${BASE}/from/${c.domain}`)
+		expect(response?.status()).toBe(200)
+		await expect(page.getByRole('tab', { name: 'Android' })).toHaveAttribute('aria-selected', 'true')
+		await assertSingleViewportFit(page, {
+			minStepFontPx: 14,
+			expectedRatio: 360 / 780,
+			lastSelector: 'footer',
+			footerSelector: 'main > section:last-of-type',
+			requireHint: true
+		})
+
+		await context.close()
+	}
+})
+
+test('late Inter font arrival loads Inter without shifting installation steps at 768 to 1000px', async ({
+	browser
+}) => {
+	const widths = [768, 840, 900, 1000]
+
+	for (const width of widths) {
+		const context = await browser.newContext({
+			userAgent: CHROME_WINDOWS,
+			viewport: { width, height: 720 }
+		})
+		const page = await context.newPage()
+
+		/** @type {() => void} */
+		let releaseFont = () => {}
+		const fontGate = new Promise((resolve) => {
+			releaseFont = () => resolve(undefined)
+		})
+
+		await page.route('**/*', async (route) => {
+			const url = route.request().url()
+			if (url.startsWith(BASE)) {
+				if (new URL(url).pathname.endsWith('.woff2')) {
+					await fontGate
+					if (page.isClosed()) return
+				}
+				return route.continue()
+			}
+			if (url.startsWith('https://rsms.me/')) {
+				await fontGate
+				if (page.isClosed()) return
+				return route.continue()
+			}
+			if (url.startsWith('https://screenshot.akbal.dev/')) {
+				return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
+			}
+			return route.abort()
+		})
+
+		await page.goto(`${BASE}/from/youtube.com`, { waitUntil: 'domcontentloaded' })
+		await expect(page.getByRole('tab', { name: 'Desktop' })).toHaveAttribute('aria-selected', 'true')
+		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+
+		const readSteps = () =>
+			page.evaluate(() =>
+				Array.from(document.querySelectorAll('ol > li')).map((el) => {
+					const r = el.getBoundingClientRect()
+					return { top: r.top, left: r.left, width: r.width, height: r.height }
+				})
+			)
+
+		const before = await readSteps()
+		releaseFont()
+
+		const interLoaded = await page.evaluate(async () => {
+			const start = Date.now()
+			while (Date.now() - start < 8000) {
+				await document.fonts.ready
+				if ([...document.fonts].some((f) => f.family.toLowerCase().includes('inter') && f.status === 'loaded')) {
+					return true
+				}
+				await new Promise((r) => setTimeout(r, 50))
+			}
+			return false
+		})
+		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+
+		const after = await readSteps()
+		expect(interLoaded, `Inter font should load at ${width}px`).toBe(true)
+		expect(after.length).toBe(before.length)
+
+		let maxDelta = 0
+		for (let i = 0; i < before.length; i += 1) {
+			maxDelta = Math.max(
+				maxDelta,
+				Math.abs(before[i].top - after[i].top),
+				Math.abs(before[i].height - after[i].height),
+				Math.abs(before[i].left - after[i].left),
+				Math.abs(before[i].width - after[i].width)
+			)
+		}
+		expect(maxDelta, `step shift on late Inter load at ${width}px`).toBeLessThanOrEqual(2)
+
+		await context.close()
+	}
+})
+
+test('pending copy operations started before domain navigation do not show stale feedback on the new guide', async ({
+	browser
+}) => {
+	const context = await browser.newContext({
+		userAgent: INSTAGRAM_IOS,
+		viewport: { width: 393, height: 852 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+	await stubExternal(page)
+	await page.addInitScript(() => {
+		const w = /** @type {any} */ (window)
+		w.__pendingResolvers = []
+		Object.defineProperty(navigator, 'clipboard', {
+			configurable: true,
+			value: {
+				writeText: () =>
+					new Promise((resolve) => {
+						w.__pendingResolvers.push(resolve)
+					})
+			}
+		})
+		Object.defineProperty(navigator, 'share', {
+			configurable: true,
+			value: undefined
+		})
+	})
+
+	await page.goto(`${BASE}/from/youtube.com`)
+	await expect(page.locator('h1')).toHaveText('youtube.com')
+
+	// Start pending copies from footer Copy URL, Share fallback, and WebView banner Copy link.
+	await page.getByRole('button', { name: 'Copy URL' }).click()
+	await page.getByRole('button', { name: 'Share' }).click()
+	await page.getByRole('button', { name: 'Copy link' }).click()
+	expect(await page.evaluate(() => /** @type {any} */ (window).__pendingResolvers.length)).toBe(3)
+
+	// Navigate to another guide via SvelteKit client navigation before the clipboard promises resolve.
+	await page.evaluate(() => {
+		const a = document.createElement('a')
+		a.id = 'test-spa-stale-copy-link'
+		a.href = '/from/paste.photos'
+		a.textContent = 'paste.photos'
+		document.querySelector('main')?.appendChild(a)
+	})
+	await page.locator('#test-spa-stale-copy-link').click()
+	await page.waitForURL('**/from/paste.photos')
+	await expect(page.locator('h1')).toHaveText('paste.photos')
+	// Prove SPA navigation occurred without destroying the pending promises from youtube.com.
+	expect(await page.evaluate(() => /** @type {any} */ (window).__pendingResolvers.length)).toBe(3)
+
+	// Resolve all stale clipboard writes from youtube.com and verify paste.photos stays clean.
+	await page.evaluate(async () => {
+		const w = /** @type {any} */ (window)
+		for (const resolve of w.__pendingResolvers) resolve()
+		await new Promise((r) => setTimeout(r, 50))
+	})
+
+	expect((await page.locator('.guide-footer-feedback').textContent())?.trim()).toBe('')
+	expect(await page.locator('.webview-banner-feedback').count()).toBe(0)
+
+	await context.close()
+})

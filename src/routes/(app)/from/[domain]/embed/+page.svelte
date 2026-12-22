@@ -22,7 +22,9 @@
 	Step 1, Step 2, the hint, and Done remain visible without scrolling.
 -->
 <div class="embed-shell via-base-0 flex flex-col bg-gradient-to-b from-base-100">
-	<main class="embed-main container mx-auto flex w-full flex-col items-center px-3 py-1.5 sm:px-6 lg:px-8">
+	<main
+		class="embed-main container mx-auto flex min-h-0 w-full flex-1 flex-col items-center px-3 py-1.5 sm:px-6 lg:px-8"
+	>
 		<!-- Head -->
 		<section class="w-full min-w-0 shrink-0 text-center">
 			<h1

@@ -100,6 +100,48 @@ function findCutPoints(html, specs) {
 }
 
 /**
+ * Expected cut-point label list for each route so silent marker drift fails immediately.
+ * @param {string} route
+ */
+function expectedCutLabelsForRoute(route) {
+	if (route.endsWith('/embed')) {
+		return [
+			'after-title',
+			'after-tabs',
+			'after-fig-android',
+			'after-fig-ios',
+			'after-preview-stage',
+			'after-step-1',
+			'after-step-2-hint',
+			'after-done'
+		]
+	}
+
+	if (route.startsWith('/from/invalid:')) {
+		return ['after-h1', 'after-p']
+	}
+
+	if (route === '/') {
+		return ['after-header', 'after-h1', 'after-form', 'after-main', 'after-wave-svg']
+	}
+
+	return [
+		'after-header',
+		'after-head',
+		'after-tabs',
+		'after-banner',
+		'after-fig-android',
+		'after-fig-ios',
+		'after-preview-stage',
+		'after-step-1',
+		'after-step-2',
+		'after-step-3-hint',
+		'after-steps',
+		'after-guide-footer'
+	]
+}
+
+/**
  * Build main-element cut points for a route's real SSR HTML.
  * @param {string} route
  * @param {string} html
@@ -331,7 +373,7 @@ function maxShiftBetween(partial, settled) {
 			worstDetail = `${key}: top ${a.top.toFixed(1)}->${b.top.toFixed(1)}, h ${a.height.toFixed(1)}->${b.height.toFixed(1)}, left ${a.left.toFixed(1)}->${b.left.toFixed(1)}, w ${a.width.toFixed(1)}->${b.width.toFixed(1)}`
 		}
 	}
-	return { maxPx: Number(maxPx.toFixed(1)), worstKey, worstDetail }
+	return { maxPx, worstKey, worstDetail }
 }
 
 /**
@@ -381,20 +423,41 @@ async function measureRouteStreaming(browser, proxy, profile, route, viewport, c
 		try {
 			await chunkSent
 			await page.waitForSelector(cut.waitSelector, { state: 'attached', timeout: 10000 })
-			// Let stylesheets finish and paint two animation frames on the partial HTML.
-			await page.evaluate(
+			// Let stylesheets finish, then check whether the browser painted while HTML was paused.
+			// When <link rel="expect" blocking="render"> holds rendering, no paint occurs before release.
+			const pauseState = await page.evaluate(
 				() =>
 					new Promise((resolve) => {
-						const waitFrames = () => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined)))
+						const checkPaint = () => {
+							let rafs = 0
+							let done = false
+							const timer = setTimeout(() => {
+								if (done) return
+								done = true
+								const paints = performance.getEntriesByType('paint').length
+								resolve({ painted: paints > 0 || rafs >= 2 })
+							}, 120)
+							const tick = () => {
+								rafs += 1
+								if (rafs >= 2 && !done) {
+									done = true
+									clearTimeout(timer)
+									resolve({ painted: true })
+									return
+								}
+								if (!done) requestAnimationFrame(tick)
+							}
+							requestAnimationFrame(tick)
+						}
 						const links = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
 						if (links.every((l) => /** @type {HTMLLinkElement} */ (l).sheet)) {
-							waitFrames()
+							checkPaint()
 							return
 						}
 						let pending = links.filter((l) => !(/** @type {HTMLLinkElement} */ (l).sheet)).length
 						const done = () => {
 							pending -= 1
-							if (pending <= 0) waitFrames()
+							if (pending <= 0) checkPaint()
 						}
 						for (const l of links) {
 							if (!(/** @type {HTMLLinkElement} */ (l).sheet)) {
@@ -405,10 +468,13 @@ async function measureRouteStreaming(browser, proxy, profile, route, viewport, c
 					})
 			)
 
-			const partial = await readVisibleRects(page)
+			const partial = pauseState.painted ? await readVisibleRects(page) : null
 			releaseStream()
 			await navPromise
 
+			await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0, {
+				timeout: 10000
+			})
 			await page.evaluate(
 				() =>
 					new Promise((resolve) => {
@@ -423,7 +489,7 @@ async function measureRouteStreaming(browser, proxy, profile, route, viewport, c
 			)
 
 			const settled = await readVisibleRects(page)
-			const diff = maxShiftBetween(partial, settled)
+			const diff = partial ? maxShiftBetween(partial, settled) : { maxPx: 0, worstKey: '', worstDetail: '' }
 			if (diff.maxPx > worstPx) {
 				worstPx = diff.maxPx
 				worstCut = cut.label
@@ -431,7 +497,7 @@ async function measureRouteStreaming(browser, proxy, profile, route, viewport, c
 			}
 			if (diff.maxPx > 2) {
 				failures.push(
-					`${profile.name} ${route} ${viewport.width}x${viewport.height} @ ${cut.label}: ${diff.maxPx}px (${diff.worstDetail})`
+					`${profile.name} ${route} ${viewport.width}x${viewport.height} @ ${cut.label}: ${diff.maxPx.toFixed(1)}px (${diff.worstDetail})`
 				)
 			}
 		} finally {
@@ -446,7 +512,7 @@ async function measureRouteStreaming(browser, proxy, profile, route, viewport, c
 		route,
 		viewport: `${viewport.width}x${viewport.height}`,
 		cutsTested: cuts.length,
-		worstPx,
+		worstPx: Number(worstPx.toFixed(1)),
 		worstCut,
 		worstDetail,
 		failures
@@ -466,7 +532,10 @@ test('streaming partial HTML never shifts already-painted elements by more than 
 		const res = await request.get(`${BASE}${route}`)
 		const html = await res.text()
 		routeCuts[route] = cutPointsForRoute(route, html)
-		expect(routeCuts[route].length, `cut points for ${route}`).toBeGreaterThan(0)
+		expect(
+			routeCuts[route].map((cut) => cut.label),
+			`cut points for ${route}`
+		).toEqual(expectedCutLabelsForRoute(route))
 	}
 
 	/** @type {Array<Awaited<ReturnType<typeof measureRouteStreaming>>>} */

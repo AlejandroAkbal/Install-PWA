@@ -201,7 +201,7 @@
 	</header>
 
 	{#if isGuidePage}
-		<div class="flex min-h-0 flex-1 flex-col">
+		<div class="flex min-h-0 flex-1 flex-col justify-center">
 			<slot />
 		</div>
 	{:else}

@@ -64,11 +64,11 @@
 >
 	{#if failed}
 		<div
-			class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-base-200 p-3 text-center text-sm text-base-content/70"
+			class="absolute inset-0 flex flex-col items-center justify-center gap-1 overflow-hidden bg-base-200 p-3 text-center text-sm text-base-content/70 [overflow-wrap:anywhere]"
 			role="status"
 		>
 			<span class="font-semibold">Preview unavailable</span>
-			<span>You can still install {domain} using the steps shown.</span>
+			<span class="max-w-full">You can still install {domain} using the steps shown.</span>
 		</div>
 	{:else}
 		<div
@@ -115,8 +115,8 @@
 
 <style>
 	.preview-frame {
-		width: min(100cqw, calc(var(--preview-max-h, 480px) * var(--preview-ratio-number)));
-		max-height: var(--preview-max-h, 480px);
+		width: min(100cqw, calc(100cqh * var(--preview-ratio-number)));
+		max-height: 100%;
 	}
 
 	/*
@@ -127,6 +127,7 @@
 	.preview-capture::before {
 		content: attr(data-fallback);
 		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 		position: absolute;
 		inset: 0;
 		z-index: 10;
@@ -140,5 +141,30 @@
 		font-weight: 500;
 		background-color: var(--fallback-b2, oklch(var(--b2) / 1));
 		color: var(--fallback-bc, oklch(var(--bc) / 0.7));
+	}
+
+	/*
+	 * When the stage is short, a portrait phone capture would shrink into a narrow
+	 * centered thumbnail. Fill the stage width instead and crop the device around
+	 * the install menu focus so the preview stays legible and undistorted.
+	 */
+	@container (max-height: 420px) {
+		.preview-frame.portrait {
+			width: 100cqw;
+			height: 100cqh;
+			aspect-ratio: auto;
+		}
+
+		.preview-frame.portrait .preview-device {
+			top: 50%;
+			transform: translateY(-64%);
+		}
+
+		.preview-frame.portrait .preview-capture::before {
+			top: 64%;
+			bottom: auto;
+			height: calc(100cqh + 2px);
+			transform: translateY(-50%);
+		}
 	}
 </style>

@@ -26,8 +26,10 @@
 	let bannerFeedbackTimer
 
 	let lastDomain = ''
+	let actionGeneration = 0
 	$: if (domain !== lastDomain) {
 		lastDomain = domain
+		actionGeneration += 1
 		feedback = ''
 		bannerFeedback = ''
 		clearTimeout(feedbackTimer)
@@ -35,6 +37,7 @@
 	}
 
 	onDestroy(() => {
+		actionGeneration += 1
 		clearTimeout(feedbackTimer)
 		clearTimeout(bannerFeedbackTimer)
 	})
@@ -61,21 +64,27 @@
 	}
 
 	async function copyUrl() {
+		const generation = actionGeneration
 		const copied = await writeClipboard()
+		if (generation !== actionGeneration) return
 		showFeedback(copied ? 'URL copied to clipboard' : 'Could not copy URL. Copy it from the address bar.')
 	}
 
 	async function shareUrl() {
+		const generation = actionGeneration
 		if (typeof navigator.share === 'function') {
 			try {
 				await navigator.share({ title: `Install the ${domain} web app!`, url: window.location.href })
 				return
 			} catch (error) {
+				if (generation !== actionGeneration) return
 				if (error instanceof DOMException && error.name === 'AbortError') return
 			}
 		}
 
+		if (generation !== actionGeneration) return
 		const copied = await writeClipboard()
+		if (generation !== actionGeneration) return
 		showFeedback(
 			copied
 				? 'Sharing is unavailable here. URL copied to clipboard.'
@@ -84,7 +93,9 @@
 	}
 
 	async function copyLinkFromBanner() {
+		const generation = actionGeneration
 		const copied = await writeClipboard()
+		if (generation !== actionGeneration) return
 		bannerFeedback = copied ? 'Link copied to clipboard' : 'Could not copy the link. Copy it from the address bar.'
 		clearTimeout(bannerFeedbackTimer)
 		bannerFeedbackTimer = setTimeout(() => (bannerFeedback = ''), 3000)
@@ -92,7 +103,7 @@
 </script>
 
 <main
-	class="guide-main container mx-auto flex w-full flex-col items-center px-3 py-0.5 sm:px-6 sm:py-1.5 md:py-2 lg:px-8"
+	class="guide-main container mx-auto flex min-h-0 w-full flex-1 flex-col items-center px-3 py-0.5 sm:px-6 sm:py-1.5 md:py-2 lg:px-8"
 >
 	<!-- Head -->
 	<section class="guide-head flex w-full max-w-5xl shrink-0 flex-col items-center gap-0.5 text-center">
@@ -114,7 +125,7 @@
 		</div>
 
 		<h2
-			class="text-xs leading-tight text-base-content/80 md:text-base"
+			class="w-full text-xs leading-tight text-base-content/80 md:text-base"
 			title={domain}
 		>
 			Learn how to install the
@@ -320,7 +331,7 @@
 	/* Very short or narrow compact viewports: keep the banner concise so steps and preview stay unclipped. */
 	@media (max-height: 480px), (max-width: 479px) and (max-height: 560px), (max-width: 359px) and (max-height: 600px) {
 		.webview-banner {
-			padding: 0.125rem 0.5rem;
+			padding: 0.1875rem 0.5rem;
 			border-radius: 0.5rem;
 		}
 
