@@ -174,17 +174,27 @@
 			{liveAnnouncement}
 		</div>
 
-		<section class="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-8">
-			<h1 class="text-2xl font-bold tracking-tight text-gray-900 sm:text-4xl">Embed Install Guide &amp; Badge</h1>
-			<p class="mt-2 max-w-2xl text-base text-gray-700">
-				Enter your website domain to preview the live install guide iframe and copy ready-made HTML, Markdown badge, or
-				QR code snippets. Visitors can install any website from their browser menu — this guide shows the exact steps
-				for their device.
-			</p>
+		<section
+			class={`rounded-2xl border border-gray-200 bg-white shadow-sm ${errorMessage ? 'p-4 sm:p-6' : 'p-5 sm:p-8'}`}
+		>
+			<h1
+				class={errorMessage
+					? 'text-xl font-bold tracking-tight text-gray-900 sm:text-3xl'
+					: 'text-2xl font-bold tracking-tight text-gray-900 sm:text-4xl'}
+			>
+				Embed Install Guide &amp; Badge
+			</h1>
+			{#if !errorMessage}
+				<p class="mt-2 max-w-2xl text-base text-gray-700">
+					Enter your website domain to preview the live install guide iframe and copy ready-made HTML, Markdown badge,
+					or QR code snippets. Visitors can install any website from their browser menu — this guide shows the exact
+					steps for their device.
+				</p>
+			{/if}
 
 			<form
 				action="/embed"
-				class="mt-6"
+				class={errorMessage ? 'mt-4' : 'mt-6'}
 				method="GET"
 				on:submit|preventDefault={() => applyDomain(domainInputEl ? domainInputEl.value : inputValue, presetId)}
 			>
@@ -381,7 +391,7 @@
 						bind:textareaEl={textareaRefs.badgeMarkdown}
 						buttonLabel="Copy Markdown badge"
 						id="snippet-badge-md"
-						label="Markdown badge (for README & docs)"
+						label="Markdown badge (for GitHub README & docs)"
 						onCopy={() => snippets && copySnippet('badgeMarkdown', 'Markdown badge', snippets.badgeMarkdown)}
 						rows={2}
 						state={copyState.badgeMarkdown}
@@ -457,10 +467,11 @@
 				How to embed app install instructions on your site
 			</h2>
 			<p class="mt-2 text-base leading-relaxed text-gray-700">
-				Add a ready-made <strong>Install as App</strong> guide to your help center, onboarding screen, or GitHub README
+				Add a ready-made <strong>Install as App</strong> guide to your help center, docs site, or onboarding screen
 				without writing device-specific instructions. The embedded iframe detects Android, iPhone/iPad, and desktop
-				browsers, guides visitors through browser-menu installation, and stays readable from <strong>180 px</strong> tall
-				and up.
+				browsers, guides visitors through browser-menu installation, and stays readable from <strong>180 px</strong>
+				tall and up. For a <strong>GitHub README</strong>, use the <strong>Markdown badge</strong> above instead —
+				GitHub removes <code>&lt;iframe&gt;</code> tags from rendered Markdown.
 			</p>
 
 			<div class="mt-5">

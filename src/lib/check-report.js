@@ -47,7 +47,7 @@ function formatCheckedAt(iso) {
  * @typedef {{
  *   id: string,
  *   label: string,
- *   status: 'pass' | 'fail' | 'skipped' | 'improve',
+ *   status: 'pass' | 'fail' | 'skipped' | 'improve' | 'unverified',
  *   summary: string,
  *   why: string,
  *   fix: string,
@@ -55,8 +55,21 @@ function formatCheckedAt(iso) {
  * }} CheckItem
  */
 
+/**
+ * @typedef {{
+ *   platform: string,
+ *   badge: string,
+ *   tone: 'pass' | 'warn',
+ *   detail: string
+ * }} PlatformResult
+ */
+
 /** @type {Record<string, [string, string]>} */
 const COULD_NOT_CHECK_REASONS = {
+	bot_challenge: [
+		'This site served a bot protection challenge',
+		'The server returned an automated verification challenge instead of the page itself, so our checker could not read its manifest. Open the site in Chrome DevTools → Application → Manifest to confirm installability.'
+	],
 	http_error: [
 		'This site blocked or rejected our check',
 		'The server returned an HTTP error or blocked automated requests. Visitors can still open the site and install it manually from their browser menu.'
@@ -86,8 +99,8 @@ const COULD_NOT_CHECK_REASONS = {
 		'The site redirected more than 3 times or looped back to itself before serving the page.'
 	],
 	rate_limited: [
-		'Checked very recently — please wait a few seconds',
-		'To avoid flooding target websites, we pause briefly between repeat checks of the same site.'
+		'Paused briefly between checks on this site',
+		'To avoid sending too many requests to one website at once, we pause briefly after a small burst of pages. Wait a few seconds and select Check again.'
 	],
 	busy: ['Our checker is busy right now', 'Too many live checks are running at the same time. Please try again soon.'],
 	upstream_error: [
@@ -138,7 +151,7 @@ const REQUIRED_META = {
 	},
 	icon: {
 		label: 'App icon (144×144 px or larger)',
-		why: 'Chrome and Edge require at least one square PNG, SVG, or WebP icon (≥144×144 px) with purpose "any" for the automatic install prompt. Maskable-only icons do not qualify.',
+		why: 'Chromium requires at least one square PNG, SVG, or WebP icon (≥144×144 px) with purpose "any" for the automatic install prompt (maskable-only icons do not qualify); web.dev and MDN recommend including 192×192 and 512×512 icons.',
 		fix: 'Add square 192×192 and 512×512 PNG icons with default purpose or "purpose": "any".',
 		code: '"icons": [\n  { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },\n  { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }\n]'
 	}
@@ -170,11 +183,17 @@ export function buildCheckReport(record, context = {}) {
 			typeof record?.refreshCooldownSeconds === 'number' && record.refreshCooldownSeconds > 0
 				? record.refreshCooldownSeconds
 				: 0,
+		retryAfterSeconds:
+			typeof record?.retryAfterSeconds === 'number' && record.retryAfterSeconds > 0 ? record.retryAfterSeconds : 0,
 		displayMode: /** @type {string | null} */ (null),
 		manifestId: /** @type {string | null} */ (null),
 		iconCount: 0,
 		screenshotCount: 0,
-		preferRelatedApplications: false
+		preferRelatedApplications: false,
+		prefersRelatedAndroidApp: false,
+		prefersRelatedDesktopApp: false,
+		platformResults: /** @type {PlatformResult[]} */ ([]),
+		badgeLabel: /** @type {string | null} */ (null)
 	}
 
 	const appleIconItem = (/** @type {boolean} */ present) => ({
@@ -182,8 +201,8 @@ export function buildCheckReport(record, context = {}) {
 		label: 'Apple touch icon',
 		status: /** @type {'pass' | 'improve'} */ (present ? 'pass' : 'improve'),
 		summary: present
-			? 'Found <link rel="apple-touch-icon"> in the page head.'
-			: 'No <link rel="apple-touch-icon"> tag found in <head>.',
+			? 'Found <link rel="apple-touch-icon"> in the HTML we received.'
+			: 'No <link rel="apple-touch-icon"> tag found in the HTML we received.',
 		why: 'Safari on iPhone and iPad uses apple-touch-icon (typically 180×180 PNG) for the Home Screen icon.',
 		fix: 'Add <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"> inside <head>.',
 		code: '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">'
@@ -193,7 +212,10 @@ export function buildCheckReport(record, context = {}) {
 		const reason = typeof record?.reason === 'string' ? record.reason : 'upstream_error'
 		if (reason === 'no_manifest' || reason === 'invalid_manifest') {
 			const isHttps = Boolean(pageUrl?.href.startsWith('https://'))
-			const isInvalidJson = reason === 'invalid_manifest'
+			const isNoManifest = reason === 'no_manifest'
+			const skipSummary = isNoManifest
+				? 'Not checked because no manifest link was found in the HTML we received.'
+				: 'Not checked until a valid JSON manifest is available.'
 			/** @type {CheckItem[]} */
 			const requiredChecks = [
 				{
@@ -205,22 +227,25 @@ export function buildCheckReport(record, context = {}) {
 				{
 					id: 'manifest',
 					...REQUIRED_META.manifest,
-					status: 'fail',
-					summary: isInvalidJson
-						? 'A manifest link was found, but the file is not valid JSON.'
-						: 'No <link rel="manifest"> tag or HTTP Link manifest header was found on this page.',
-					fix: isInvalidJson
-						? 'Fix syntax errors so the manifest returns a valid UTF-8 JSON object with Content-Type: application/manifest+json.'
-						: 'Add <link rel="manifest" href="/manifest.webmanifest"> inside <head> and serve a valid JSON manifest.',
-					code: isInvalidJson
-						? MINIMAL_MANIFEST_SNIPPET
-						: `<link rel="manifest" href="/manifest.webmanifest">\n\n${MINIMAL_MANIFEST_SNIPPET}`
+					status: isNoManifest ? 'unverified' : 'fail',
+					summary: isNoManifest
+						? 'No <link rel="manifest"> tag or HTTP Link manifest header appeared in the static HTML we received.'
+						: 'A manifest link was found, but the response we received was not valid JSON.',
+					why: isNoManifest
+						? 'Our checker does not run page JavaScript, so a manifest added by scripts or hidden by bot protection will not appear here.'
+						: REQUIRED_META.manifest.why,
+					fix: isNoManifest
+						? 'Open this page in Chrome DevTools → Application → Manifest to confirm. If the page has no manifest, add <link rel="manifest" href="/manifest.webmanifest"> inside <head> and serve valid JSON.'
+						: 'Fix JSON syntax errors and serve a valid UTF-8 JSON object with Content-Type: application/manifest+json. If the manifest URL uses bot protection or login redirects, confirm it in Chrome DevTools → Application → Manifest.',
+					code: isNoManifest
+						? `<link rel="manifest" href="/manifest.webmanifest">\n\n${MINIMAL_MANIFEST_SNIPPET}`
+						: MINIMAL_MANIFEST_SNIPPET
 				},
 				...['name', 'start_url', 'display', 'icon'].map((id) => ({
 					id,
 					...REQUIRED_META[/** @type {'name' | 'start_url' | 'display' | 'icon'} */ (id)],
 					status: /** @type {const} */ ('skipped'),
-					summary: 'Not checked until a valid manifest is available.',
+					summary: skipSummary,
 					code: undefined
 				}))
 			]
@@ -231,23 +256,27 @@ export function buildCheckReport(record, context = {}) {
 					id: 'manifest_extras',
 					label: '192/512 icons, maskable icon, explicit id, and screenshots',
 					status: 'skipped',
-					summary: 'Add a valid manifest first to check optional icon, id, and richer install sheet fields.',
+					summary: isNoManifest
+						? skipSummary
+						: 'Fix the manifest response first to check optional icon, id, and richer install sheet fields.',
 					why: 'These optional manifest fields polish your icon on Android and enable Chrome’s richer install sheet.',
-					fix: 'Once your manifest is live, use Check again to inspect every recommendation.'
+					fix: isNoManifest
+						? 'Once a manifest link is present in the HTML, use Check again to inspect every recommendation.'
+						: 'Once your manifest returns valid JSON, use Check again to inspect every recommendation.'
 				}
 			]
 			return {
 				...base,
-				outcome: /** @type {const} */ ('not_installable'),
+				outcome: isNoManifest ? /** @type {const} */ ('no_manifest') : /** @type {const} */ ('not_installable'),
 				reason,
 				displayName: metaTitle || domain,
 				description: metaDescription,
-				headline: isInvalidJson
-					? 'No automatic install prompt in Chrome or Edge (invalid manifest)'
-					: 'No automatic install prompt in Chrome or Edge (no web app manifest)',
-				summary: isInvalidJson
-					? 'We found a manifest link, but it is not valid JSON, so Chrome and Edge will not show an automatic install prompt. Visitors can still install this site manually from the browser menu.'
-					: 'This page does not link a web app manifest, so Chrome and Edge will not show an automatic install prompt. Visitors can still install it manually from the browser menu.',
+				headline: isNoManifest
+					? 'We found no manifest link in the HTML we received'
+					: 'Manifest response we received is not valid JSON',
+				summary: isNoManifest
+					? 'We do not run JavaScript, so a manifest added by scripts or hidden by bot protection will not appear here. Confirm in Chrome DevTools → Application → Manifest.'
+					: 'We found a manifest link, but the file we received was not valid JSON. Chrome and Edge need valid JSON for an automatic install prompt; if the manifest URL is gated by bot protection or login, confirm it in Chrome DevTools → Application → Manifest. Visitors can still install this site manually from the browser menu.',
 				requiredChecks,
 				recommendations,
 				failedRequiredCount: requiredChecks.filter((c) => c.status === 'fail').length,
@@ -255,7 +284,12 @@ export function buildCheckReport(record, context = {}) {
 			}
 		}
 
-		const [headline, detail] = COULD_NOT_CHECK_REASONS[reason] || COULD_NOT_CHECK_REASONS.upstream_error
+		let [headline, detail] = COULD_NOT_CHECK_REASONS[reason] || COULD_NOT_CHECK_REASONS.upstream_error
+		if (reason === 'rate_limited' && base.retryAfterSeconds > 0) {
+			const unit = base.retryAfterSeconds === 1 ? 'second' : 'seconds'
+			headline = `Wait ${base.retryAfterSeconds} ${unit} before checking another page on ${domain || 'this site'}`
+			detail = `To avoid flooding ${domain || 'this website'}, we allow a short burst of pages and then pause briefly. Wait about ${base.retryAfterSeconds} ${unit} and select Check again.`
+		}
 		return {
 			...base,
 			outcome: /** @type {const} */ ('could_not_check'),
@@ -300,7 +334,7 @@ export function buildCheckReport(record, context = {}) {
 			status: checks.hasName ? 'pass' : 'fail',
 			summary: checks.hasName
 				? `Found app name "${sanitizeText(manifest.shortName || manifest.name, 60)}".`
-				: 'Neither "name" nor "short_name" is set in the manifest.'
+				: 'Neither "name" nor "short_name" is set in the manifest we fetched.'
 		},
 		{
 			id: 'start_url',
@@ -308,7 +342,7 @@ export function buildCheckReport(record, context = {}) {
 			status: checks.hasValidStartUrl ? 'pass' : 'fail',
 			summary: checks.hasValidStartUrl
 				? 'Manifest specifies a valid start_url on the same origin.'
-				: 'Missing or cross-origin "start_url" in the manifest.'
+				: 'Missing or cross-origin "start_url" in the manifest we fetched.'
 		},
 		{
 			id: 'display',
@@ -316,7 +350,7 @@ export function buildCheckReport(record, context = {}) {
 			status: checks.hasInstallableDisplay ? 'pass' : 'fail',
 			summary: checks.hasInstallableDisplay
 				? `Display mode resolves to an app-like mode (${displayMode || 'standalone'}).`
-				: `Effective display mode is "${displayMode || 'browser'}", which opens as a regular browser tab.`
+				: `Effective display mode in the manifest we fetched is "${displayMode || 'browser'}", which opens as a regular browser tab.`
 		},
 		{
 			id: 'icon',
@@ -324,7 +358,7 @@ export function buildCheckReport(record, context = {}) {
 			status: checks.hasInstallableIcon ? 'pass' : 'fail',
 			summary: checks.hasInstallableIcon
 				? `Found a square PNG, SVG, or WebP icon ≥144×144 px with purpose "any" (${iconCount} icon${iconCount === 1 ? '' : 's'} declared).`
-				: 'No square PNG, SVG (sizes="any"), or WebP icon ≥144×144 px with purpose "any" was found.'
+				: 'No square PNG, SVG (sizes="any"), or WebP icon ≥144×144 px with purpose "any" was declared in the manifest we fetched.'
 		}
 	]
 
@@ -342,7 +376,7 @@ export function buildCheckReport(record, context = {}) {
 					: rec.hasIcon512
 						? 'Has a 512×512 icon, but is missing a 192×192 icon.'
 						: 'Missing recommended 192×192 and 512×512 square icons.',
-			why: 'Providing both 192 px and 512 px square icons keeps app icons sharp across launchers and splash screens.',
+			why: 'Both web.dev and MDN ask for 192×192 px and 512×512 px square icons to keep app icons sharp across launchers and splash screens.',
 			fix: 'Include both 192×192 and 512×512 entries in your manifest "icons" array.',
 			code: '{ "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }'
 		},
@@ -386,10 +420,83 @@ export function buildCheckReport(record, context = {}) {
 	]
 
 	const installable = Boolean(checks.installable)
+	const preferRelatedApplications = Boolean(manifest.preferRelatedApplications)
+	const prefersRelatedAndroidApp = Boolean(checks.prefersRelatedAndroidApp)
+	const prefersRelatedDesktopApp = Boolean(checks.prefersRelatedDesktopApp)
+	const hasPlatformStorePreference = prefersRelatedAndroidApp || prefersRelatedDesktopApp
+
+	if (hasPlatformStorePreference) {
+		recommendations.unshift({
+			id: 'prefer_related_applications',
+			label: 'prefer_related_applications and store apps',
+			status: 'improve',
+			summary: prefersRelatedAndroidApp
+				? 'Sets prefer_related_applications: true with a Google Play entry in related_applications.'
+				: 'Sets prefer_related_applications: true with a Chrome Web Store entry in related_applications.',
+			why: 'Chromium suppresses automatic web app prompts when prefer_related_applications is true and a listed app is on a supported platform (Google Play on Android; Chrome Web Store on desktop).',
+			fix: 'Remove "prefer_related_applications" or set it to false if you want Chrome to promote the web app instead of the store app.',
+			code: '"prefer_related_applications": false'
+		})
+	}
+
+	/** @type {PlatformResult[]} */
+	const platformResults =
+		installable && hasPlatformStorePreference
+			? [
+					{
+						platform: 'Desktop (Chrome & Edge)',
+						badge: prefersRelatedDesktopApp ? 'May prefer Chrome Web Store app' : 'Automatic prompt ready',
+						tone: prefersRelatedDesktopApp ? 'warn' : 'pass',
+						detail: prefersRelatedDesktopApp
+							? 'prefer_related_applications: true with a Chrome Web Store entry stops desktop Chrome from promoting the web app automatically.'
+							: 'Meets desktop manifest criteria. A Google Play entry does not block desktop Chrome on Windows, macOS, or Linux (ChromeOS with Play Store enabled may still prefer the Android app).'
+					},
+					{
+						platform: 'Android (Chrome)',
+						badge: prefersRelatedAndroidApp ? 'May offer Play Store app instead' : 'Automatic prompt ready',
+						tone: prefersRelatedAndroidApp ? 'warn' : 'pass',
+						detail: prefersRelatedAndroidApp
+							? 'prefer_related_applications: true with a Google Play entry causes Android Chrome to stop automatic web app promotion and may offer the Play Store app instead.'
+							: 'Meets Android manifest criteria (no Google Play app is listed in related_applications).'
+					}
+				]
+			: []
+
 	const failedRequiredCount = requiredChecks.filter((c) => c.status === 'fail').length
+	const outcome = !installable
+		? /** @type {const} */ ('not_installable')
+		: hasPlatformStorePreference
+			? /** @type {const} */ ('platform_limited')
+			: /** @type {const} */ ('installable')
+
+	let headline = 'Missing criteria for Chrome & Edge install prompts'
+	let summary = `${displayName} has a manifest, but ${failedRequiredCount} required ${failedRequiredCount === 1 ? 'check needs' : 'checks need'} fixing before Chrome and Edge show an automatic install prompt. Visitors can still install it manually from the browser menu.`
+	/** @type {string | null} */
+	let badgeLabel = null
+
+	if (outcome === 'installable') {
+		headline = 'Meets Chrome & Edge install prompt criteria'
+		summary = `${displayName} meets the manifest criteria for Chrome and Edge to show an automatic install prompt (once Chrome’s user engagement criteria are met).`
+	} else if (outcome === 'platform_limited') {
+		if (prefersRelatedAndroidApp && !prefersRelatedDesktopApp) {
+			badgeLabel = 'Desktop ready · Android store app'
+			headline = 'Ready on desktop · Android Chrome may offer the store app instead'
+			summary = `${displayName} meets the manifest criteria on desktop Chrome and Edge. On Android, prefer_related_applications: true with a Google Play app causes Chrome to suppress the automatic web app prompt and may offer the Play Store app instead.`
+		} else if (!prefersRelatedAndroidApp && prefersRelatedDesktopApp) {
+			badgeLabel = 'Android ready · Desktop store app'
+			headline = 'Ready on Android · Desktop Chrome prefers the store app'
+			summary = `${displayName} meets the manifest criteria on Android Chrome. On desktop, prefer_related_applications: true with a Chrome Web Store entry suppresses the automatic web app prompt.`
+		} else {
+			badgeLabel = 'Store app preferred'
+			headline = 'Meets manifest criteria · Chrome prefers listed store apps'
+			summary = `${displayName} meets the web app manifest criteria, but prefer_related_applications: true lists supported store apps, so Chrome suppresses the automatic web app prompt and may offer the store app instead.`
+		}
+	}
+
 	return {
 		...base,
-		outcome: installable ? /** @type {const} */ ('installable') : /** @type {const} */ ('not_installable'),
+		outcome,
+		badgeLabel,
 		reason: null,
 		displayName,
 		description: sanitizeText(manifest.description || metaDescription, 200),
@@ -397,13 +504,12 @@ export function buildCheckReport(record, context = {}) {
 		manifestId,
 		iconCount,
 		screenshotCount: Array.isArray(manifest.screenshots) ? manifest.screenshots.length : 0,
-		preferRelatedApplications: Boolean(manifest.preferRelatedApplications),
-		headline: installable
-			? 'Meets Chrome & Edge install prompt criteria'
-			: 'Missing criteria for Chrome & Edge install prompts',
-		summary: installable
-			? `${displayName} meets the manifest criteria for Chrome and Edge to show an automatic install prompt.`
-			: `${displayName} has a manifest, but ${failedRequiredCount} required ${failedRequiredCount === 1 ? 'check needs' : 'checks need'} fixing before Chrome and Edge show an automatic install prompt. Visitors can still install it manually from the browser menu.`,
+		preferRelatedApplications,
+		prefersRelatedAndroidApp,
+		prefersRelatedDesktopApp,
+		platformResults,
+		headline,
+		summary,
 		requiredChecks,
 		recommendations,
 		failedRequiredCount,

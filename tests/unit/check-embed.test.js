@@ -37,6 +37,7 @@ function makeOkRecord(target) {
 			display: 'standalone',
 			displayOverride: [],
 			preferRelatedApplications: false,
+			relatedApplications: /** @type {Array<{ platform: string, url: string | null, id: string | null }>} */ ([]),
 			themeColor: null,
 			backgroundColor: null,
 			bestIcon: null,
@@ -57,6 +58,8 @@ function makeOkRecord(target) {
 			hasNarrowScreenshot: false,
 			hasWideScreenshot: false,
 			hasRichInstallScreenshots: false,
+			prefersRelatedAndroidApp: false,
+			prefersRelatedDesktopApp: false,
 			installable: true
 		},
 		recommendations: { hasIcon192: true, hasIcon512: true }
@@ -254,6 +257,23 @@ describe('re-check TTL/refresh and path inspection with SSRF redirect protection
 					})
 				)
 			}
+			if (host === 'burst.example') {
+				if (path.endsWith('/manifest.json')) {
+					return send(
+						'application/manifest+json',
+						JSON.stringify({
+							name: `Burst ${path}`,
+							start_url: '/',
+							display: 'standalone',
+							icons: [{ src: '/192.png', sizes: '192x192', type: 'image/png' }]
+						})
+					)
+				}
+				return send(
+					'text/html',
+					`<html><head><title>${path}</title><link rel="manifest" href="/manifest.json"></head></html>`
+				)
+			}
 			if (host === 'subpath.example' && path === '/to-private-ip') {
 				res.writeHead(302, { location: 'http://127.0.0.1/secret' })
 				return res.end()
@@ -342,8 +362,29 @@ describe('re-check TTL/refresh and path inspection with SSRF redirect protection
 				droppedQuery: true
 			})
 
+			// Allow a small burst of distinct paths on the same domain within 5 seconds,
+			// while still bounding floods and returning an explicit retryAfterSeconds.
+			assert.equal((await inspector.inspect('burst.example')).status, 'ok')
+			fakeNow += 500
+			assert.equal((await inspector.inspect('burst.example/a')).status, 'ok')
+			fakeNow += 500
+			assert.equal((await inspector.inspect('burst.example/b')).status, 'ok')
+			fakeNow += 500
+			const burstLimited = await inspector.inspect('burst.example/c')
+			assert.equal(burstLimited.status, 'fallback')
+			assert.equal(burstLimited.reason, 'rate_limited')
+			assert.ok(burstLimited.retryAfterSeconds >= 1)
+
+			// Same-target refresh within 5s still hits per-target cooldown and returns cached result.
+			const samePathRefresh = await inspector.inspect('burst.example', { bypassCache: true })
+			assert.equal(samePathRefresh.status, 'ok')
+			assert.ok(samePathRefresh.refreshCooldownSeconds >= 1)
+
+			// Once one token refills (after 5s), another distinct path succeeds.
+			fakeNow += 5000
+			assert.equal((await inspector.inspect('burst.example/c')).status, 'ok')
+
 			assert.equal((await inspector.inspect('subpath.example')).reason, 'no_manifest')
-			fakeNow += 6000
 			const pathRes = await inspector.inspect('https://subpath.example/app/?utm=1#section')
 			assert.equal(pathRes.status, 'ok')
 			assert.equal(pathRes.pageUrl, 'http://subpath.example/app/')
@@ -363,30 +404,83 @@ describe('re-check TTL/refresh and path inspection with SSRF redirect protection
 })
 
 describe('buildCheckReport wording & untrusted text sanitization', () => {
-	test('uses accurate automatic-install-prompt wording and never claims sites cannot be installed', () => {
+	test('uses accurate automatic-install-prompt wording, distinct no_manifest outcome, and platform-specific related-app results', () => {
 		const installable = buildCheckReport(makeOkRecord('good.example'))
 		assert.equal(installable.outcome, 'installable')
 		assert.equal(installable.checkedAtLabel, '2026-12-22 12:34:56 UTC')
 		assert.match(installable.headline, /install prompt criteria/i)
 		assert.match(installable.summary, /automatic install prompt/i)
+		assert.match(installable.summary, /user engagement/i)
 
-		for (const reason of ['no_manifest', 'invalid_manifest']) {
-			const report = buildCheckReport({
-				status: 'fallback',
-				domain: 'example.com',
-				reason,
-				fetchedAt: '2026-12-22T12:34:56.000Z',
-				pageUrl: 'https://example.com/',
-				manifestUrl: reason === 'invalid_manifest' ? 'https://example.com/m.json' : null,
-				meta: { title: 'Example', description: null, themeColor: null, appleTouchIcon: null }
-			})
-			assert.equal(report.outcome, 'not_installable')
-			assert.doesNotMatch(report.headline, /not installable in chrome or edge/i)
-			assert.match(report.headline, /automatic install prompt/i)
-			assert.match(report.summary, /manually from the browser menu/i)
-		}
+		// no_manifest is its own non-definite outcome: never states what Chrome or Edge will do.
+		const noManifest = buildCheckReport({
+			status: 'fallback',
+			domain: 'script-or-plain.example',
+			reason: 'no_manifest',
+			fetchedAt: '2026-12-22T12:34:56.000Z',
+			pageUrl: 'https://script-or-plain.example/',
+			manifestUrl: null,
+			meta: { title: 'Example', description: null, themeColor: null, appleTouchIcon: null }
+		})
+		assert.equal(noManifest.outcome, 'no_manifest')
+		assert.equal(noManifest.headline, 'We found no manifest link in the HTML we received')
+		assert.match(noManifest.summary, /JavaScript|scripts/i)
+		assert.match(noManifest.summary, /bot protection/i)
+		assert.match(noManifest.summary, /Chrome DevTools → Application → Manifest/i)
+		assert.doesNotMatch(noManifest.headline, /Chrome|Edge/i)
+		assert.doesNotMatch(noManifest.summary, /Chrome and Edge will not/i)
+		assert.equal(noManifest.requiredChecks.find((c) => c.id === 'manifest')?.status, 'unverified')
+
+		// invalid_manifest stays not_installable without claiming site cannot be installed.
+		const invalidManifest = buildCheckReport({
+			status: 'fallback',
+			domain: 'example.com',
+			reason: 'invalid_manifest',
+			fetchedAt: '2026-12-22T12:34:56.000Z',
+			pageUrl: 'https://example.com/',
+			manifestUrl: 'https://example.com/m.json',
+			meta: { title: 'Example', description: null, themeColor: null, appleTouchIcon: null }
+		})
+		assert.equal(invalidManifest.outcome, 'not_installable')
+		assert.doesNotMatch(invalidManifest.headline, /not installable in chrome or edge/i)
+		assert.match(invalidManifest.summary, /manually from the browser menu/i)
+
+		// prefer_related_applications: true + Google Play app is NOT plain green "installable".
+		const playPreferredRecord = makeOkRecord('github.example')
+		playPreferredRecord.manifest.preferRelatedApplications = true
+		playPreferredRecord.manifest.relatedApplications = [
+			{
+				platform: 'play',
+				id: 'com.github.android',
+				url: 'https://play.google.com/store/apps/details?id=com.github.android'
+			}
+		]
+		playPreferredRecord.checks.prefersRelatedAndroidApp = true
+		playPreferredRecord.checks.prefersRelatedDesktopApp = false
+		const playReport = buildCheckReport(playPreferredRecord)
+		assert.equal(playReport.outcome, 'platform_limited')
+		assert.match(playReport.headline, /desktop/i)
+		assert.match(playReport.headline, /Android/i)
+		assert.match(playReport.summary, /Play Store/i)
+		assert.equal(playReport.platformResults.length, 2)
+		assert.equal(playReport.platformResults[0].tone, 'pass')
+		assert.equal(playReport.platformResults[1].tone, 'warn')
+		assert.match(playReport.platformResults[1].detail, /Google Play/i)
+
+		// rate_limited with retryAfterSeconds gives an explicit wait countdown.
+		const waitReport = buildCheckReport({
+			status: 'fallback',
+			domain: 'busy.example',
+			reason: 'rate_limited',
+			retryAfterSeconds: 4,
+			meta: {}
+		})
+		assert.equal(waitReport.outcome, 'could_not_check')
+		assert.match(waitReport.headline, /Wait 4 seconds/i)
+		assert.match(waitReport.summary, /4 seconds/i)
 
 		for (const reason of [
+			'bot_challenge',
 			'http_error',
 			'manifest_http_error',
 			'timeout',

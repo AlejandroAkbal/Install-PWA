@@ -1,6 +1,7 @@
 import { MIMEType } from 'node:util'
 import { Tokenizer } from 'htmlparser2'
 import { normalizeInspectTarget } from '../domain.js'
+import { createRateLimiter } from './inspect-limit.js'
 import { BOT_USER_AGENT, DEFAULT_TIMEOUT_MS, MOBILE_USER_AGENT, safeFetch, SsrfError } from './ssrf.js'
 
 export const HTML_MAX_BYTES = 1536 * 1024
@@ -10,6 +11,7 @@ const DEFAULT_HIT_TTL_MS = 6 * 60 * 60 * 1000
 const DEFAULT_NOT_INSTALLABLE_TTL_MS = 60 * 1000
 const MISS_TTL_MS = 5 * 60 * 1000
 const DEFAULT_DOMAIN_COOLDOWN_MS = 5 * 1000
+const DEFAULT_DOMAIN_MAX_BURST = 3
 const DEFAULT_MAX_CONCURRENT_FETCHES = 10
 const NOT_INSTALLABLE_FALLBACK_REASONS = new Set(['no_manifest', 'invalid_manifest'])
 const CACHEABLE_FALLBACK_REASONS = new Set(['blocked', 'response_too_large', 'too_many_redirects'])
@@ -17,6 +19,7 @@ const CACHEABLE_FALLBACK_REASONS = new Set(['blocked', 'response_too_large', 'to
 const MAX_ICONS = 32
 const MAX_SCREENSHOTS = 16
 const MAX_DISPLAY_OVERRIDE = 8
+const MAX_RELATED_APPS = 16
 const MIN_INSTALLABLE_ICON_PX = 144
 const MIN_SCREENSHOT_EDGE = 320
 const MAX_SCREENSHOT_EDGE = 3840
@@ -27,6 +30,8 @@ const MAX_ATTR_BUFFER = 512
 const MAX_TITLE_BUFFER = 512
 const MAX_HEAD_TAGS = 1500
 const MAX_TAGS_AFTER_MANIFEST = 256
+const MAX_BODY_CHALLENGE_CHARS = 16384
+const MAX_BODY_CHALLENGE_TAGS = 256
 const PRESCAN_MAX_BYTES = 1024
 
 const HEAD_ALLOWED_TAGS = new Set([
@@ -51,6 +56,7 @@ const CAPTURED_TAG_ATTRS = {
 	link: new Set(['rel', 'href', 'sizes']),
 	meta: new Set(['name', 'content', 'media'])
 }
+const CHALLENGE_INPUT_ATTRS = new Set(['type', 'name'])
 const DISPLAY_MODES = new Set(['fullscreen', 'standalone', 'minimal-ui', 'browser'])
 const INSTALLABLE_DISPLAY_MODES = new Set([
 	'fullscreen',
@@ -92,6 +98,8 @@ const UNKNOWN_CHECKS = Object.freeze({
 	hasNarrowScreenshot: null,
 	hasWideScreenshot: null,
 	hasRichInstallScreenshots: null,
+	prefersRelatedAndroidApp: null,
+	prefersRelatedDesktopApp: null,
 	installable: null
 })
 
@@ -520,6 +528,11 @@ function createHtmlHeadParser(pageUrl, contentType) {
 	let inNoscript = false
 	let headTagCount = 0
 	let tagsAfterManifest = 0
+	let inBodyChallengeScan = false
+	let bodyScanChars = 0
+	let bodyScanTags = 0
+	let inBodyForm = false
+	let isBotChallenge = false
 	let done = false
 
 	let currentTag = ''
@@ -539,6 +552,16 @@ function createHtmlHeadParser(pageUrl, contentType) {
 	function stopParsing() {
 		done = true
 		tokenizer.pause()
+	}
+
+	function endHeadOrScanBody() {
+		resetTag()
+		textContainer = null
+		if (manifestHref) {
+			stopParsing()
+			return
+		}
+		inBodyChallengeScan = true
 	}
 
 	/** @param {number} absIndex */
@@ -589,7 +612,18 @@ function createHtmlHeadParser(pageUrl, contentType) {
 	function finishOpenTag(end) {
 		discardBefore(end)
 		if (!done && currentAttrs) {
-			if (currentTag === 'base') {
+			if (inBodyChallengeScan) {
+				if (currentTag === 'input') {
+					const inputType = (currentAttrs.type || '').trim().toLowerCase()
+					const inputName = (currentAttrs.name || '').trim().toLowerCase()
+					// Verified on live HTTP 200 bot challenge pages (e.g. www.reddit.com):
+					// <form hidden><input type="hidden" name="js_challenge" value="1"/>
+					if (inputType === 'hidden' && inputName === 'js_challenge') {
+						isBotChallenge = true
+						stopParsing()
+					}
+				}
+			} else if (currentTag === 'base') {
 				if (!seenBaseHref && Object.hasOwn(currentAttrs, 'href')) {
 					seenBaseHref = true
 					const resolved = resolveHttpUrl(currentAttrs.href, pageUrl)
@@ -626,6 +660,33 @@ function createHtmlHeadParser(pageUrl, contentType) {
 		{
 			onopentagname(start, end) {
 				if (done) return discardBefore(end)
+				if (inBodyChallengeScan) {
+					bodyScanTags += 1
+					if (bodyScanTags > MAX_BODY_CHALLENGE_TAGS) {
+						discardBefore(end)
+						stopParsing()
+						return
+					}
+					const name = readShortLower(start, end)
+					resetTag()
+					if (inNoscript) return
+					if (templateDepth > 0 || name === 'template') {
+						if (name === 'template') templateDepth += 1
+						return
+					}
+					if (name === 'noscript') {
+						inNoscript = true
+						return
+					}
+					if (name === 'form') {
+						inBodyForm = true
+					} else if (name === 'input' && inBodyForm) {
+						currentTag = 'input'
+						wantedAttrs = CHALLENGE_INPUT_ATTRS
+						currentAttrs = {}
+					}
+					return
+				}
 				headTagCount += 1
 				if (manifestHref) tagsAfterManifest += 1
 				if (headTagCount > MAX_HEAD_TAGS || tagsAfterManifest > MAX_TAGS_AFTER_MANIFEST) {
@@ -645,7 +706,8 @@ function createHtmlHeadParser(pageUrl, contentType) {
 					return
 				}
 				if (!HEAD_ALLOWED_TAGS.has(name)) {
-					stopParsing()
+					endHeadOrScanBody()
+					if (inBodyChallengeScan && name === 'form') inBodyForm = true
 					return
 				}
 				if (HEAD_TEXT_CONTAINERS.has(name)) {
@@ -691,7 +753,7 @@ function createHtmlHeadParser(pageUrl, contentType) {
 			onopentagend: finishOpenTag,
 			onselfclosingtag: finishOpenTag,
 			ontext(start, end) {
-				if (done || templateDepth > 0 || inNoscript) return discardBefore(end)
+				if (done || inBodyChallengeScan || templateDepth > 0 || inNoscript) return discardBefore(end)
 				if (textContainer === 'title') {
 					if (hasTitle || titleText.length >= MAX_TITLE_BUFFER) return discardBefore(end)
 					const normalized = getSlice(start, end).replace(/[ \t\r\n\f]+/g, ' ')
@@ -702,11 +764,11 @@ function createHtmlHeadParser(pageUrl, contentType) {
 				if (textContainer !== null) return discardBefore(end)
 				const text = getSlice(start, end)
 				discardBefore(end)
-				if (/[^\t\n\f\r ]/.test(text)) stopParsing()
+				if (/[^\t\n\f\r ]/.test(text)) endHeadOrScanBody()
 			},
 			ontextentity(cp, end) {
 				discardBefore(end)
-				if (done || templateDepth > 0 || inNoscript) return
+				if (done || inBodyChallengeScan || templateDepth > 0 || inNoscript) return
 				const isAsciiWs = cp === 32 || cp === 9 || cp === 10 || cp === 12 || cp === 13
 				if (textContainer === 'title') {
 					if (hasTitle || titleText.length >= MAX_TITLE_BUFFER) return
@@ -717,7 +779,7 @@ function createHtmlHeadParser(pageUrl, contentType) {
 					}
 					return
 				}
-				if (textContainer === null && !isAsciiWs) stopParsing()
+				if (textContainer === null && !isAsciiWs) endHeadOrScanBody()
 			},
 			onclosetag(start, end) {
 				if (done) return discardBefore(end)
@@ -730,11 +792,16 @@ function createHtmlHeadParser(pageUrl, contentType) {
 					if (name === 'template') templateDepth -= 1
 					return
 				}
+				if (inBodyChallengeScan) {
+					if (name === 'form') inBodyForm = false
+					else if (name === 'body' || name === 'html') stopParsing()
+					return
+				}
 				if (textContainer !== null && name === textContainer) {
 					if (name === 'title') hasTitle = true
 					textContainer = null
 				} else if (name === 'head') {
-					stopParsing()
+					endHeadOrScanBody()
 				}
 			},
 			oncomment: drop,
@@ -793,8 +860,21 @@ function createHtmlHeadParser(pageUrl, contentType) {
 				}
 			}
 			if (str) {
-				chunks.push(str)
-				tokenizer.write(str)
+				if (inBodyChallengeScan) {
+					const remaining = MAX_BODY_CHALLENGE_CHARS - bodyScanChars
+					if (remaining <= 0) {
+						stopParsing()
+						return false
+					}
+					const piece = str.length > remaining ? str.slice(0, remaining) : str
+					bodyScanChars += piece.length
+					chunks.push(piece)
+					tokenizer.write(piece)
+					if (bodyScanChars >= MAX_BODY_CHALLENGE_CHARS) stopParsing()
+				} else {
+					chunks.push(str)
+					tokenizer.write(str)
+				}
 			}
 			return !done
 		},
@@ -842,7 +922,8 @@ function createHtmlHeadParser(pageUrl, contentType) {
 						.replace(/[ \t\r\n\f]+/g, ' ')
 						.trim()
 						.slice(0, 120) || null,
-				description
+				description,
+				isBotChallenge
 			}
 		}
 	}
@@ -978,6 +1059,36 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 	const displayOverride = allDisplayOverrides.slice(0, MAX_DISPLAY_OVERRIDE)
 	const preferRelatedApplications = obj.prefer_related_applications === true
 
+	// Per Chromium ManifestParser::ParseRelatedApplications and AppBannerManager::ShouldDeferToRelatedNonWebApp:
+	// an entry requires non-empty platform plus at least one of valid url or non-empty id.
+	// Android defers on platform === "play" (app_banner_manager_android.cc); desktop defers on "chrome_web_store".
+	/** @type {Array<{ platform: string, url: string | null, id: string | null }>} */
+	const relatedApplications = []
+	let hasRelatedPlayApp = false
+	let hasRelatedChromeWebStoreApp = false
+	if (Array.isArray(obj.related_applications)) {
+		for (const item of obj.related_applications) {
+			if (!item || typeof item !== 'object') continue
+			const appObj = /** @type {Record<string, unknown>} */ (item)
+			const platform = typeof appObj.platform === 'string' ? appObj.platform.trim() : ''
+			if (!platform) continue
+			const appId = typeof appObj.id === 'string' ? appObj.id.trim() || null : null
+			const appUrl = typeof appObj.url === 'string' ? resolveHttpUrl(appObj.url, manifestUrl) : null
+			if (!appId && !appUrl) continue
+			if (platform === 'play') hasRelatedPlayApp = true
+			if (platform === 'chrome_web_store') hasRelatedChromeWebStoreApp = true
+			if (relatedApplications.length < MAX_RELATED_APPS) {
+				relatedApplications.push({
+					platform: platform.slice(0, 64),
+					url: appUrl,
+					id: appId ? appId.slice(0, 120) : null
+				})
+			}
+		}
+	}
+	const prefersRelatedAndroidApp = preferRelatedApplications && hasRelatedPlayApp
+	const prefersRelatedDesktopApp = preferRelatedApplications && hasRelatedChromeWebStoreApp
+
 	/** @type {Array<{ src: string, sizes: string | null, type: string | null, purpose: string[] }>} */
 	const icons = []
 	/** @type {Array<{ src: string, maxEdge: number, any: boolean, purpose: string[] }>} */
@@ -1083,6 +1194,7 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			display,
 			displayOverride,
 			preferRelatedApplications,
+			relatedApplications,
 			themeColor,
 			backgroundColor,
 			bestIcon: pickBestHttpsIcon(allParsedIcons),
@@ -1102,6 +1214,8 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			hasNarrowScreenshot,
 			hasWideScreenshot,
 			hasRichInstallScreenshots: hasNarrowScreenshot || hasWideScreenshot,
+			prefersRelatedAndroidApp,
+			prefersRelatedDesktopApp,
 			installable: isHttps && hasName && hasValidStartUrl && hasInstallableDisplay && hasInstallableIcon
 		},
 		recommendations: { hasIcon192, hasIcon512 }
@@ -1116,6 +1230,7 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
  * @param {{
  *   pageUrl?: string | null,
  *   manifestUrl?: string | null,
+ *   retryAfterSeconds?: number,
  *   meta?: { title: string | null, description: string | null, themeColor: string | null, appleTouchIcon: string | null }
  * }} [extra]
  */
@@ -1127,6 +1242,9 @@ function buildFallbackRecord(domain, reason, fetchedAt, extra = {}) {
 		fetchedAt,
 		pageUrl: extra.pageUrl || null,
 		manifestUrl: extra.manifestUrl || null,
+		...(typeof extra.retryAfterSeconds === 'number' && extra.retryAfterSeconds > 0
+			? { retryAfterSeconds: extra.retryAfterSeconds }
+			: {}),
 		manifest: null,
 		meta: extra.meta || { title: null, description: null, themeColor: null, appleTouchIcon: null },
 		checks: { ...UNKNOWN_CHECKS },
@@ -1165,7 +1283,19 @@ export function createManifestInspector(options = {}) {
 	/** @type {Map<string, Promise<any>>} */
 	const inFlight = new Map()
 	/** @type {Map<string, number>} */
-	const lastFetchAt = new Map()
+	const lastTargetFetchAt = new Map()
+	const maxTrackedTargets = Math.max(maxEntries * 2, 100)
+	// Allow a small burst of distinct paths on the same domain (default 3) while keeping the
+	// sustained per-domain rate capped at 1 upstream fetch per domainCooldownMs.
+	const domainBurstLimiter =
+		domainCooldownMs > 0
+			? createRateLimiter({
+					maxRequests: DEFAULT_DOMAIN_MAX_BURST,
+					windowMs: domainCooldownMs * DEFAULT_DOMAIN_MAX_BURST,
+					maxClients: maxTrackedTargets,
+					now
+				})
+			: null
 
 	/** @param {string} key */
 	function getCached(key) {
@@ -1236,7 +1366,12 @@ export function createManifestInspector(options = {}) {
 			if ((!page.ok || !page.htmlMeta.manifestUrl) && deadline - Date.now() > 500) {
 				try {
 					const fallbackPage = await fetchHtmlHead(domain, pathname, deadline, BOT_USER_AGENT)
-					if (fallbackPage.ok && (fallbackPage.htmlMeta.manifestUrl || !page.ok)) {
+					if (
+						fallbackPage.ok &&
+						(fallbackPage.htmlMeta.manifestUrl ||
+							!page.ok ||
+							(page.htmlMeta.isBotChallenge && !fallbackPage.htmlMeta.isBotChallenge))
+					) {
 						page = fallbackPage
 						activeUserAgent = BOT_USER_AGENT
 					}
@@ -1251,7 +1386,8 @@ export function createManifestInspector(options = {}) {
 
 			const { htmlRes, htmlMeta, meta } = page
 			if (!htmlMeta.manifestUrl) {
-				return buildFallbackRecord(domain, 'no_manifest', fetchedAt, { pageUrl: htmlRes.finalUrl, meta })
+				const reason = htmlMeta.isBotChallenge ? 'bot_challenge' : 'no_manifest'
+				return buildFallbackRecord(domain, reason, fetchedAt, { pageUrl: htmlRes.finalUrl, meta })
 			}
 
 			fallbackExtra = { pageUrl: htmlRes.finalUrl, manifestUrl: htmlMeta.manifestUrl, meta }
@@ -1280,7 +1416,12 @@ export function createManifestInspector(options = {}) {
 
 			const parsed = parseManifest(manifestRes.body.toString('utf8'), manifestRes.finalUrl, htmlRes.finalUrl, htmlMeta)
 			if (!parsed) {
-				return buildFallbackRecord(domain, 'invalid_manifest', fetchedAt, {
+				const manifestCt = String(manifestRes.headers['content-type'] || '').toLowerCase()
+				const isChallenge =
+					manifestCt.includes('text/html') &&
+					extractHtmlMeta(manifestRes.body, manifestRes.finalUrl, undefined, manifestRes.headers['content-type'])
+						.isBotChallenge
+				return buildFallbackRecord(domain, isChallenge ? 'bot_challenge' : 'invalid_manifest', fetchedAt, {
 					pageUrl: htmlRes.finalUrl,
 					manifestUrl: manifestRes.finalUrl,
 					meta
@@ -1323,24 +1464,46 @@ export function createManifestInspector(options = {}) {
 		if (existing) return existing
 
 		const currentTime = now()
-		const previousAttempt = lastFetchAt.get(domain)
-		if (domainCooldownMs > 0 && previousAttempt !== undefined && currentTime - previousAttempt < domainCooldownMs) {
+		const previousTargetAttempt = lastTargetFetchAt.get(target)
+		if (
+			domainCooldownMs > 0 &&
+			previousTargetAttempt !== undefined &&
+			currentTime - previousTargetAttempt < domainCooldownMs
+		) {
+			const waitSeconds = Math.max(1, Math.ceil((domainCooldownMs - (currentTime - previousTargetAttempt)) / 1000))
 			if (cached) {
 				return {
 					...cached,
-					refreshCooldownSeconds: Math.max(1, Math.ceil((domainCooldownMs - (currentTime - previousAttempt)) / 1000))
+					refreshCooldownSeconds: waitSeconds
 				}
 			}
-			return buildFallbackRecord(domain, 'rate_limited', new Date(currentTime).toISOString())
+			return buildFallbackRecord(domain, 'rate_limited', new Date(currentTime).toISOString(), {
+				retryAfterSeconds: waitSeconds
+			})
 		}
 		if (inFlight.size >= maxConcurrentFetches) {
 			return cached || buildFallbackRecord(domain, 'busy', new Date(currentTime).toISOString())
 		}
+		if (domainBurstLimiter) {
+			const burst = domainBurstLimiter.consume(domain)
+			if (!burst.allowed) {
+				if (cached) {
+					return {
+						...cached,
+						refreshCooldownSeconds: burst.retryAfterSeconds
+					}
+				}
+				return buildFallbackRecord(domain, 'rate_limited', new Date(currentTime).toISOString(), {
+					retryAfterSeconds: burst.retryAfterSeconds
+				})
+			}
+		}
 
-		lastFetchAt.delete(domain)
-		lastFetchAt.set(domain, currentTime)
-		const maxTracked = Math.max(maxEntries * 2, 100)
-		while (lastFetchAt.size > maxTracked) lastFetchAt.delete(/** @type {string} */ (lastFetchAt.keys().next().value))
+		lastTargetFetchAt.delete(target)
+		lastTargetFetchAt.set(target, currentTime)
+		while (lastTargetFetchAt.size > maxTrackedTargets) {
+			lastTargetFetchAt.delete(/** @type {string} */ (lastTargetFetchAt.keys().next().value))
+		}
 
 		const promise = fetchAndInspect(domain, pathname)
 			.then((record) => {

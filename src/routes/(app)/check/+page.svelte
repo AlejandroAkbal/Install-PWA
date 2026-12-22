@@ -22,8 +22,13 @@
 		['App display mode', 'Required (Chrome & Edge)', 'Opens in an app window instead of a standard browser tab.'],
 		[
 			'Square icon ≥144×144 px (any)',
-			'Required (Chrome & Edge)',
-			'Minimum PNG, SVG, or WebP icon required for the automatic prompt.'
+			'Required (Chromium)',
+			'Minimum PNG, SVG, or WebP icon enforced by Chromium; web.dev & MDN ask for 192×192 and 512×512.'
+		],
+		[
+			'User engagement (Chrome)',
+			'Runtime (not in manifest)',
+			'At least one click or tap and 30 seconds of viewing (per web.dev), so a passing site may not prompt immediately.'
 		],
 		[
 			'192/512 icons, maskable, id, screenshots',
@@ -39,6 +44,16 @@
 			badge: 'bg-emerald-800 text-white border-emerald-900',
 			card: 'bg-emerald-50 border-emerald-300',
 			label: 'Install prompt ready'
+		},
+		platform_limited: {
+			badge: 'bg-sky-900 text-white border-sky-950',
+			card: 'bg-sky-50 border-sky-300',
+			label: 'Desktop ready · Android store app'
+		},
+		no_manifest: {
+			badge: 'bg-slate-800 text-white border-slate-900',
+			card: 'bg-slate-50 border-slate-300',
+			label: 'No manifest link found'
 		},
 		not_installable: {
 			badge: 'bg-rose-700 text-white border-rose-800',
@@ -57,6 +72,7 @@
 		pass: 'bg-emerald-100 text-emerald-900',
 		fail: 'bg-rose-700 text-white',
 		improve: 'bg-sky-100 text-sky-950',
+		unverified: 'bg-slate-800 text-white',
 		skipped: 'bg-gray-200 text-gray-800'
 	}
 
@@ -84,6 +100,7 @@
 	$: isCompact = data.state !== 'empty'
 	$: report = data.report
 	$: outcomeStyle = OUTCOME_STYLES[report?.outcome || 'could_not_check']
+	$: verdictBadgeLabel = report?.badgeLabel || outcomeStyle.label
 
 	$: urlCards = report
 		? [
@@ -96,16 +113,25 @@
 		? [
 				report.requiredChecks.length > 0 && {
 					id: 'required-checks-heading',
-					title: 'Required for Chrome & Edge install prompt',
+					title:
+						report.outcome === 'no_manifest'
+							? 'Static HTML checks (manifest not found)'
+							: 'Required for Chrome & Edge install prompt',
 					subtitle:
-						'Every item below is required for Chrome and Edge to show an automatic install prompt. Visitors can still install any website manually from the browser menu.',
-					countText: `${report.passedRequiredCount} of ${report.requiredChecks.length} passed`,
-					fixLabel: 'How to fix:',
+						report.outcome === 'no_manifest'
+							? 'We check static HTML without running JavaScript. Confirm in Chrome DevTools → Application → Manifest if this site uses scripts or bot protection.'
+							: 'Every item below is required for Chrome and Edge to show an automatic install prompt. Visitors can still install any website manually from the browser menu.',
+					countText:
+						report.outcome === 'no_manifest'
+							? 'HTML-only check'
+							: `${report.passedRequiredCount} of ${report.requiredChecks.length} passed`,
+					fixLabel: report.outcome === 'no_manifest' ? 'How to verify or add:' : 'How to fix:',
 					labels: /** @type {Record<string, string>} */ ({
 						pass: 'Pass',
 						fail: 'Needs fix',
 						improve: 'Recommended',
-						skipped: 'Not checked yet'
+						unverified: 'Not found in HTML',
+						skipped: 'Not checked'
 					}),
 					items: report.requiredChecks
 				},
@@ -120,7 +146,8 @@
 						pass: 'Present',
 						fail: 'Needs fix',
 						improve: 'Recommended',
-						skipped: 'After manifest'
+						unverified: 'Not found in HTML',
+						skipped: 'Not checked'
 					}),
 					items: report.recommendations
 				}
@@ -158,7 +185,7 @@
 		pendingAnnouncement = false
 
 		if (data.state === 'result' && data.report) {
-			liveAnnouncement = `Check complete for ${data.report.target}: ${outcomeStyle.label}. ${data.report.headline}.`
+			liveAnnouncement = `Check complete for ${data.report.target}: ${verdictBadgeLabel}. ${data.report.headline}.`
 		} else if (data.state === 'rate_limited') {
 			liveAnnouncement = `Rate limit reached. Wait ${data.retryAfterSeconds} seconds and try again.`
 		} else {
@@ -318,7 +345,8 @@
 						class="mt-2 text-sm text-gray-600"
 						id="check-url-help"
 					>
-						Checks the exact page path you enter (query strings and <code>#fragments</code> are ignored). No JavaScript required.
+						Checks static HTML at the exact page path you enter (query strings and <code>#fragments</code> are ignored; does
+						not run page JavaScript).
 					</p>
 				{/if}
 
@@ -408,7 +436,7 @@
 						class={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold uppercase tracking-wide ${outcomeStyle.badge}`}
 						data-testid="verdict-badge"
 					>
-						{outcomeStyle.label}
+						{verdictBadgeLabel}
 					</span>
 					<span class="font-mono text-sm font-medium text-gray-900 [overflow-wrap:anywhere]">{report.target}</span>
 				</div>
@@ -447,10 +475,32 @@
 					<p class="mt-2 break-words text-sm text-gray-700">Site summary: {report.description}</p>
 				{/if}
 
-				{#if report.preferRelatedApplications}
+				{#if report.platformResults.length > 0}
+					<div
+						class="mt-3 grid gap-2.5 sm:grid-cols-2"
+						data-testid="platform-results"
+					>
+						{#each report.platformResults as item (item.platform)}
+							<div class="rounded-xl border border-gray-200 bg-white/90 p-3 text-sm">
+								<div class="flex flex-wrap items-center justify-between gap-2">
+									<span class="font-semibold text-gray-900">{item.platform}</span>
+									<span
+										class={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
+											item.tone === 'pass' ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-900 text-white'
+										}`}
+									>
+										{item.badge}
+									</span>
+								</div>
+								<p class="mt-1.5 text-xs leading-relaxed text-gray-700">{item.detail}</p>
+							</div>
+						{/each}
+					</div>
+				{:else if report.preferRelatedApplications}
 					<div class="mt-3 rounded-xl border border-sky-300 bg-sky-50 px-4 py-3 text-sm text-sky-950">
-						<strong>Note:</strong> This manifest sets <code>prefer_related_applications: true</code>. Chrome may suggest
-						a native app-store app instead of the web app, even though the manifest meets the install prompt criteria.
+						<strong>Note:</strong> This manifest sets <code>prefer_related_applications: true</code>, but lists no
+						Google Play or Chrome Web Store app in <code>related_applications</code>, so Chrome still allows the web app
+						install prompt.
 					</div>
 				{/if}
 
@@ -593,11 +643,21 @@
 			<p class="mt-2 text-base leading-relaxed text-gray-700">
 				Users can install any website manually from the browser menu in Chrome, Edge, and Safari. To let
 				<strong>Chrome and Edge promote installation automatically</strong> (for example, an install button in the
-				address bar or a custom install prompt), a page must be served over <strong>HTTPS</strong> and link a valid JSON
-				<strong>web app manifest</strong> with <code>name</code> or <code>short_name</code>, a same-origin
-				<code>start_url</code>, an app-like <code>display</code> mode (<code>standalone</code>,
-				<code>fullscreen</code>, or <code>minimal-ui</code>), and a square PNG, SVG, or WebP icon of at least
-				<strong>144×144 px</strong> with <code>purpose</code> including <code>"any"</code> (per
+				address bar or a custom <code>beforeinstallprompt</code> event), a page must be served over
+				<strong>HTTPS</strong> and link a valid JSON <strong>web app manifest</strong> with <code>name</code> or
+				<code>short_name</code>, a same-origin <code>start_url</code>, and an app-like <code>display</code> mode (<code
+					>standalone</code
+				>, <code>fullscreen</code>, or <code>minimal-ui</code>, or a supported
+				<code>display_override</code>).
+			</p>
+			<p class="mt-3 text-base leading-relaxed text-gray-700">
+				For icons, Chromium’s source enforces a minimum square PNG, SVG, or WebP icon of <strong>144×144 px</strong>
+				with <code>purpose</code> including <code>"any"</code> (<a
+					class={`font-medium text-sky-900 underline decoration-sky-900/50 hover:decoration-sky-900 ${FOCUS_RING}`}
+					href="https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/webapps/browser/installable/installable_evaluator.cc"
+					rel="noopener noreferrer"
+					target="_blank">Chromium <code>InstallableEvaluator</code></a
+				>), while
 				<a
 					class={`font-medium text-sky-900 underline decoration-sky-900/50 hover:decoration-sky-900 ${FOCUS_RING}`}
 					href="https://web.dev/articles/install-criteria"
@@ -610,7 +670,18 @@
 					href="https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable"
 					rel="noopener noreferrer"
 					target="_blank">MDN</a
-				>).
+				>
+				both ask for <strong>192×192 px and 512×512 px</strong> icons. Chrome also waits for
+				<strong>user engagement</strong> before firing an install prompt — per
+				<a
+					class={`font-medium text-sky-900 underline decoration-sky-900/50 hover:decoration-sky-900 ${FOCUS_RING}`}
+					href="https://web.dev/articles/install-criteria"
+					rel="noopener noreferrer"
+					target="_blank">web.dev</a
+				>, the visitor must have clicked or tapped the page at least once and spent at least
+				<strong>30 seconds</strong> viewing it — so even a passing site may show no prompt at once. If a manifest sets
+				<code>prefer_related_applications: true</code> and lists a Google Play app, Chrome on Android stops the automatic
+				web app prompt and may offer the Play Store app instead.
 			</p>
 			<p class="mt-3 text-base leading-relaxed text-gray-700">
 				On <strong>iPhone and iPad</strong>, Safari does not require a manifest: users can add any website from

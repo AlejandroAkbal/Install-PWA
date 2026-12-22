@@ -292,10 +292,54 @@ describe('extractHtmlMeta & parseManifest', () => {
 		assert.equal(evalManifest({ ...VALID_MANIFEST, name: ' \t\r\n ' }).checks.installable, false)
 		assert.equal(evalManifest({ ...VALID_MANIFEST, name: '', short_name: 'Short' }).checks.installable, true)
 
-		// Chromium CheckInstallability does not reject prefer_related_applications: true (e.g. Mastodon, Spotify).
+		// Chromium CheckInstallability does not reject prefer_related_applications: true (e.g. Mastodon, Spotify),
+		// but AppBannerManager defers to supported related store apps per platform ("play" on Android, "chrome_web_store" on desktop).
 		const preferRelated = evalManifest({ ...VALID_MANIFEST, prefer_related_applications: true })
 		assert.equal(preferRelated.manifest.preferRelatedApplications, true)
 		assert.equal(preferRelated.checks.installable, true)
+		assert.equal(preferRelated.checks.prefersRelatedAndroidApp, false)
+		assert.equal(preferRelated.checks.prefersRelatedDesktopApp, false)
+
+		const preferRelatedPlay = evalManifest({
+			...VALID_MANIFEST,
+			prefer_related_applications: true,
+			related_applications: [
+				{
+					platform: 'play',
+					url: 'https://play.google.com/store/apps/details?id=com.example.app',
+					id: 'com.example.app'
+				},
+				{ platform: 'itunes', url: 'https://apps.apple.com/app/id123' }
+			]
+		})
+		assert.equal(preferRelatedPlay.checks.installable, true)
+		assert.equal(preferRelatedPlay.checks.prefersRelatedAndroidApp, true)
+		assert.equal(preferRelatedPlay.checks.prefersRelatedDesktopApp, false)
+		assert.equal(preferRelatedPlay.manifest.relatedApplications.length, 2)
+
+		// Entries missing both id and url are ignored per Chromium ManifestParser::ParseRelatedApplications.
+		const preferRelatedEmptyPlay = evalManifest({
+			...VALID_MANIFEST,
+			prefer_related_applications: true,
+			related_applications: [{ platform: 'play' }]
+		})
+		assert.equal(preferRelatedEmptyPlay.checks.prefersRelatedAndroidApp, false)
+		assert.equal(preferRelatedEmptyPlay.manifest.relatedApplications.length, 0)
+
+		const preferRelatedCws = evalManifest({
+			...VALID_MANIFEST,
+			prefer_related_applications: true,
+			related_applications: [{ platform: 'chrome_web_store', id: 'abcdefghijklmnop' }]
+		})
+		assert.equal(preferRelatedCws.checks.prefersRelatedAndroidApp, false)
+		assert.equal(preferRelatedCws.checks.prefersRelatedDesktopApp, true)
+
+		const relatedPlayNotPreferred = evalManifest({
+			...VALID_MANIFEST,
+			prefer_related_applications: false,
+			related_applications: [{ platform: 'play', id: 'com.example.app' }]
+		})
+		assert.equal(relatedPlayNotPreferred.checks.prefersRelatedAndroidApp, false)
 
 		// Display & display_override rules.
 		assert.equal(evalManifest({ ...VALID_MANIFEST, display: undefined }).checks.installable, false)
@@ -1053,6 +1097,27 @@ describe('createManifestInspector against real local servers', () => {
 				return res.end('<html><head><title>Plain Site</title></head><body>Hello</body></html>')
 			}
 
+			if (host === 'script-manifest.example') {
+				res.writeHead(200, { 'content-type': 'text/html' })
+				return res.end(
+					'<html><head><title>Script App</title><script>const l=document.createElement("link");l.rel="manifest";l.href="/manifest.json";document.head.appendChild(l);</script></head><body><p>App</p></body></html>'
+				)
+			}
+
+			if (host === 'challenge-200.example') {
+				res.writeHead(200, { 'content-type': 'text/html' })
+				return res.end(
+					'<!DOCTYPE html><html><head><title>Verify</title><script>document.forms[0].requestSubmit()</script></head><body><form hidden method="GET" action="/"><input type="hidden" name="solution" /><input type="hidden" name="js_challenge" value="1"/></form></body></html>'
+				)
+			}
+
+			if (host === 'prose-challenge.example') {
+				res.writeHead(200, { 'content-type': 'text/html' })
+				return res.end(
+					'<!DOCTYPE html><html><head><title>Blog</title></head><body><p>How js_challenge forms work in browsers.</p></body></html>'
+				)
+			}
+
 			if (host === 'http-error.example') {
 				res.writeHead(503, { 'content-type': 'text/plain' })
 				return res.end('Service Unavailable')
@@ -1306,6 +1371,9 @@ describe('createManifestInspector against real local servers', () => {
 
 		const cases = [
 			['nomanifest.example', 'no_manifest'],
+			['script-manifest.example', 'no_manifest'],
+			['prose-challenge.example', 'no_manifest'],
+			['challenge-200.example', 'bot_challenge'],
 			['http-error.example', 'http_error'],
 			['badjson.example', 'invalid_manifest'],
 			['ssrf-manifest.example', 'blocked'],
@@ -1317,6 +1385,7 @@ describe('createManifestInspector against real local servers', () => {
 			const res = await inspector.inspect(domain)
 			assert.equal(res.status, 'fallback')
 			assert.equal(res.reason, expectedReason)
+			assert.notEqual(res.checks.installable, false)
 			for (const [key, val] of Object.entries(res.checks)) {
 				assert.equal(val, null, `Expected checks.${key} to be null on ${expectedReason}, got ${val}`)
 			}

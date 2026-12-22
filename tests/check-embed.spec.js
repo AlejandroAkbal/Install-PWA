@@ -206,6 +206,66 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 
 			if (host === 'no-manifest.example')
 				return sendHtml(res, '<!doctype html><html><head><title>Plain</title></head></html>')
+			if (host === 'script-manifest.example') {
+				if (path === '/manifest.json') {
+					return sendManifest(res, {
+						name: 'Script App',
+						start_url: '/',
+						display: 'standalone',
+						icons: [{ src: '/192.png', sizes: '192x192', type: 'image/png' }]
+					})
+				}
+				return sendHtml(
+					res,
+					'<!doctype html><html><head><title>Script App</title><script>const l=document.createElement("link");l.rel="manifest";l.href="/manifest.json";document.head.appendChild(l);</script></head><body></body></html>'
+				)
+			}
+			if (host === 'challenge-200.example') {
+				return sendHtml(
+					res,
+					'<!doctype html><html><head><title>Reddit</title><script>document.forms[0].requestSubmit()</script></head><body><form hidden method="GET" action="/"><input type="hidden" name="solution" /><input type="hidden" name="js_challenge" value="1"/></form></body></html>'
+				)
+			}
+			if (host === 'play-related.example') {
+				if (path === '/manifest.json') {
+					return sendManifest(res, {
+						name: 'Related Android App',
+						short_name: 'RelatedApp',
+						start_url: '/',
+						display: 'standalone',
+						prefer_related_applications: true,
+						related_applications: [
+							{
+								platform: 'play',
+								id: 'com.example.android',
+								url: 'https://play.google.com/store/apps/details?id=com.example.android'
+							}
+						],
+						icons: [
+							{ src: '/192.png', sizes: '192x192', type: 'image/png' },
+							{ src: '/512.png', sizes: '512x512', type: 'image/png' }
+						]
+					})
+				}
+				return sendHtml(
+					res,
+					'<!doctype html><html><head><title>Related App</title><link rel="manifest" href="/manifest.json"></head></html>'
+				)
+			}
+			if (host === 'multipath.example') {
+				if (path === '/manifest.json') {
+					return sendManifest(res, {
+						name: 'Multipath App',
+						start_url: '/',
+						display: 'standalone',
+						icons: [{ src: '/192.png', sizes: '192x192', type: 'image/png' }]
+					})
+				}
+				return sendHtml(
+					res,
+					`<!doctype html><html><head><title>${path}</title><link rel="manifest" href="/manifest.json"></head></html>`
+				)
+			}
 			if (host === 'blocked-403.example') return sendHtml(res, '<html><body>Access Denied</body></html>', 403)
 
 			if (host === 'hostile-text.example') {
@@ -321,12 +381,51 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 			'/from/installable.example'
 		)
 
-		for (const domain of ['not-installable.example', 'no-manifest.example']) {
+		await page.goto(`${APP_BASE}/check?url=not-installable.example`)
+		await expect(page.getByTestId('verdict-badge')).toHaveText('No automatic prompt')
+		await expect(page.locator('main')).not.toContainText(/Not installable in Chrome or Edge/i)
+		await expect(page.locator('main')).toContainText(/manually from the browser menu/i)
+
+		// Missing manifest link (plain page or script-inserted manifest) is its own non-definite outcome.
+		for (const domain of ['no-manifest.example', 'script-manifest.example']) {
 			await page.goto(`${APP_BASE}/check?url=${domain}`)
-			await expect(page.getByTestId('verdict-badge')).toHaveText('No automatic prompt')
-			await expect(page.locator('main')).not.toContainText(/Not installable in Chrome or Edge/i)
-			await expect(page.locator('main')).toContainText(/manually from the browser menu/i)
+			await expect(page.getByTestId('verdict-badge')).toHaveText('No manifest link found')
+			await expect(page.locator('#verdict-heading')).toHaveText('We found no manifest link in the HTML we received')
+			await expect(page.locator('main')).toContainText(/JavaScript|scripts/i)
+			await expect(page.locator('main')).toContainText(/bot protection/i)
+			await expect(page.locator('main')).toContainText(/Chrome DevTools → Application → Manifest/i)
+			await expect(page.locator('main')).not.toContainText(/Chrome and Edge will not show/i)
 		}
+
+		// HTTP 200 bot challenge page is recognized as Could not check.
+		await page.goto(`${APP_BASE}/check?url=challenge-200.example`)
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
+		await expect(page.locator('#verdict-heading')).toContainText(/bot protection challenge/i)
+
+		// prefer_related_applications: true with a Google Play app shows per-platform result, not plain green ready.
+		await page.goto(`${APP_BASE}/check?url=play-related.example`)
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Desktop ready · Android store app')
+		await expect(page.getByTestId('verdict-badge')).not.toHaveText('Install prompt ready')
+		await expect(page.getByTestId('platform-results')).toContainText(/Desktop \(Chrome & Edge\)/)
+		await expect(page.getByTestId('platform-results')).toContainText(/Android \(Chrome\)/)
+		await expect(page.getByTestId('platform-results')).toContainText(/Play Store app instead/i)
+
+		// Icon rule attribution (144px Chromium vs 192/512 web.dev & MDN) and user engagement rule (30s + click/tap).
+		await expect(page.locator('#how-installability-works-heading').locator('..')).toContainText(/Chromium/i)
+		await expect(page.locator('#how-installability-works-heading').locator('..')).toContainText(
+			/192×192 px and 512×512 px/i
+		)
+		await expect(page.locator('#how-installability-works-heading').locator('..')).toContainText(/30 seconds/i)
+		await expect(page.locator('#how-installability-works-heading').locator('..')).toContainText(/clicked or tapped/i)
+
+		// Multiple distinct paths on the same domain within 5 seconds succeed up to burst cap, then show clear wait.
+		for (const p of ['multipath.example', 'multipath.example/a', 'multipath.example/b']) {
+			await page.goto(`${APP_BASE}/check?url=${encodeURIComponent(p)}`)
+			await expect(page.getByTestId('verdict-badge')).toHaveText('Install prompt ready')
+		}
+		await page.goto(`${APP_BASE}/check?url=${encodeURIComponent('multipath.example/c')}`)
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
+		await expect(page.locator('#verdict-heading')).toContainText(/Wait \d+ second/i)
 
 		// Path checking + domain-only notice + SSRF redirect blocking from a path
 		await page.goto(`${APP_BASE}/check?url=${encodeURIComponent('https://subpath.example/maps?utm_source=x#top')}`)
@@ -468,6 +567,9 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		})
 
 		await page.goto(`${APP_BASE}/embed`)
+		await expect(page.locator('#embed-guide-heading').locator('..')).toContainText(/GitHub README/i)
+		await expect(page.locator('#embed-guide-heading').locator('..')).toContainText(/Markdown badge/i)
+		await expect(page.locator('#embed-guide-heading').locator('..')).toContainText(/removes <iframe>/i)
 		await page.getByLabel('Website domain or URL').fill('  HTTPS://Installable.EXAMPLE/docs  ')
 		await page.getByRole('button', { name: 'Generate snippets' }).click()
 		await expect(page.frameLocator('iframe').locator('h1')).toContainText('installable.example')
