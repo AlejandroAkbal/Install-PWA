@@ -118,10 +118,10 @@
 					<dd class="inline">{guide.covers}</dd>
 				</div>
 				<div>
-					<dt class="inline font-semibold text-gray-900">Last verified:</dt>
+					<dt class="inline font-semibold text-gray-900">Last checked:</dt>
 					<dd class="inline">
 						<time datetime={GUIDES_LAST_VERIFIED}>{GUIDES_LAST_VERIFIED_LABEL}</time>
-						(official documentation)
+						(vendor documentation)
 					</dd>
 				</div>
 			</dl>
@@ -329,8 +329,9 @@
 				Official sources
 			</h2>
 			<p class="mt-1 text-sm text-gray-600">
-				All steps and button names on this page were checked against these official documents on
-				<time datetime={GUIDES_LAST_VERIFIED}>{GUIDES_LAST_VERIFIED_LABEL}</time>.
+				Checked against these official sources on
+				<time datetime={GUIDES_LAST_VERIFIED}>{GUIDES_LAST_VERIFIED_LABEL}</time>. Where a vendor does not publish a
+				menu label, the step notes that directly.
 			</p>
 			<ul class="mt-4 space-y-3 text-sm">
 				{#each guide.sources as source (source.url)}

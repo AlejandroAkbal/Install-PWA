@@ -13,12 +13,13 @@ import {
 } from '../../src/lib/data/guides.js'
 import { detectDevice } from '../../src/lib/device.js'
 import { SITE_ORIGIN } from '../../src/lib/domain.js'
+import { load as loadGuidesHub } from '../../src/routes/(app)/guides/+page.server.js'
 import { load as loadGuide } from '../../src/routes/(app)/guides/[slug]/+page.server.js'
 
 const EXPECTED_SLUGS = [
 	'ios-safari',
 	'android-chrome',
-	'samsung-internet',
+	'samsung-browser',
 	'macos-safari',
 	'windows-mac-chrome-edge',
 	'in-app-browsers'
@@ -86,7 +87,7 @@ test('matchGuideForDevice maps every supported device and returns null for unkno
 		[
 			'Mozilla/5.0 (Linux; Android 15; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/28.0 Chrome/130.0.0.0 Mobile Safari/537.36',
 			5,
-			'samsung-internet'
+			'samsung-browser'
 		],
 		[
 			'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
@@ -230,4 +231,68 @@ test('/guides/[slug] server load handles cacheable renders, 404s, valid ?site re
 	assert.equal(invalid.siteInput, '127.0.0.1')
 	assert.equal(headers['cache-control'], 'no-store')
 	assert.equal(headers['x-robots-tag'], 'noindex')
+})
+
+test('old Samsung Internet name appears only in the single "formerly" mention near the top', () => {
+	const hub = /** @type {any} */ (loadGuidesHub(/** @type {any} */ ({ setHeaders: () => {} })))
+	const samsungGuide = getGuideBySlug('samsung-browser')
+	assert.ok(samsungGuide)
+
+	const formerlyPattern = /\(formerly(?:\s+known as)?\s+Samsung Internet\)/g
+	const oldNamePattern = /samsung\s+internet/gi
+
+	// Confirm the single allowed "formerly" mention is in the Samsung Browser quick answer near the top
+	const directMatches = samsungGuide.directAnswer.match(formerlyPattern) ?? []
+	assert.equal(directMatches.length, 1, 'Expected exactly one "(formerly Samsung Internet)" mention in directAnswer')
+
+	// Collect all visible text fields across the hub metadata, device labels, and all guides
+	const fields = [
+		['hub.title', hub.title],
+		['hub.description', hub.description],
+		[
+			'devicePointer.samsung',
+			matchGuideForDevice(
+				detectDevice({
+					userAgent:
+						'Mozilla/5.0 (Linux; Android 15; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/28.0 Chrome/130.0.0.0 Mobile Safari/537.36',
+					maxTouchPoints: 5
+				})
+			)?.label ?? ''
+		]
+	]
+
+	for (const guide of GUIDES) {
+		fields.push(
+			[`${guide.slug}.slug`, guide.slug],
+			[`${guide.slug}.shortTitle`, guide.shortTitle],
+			[`${guide.slug}.cardTitle`, guide.cardTitle],
+			[`${guide.slug}.title`, guide.title],
+			[`${guide.slug}.metaDescription`, guide.metaDescription],
+			[`${guide.slug}.cardSummary`, guide.cardSummary],
+			[`${guide.slug}.covers`, guide.covers],
+			[`${guide.slug}.quickAction`, guide.quickAction],
+			[`${guide.slug}.directAnswer`, guide.directAnswer.replace(formerlyPattern, '')],
+			[`${guide.slug}.removeNote`, guide.removeNote ?? '']
+		)
+		for (const group of [...guide.stepGroups, ...guide.removeGroups]) {
+			fields.push([`${guide.slug}.group.label`, group.label])
+			for (const step of group.steps) fields.push([`${guide.slug}.group.step`, step])
+		}
+		for (const point of guide.verifyPoints) fields.push([`${guide.slug}.verifyPoint`, point])
+		for (const problem of guide.problems) {
+			fields.push([`${guide.slug}.problem.title`, problem.title], [`${guide.slug}.problem.answer`, problem.answer])
+		}
+		for (const source of guide.sources) {
+			fields.push([`${guide.slug}.source.title`, source.title], [`${guide.slug}.source.note`, source.note])
+		}
+	}
+
+	for (const [label, text] of fields) {
+		assert.equal(
+			oldNamePattern.test(text),
+			false,
+			`Unexpected "Samsung Internet" outside the single "formerly" mention in ${label}: ${text}`
+		)
+		oldNamePattern.lastIndex = 0
+	}
 })

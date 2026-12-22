@@ -79,7 +79,7 @@
 			<h1 class="text-2xl font-bold tracking-tight text-gray-900 sm:text-4xl">How to install a website as an app</h1>
 			<p class="mt-2 max-w-2xl text-base leading-relaxed text-gray-700">
 				You can add a website to your phone, tablet, or computer so it opens like an app from your Home Screen or Dock.
-				Choose your device and browser below for exact button names, checks, and removal steps.
+				Choose your device and browser below for install steps, checks, and removal instructions.
 			</p>
 
 			<div
@@ -102,15 +102,15 @@
 					</div>
 				{:else}
 					<p class="text-sm text-sky-950">
-						Choose your device and browser below to see the exact install steps, how to check it worked, and how to
-						remove it.
+						Choose your device and browser below for install steps, how to check it worked, and how to remove it.
 					</p>
 				{/if}
 			</div>
 
 			<p class="mt-4 text-xs text-gray-600">
-				Last verified against official vendor documentation on
-				<time datetime={GUIDES_LAST_VERIFIED}>{GUIDES_LAST_VERIFIED_LABEL}</time>.
+				Checked against official vendor documentation on
+				<time datetime={GUIDES_LAST_VERIFIED}>{GUIDES_LAST_VERIFIED_LABEL}</time>. Where a vendor does not publish a
+				menu label, the guide notes that.
 			</p>
 		</section>
 
@@ -171,7 +171,7 @@
 				Quick reference by device
 			</h2>
 			<p class="mt-2 text-sm text-gray-700">
-				Exact menu path documented by each browser vendor. Select any platform to see full steps and troubleshooting.
+				Install path for each platform. Select any guide for full steps, source notes, and troubleshooting.
 			</p>
 
 			<div class="mt-4">
@@ -179,7 +179,7 @@
 					<thead>
 						<tr class="border-b border-gray-200 text-gray-900">
 							<th class="w-[34%] py-2.5 pr-2 font-semibold sm:pr-4">Platform</th>
-							<th class="w-[66%] py-2.5 font-semibold">Documented install path</th>
+							<th class="w-[66%] py-2.5 font-semibold">Install path</th>
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-gray-200 text-gray-700 [overflow-wrap:anywhere]">

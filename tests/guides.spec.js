@@ -10,7 +10,7 @@ const USER_AGENTS = {
 		'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1',
 	androidChrome:
 		'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36',
-	samsungInternet:
+	samsungBrowser:
 		'Mozilla/5.0 (Linux; Android 15; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/28.0 Chrome/130.0.0.0 Mobile Safari/537.36',
 	macSafari:
 		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
@@ -296,8 +296,8 @@ test('hub device pointer appears for each device type in browser with CLS < 0.05
 			isMobile: true
 		},
 		{
-			ua: USER_AGENTS.samsungInternet,
-			expectedSlug: 'samsung-internet',
+			ua: USER_AGENTS.samsungBrowser,
+			expectedSlug: 'samsung-browser',
 			viewport: { width: 375, height: 667 },
 			isMobile: true
 		},
@@ -467,4 +467,25 @@ test('no horizontal overflow at 320px and automated accessibility checks pass on
 	}
 
 	await ctx.close()
+})
+
+test('rendered guides use Samsung Browser everywhere and mention Samsung Internet only in the "formerly" note', async ({
+	page
+}) => {
+	await stubExternal(page)
+
+	const paths = ['/guides', ...GUIDES.map((g) => `/guides/${g.slug}`)]
+	for (const path of paths) {
+		await page.goto(`${BASE}${path}`)
+		const bodyText = await page.evaluate(() => document.body.innerText)
+
+		if (path === '/guides/samsung-browser') {
+			const allMatches = bodyText.match(/samsung\s+internet/gi) ?? []
+			expect(allMatches).toHaveLength(1)
+			expect(bodyText).toContain('(formerly Samsung Internet)')
+			expect(bodyText.replace(/\(formerly Samsung Internet\)/, '')).not.toMatch(/samsung\s+internet/i)
+		} else {
+			expect(bodyText, `Unexpected "Samsung Internet" on ${path}`).not.toMatch(/samsung\s+internet/i)
+		}
+	}
 })

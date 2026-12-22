@@ -43,7 +43,7 @@ export const GUIDES = [
 		covers: 'iOS 26–27 and iPadOS 26–27 (Safari); includes Bottom/Top tab bar layout',
 		quickAction: 'Share → Add to Home Screen → Open as Web App',
 		directAnswer:
-			'Open the website in Safari, open Share, tap Add to Home Screen, keep Open as Web App turned on, and tap Add. Safari places an icon on your Home Screen that opens the website in its own app window without browser toolbars. This works for any website on iPhone and iPad.',
+			'Open the website in Safari, open Share, tap Add to Home Screen, keep Open as Web App turned on, and tap Add. Safari places an icon on your Home Screen that opens the website in its own app window without browser toolbars. On iOS 26 and iPadOS 26 or later, this works for any website.',
 		stepGroups: [
 			{
 				label: 'On iPhone (Safari)',
@@ -68,7 +68,7 @@ export const GUIDES = [
 		verifyPoints: [
 			'Look for the new icon on your **Home Screen**. Apple notes the icon appears only on the device where you add it.',
 			'Tap the icon. The website opens in a standalone window without Safari tabs or address bar, and you can quit it like any other app.',
-			'Search for the app name in **App Library** if you moved it. MDN notes Home Screen web apps do not appear alongside App Store apps in **Settings**.'
+			'You can also search for the app name in **App Library**. MDN notes Home Screen web apps are searchable in App Library, but do not appear alongside App Store apps in **Settings**.'
 		],
 		removeGroups: [
 			{
@@ -81,7 +81,7 @@ export const GUIDES = [
 			}
 		],
 		removeNote:
-			'Removing an app icon from the Home Screen without deleting it moves regular apps to App Library. For Home Screen web apps, MDN notes removing the icon from the Home Screen deletes the web app.',
+			'Apple notes that choosing Remove from Home Screen moves regular apps to App Library without deleting them. For Safari Home Screen web apps, MDN notes that removing the icon from the Home Screen deletes the web app.',
 		problems: [
 			{
 				title: 'Add to Home Screen is missing from the Share list',
@@ -106,39 +106,39 @@ export const GUIDES = [
 		],
 		sources: [
 			{
-				title: 'Apple Support — Turn a website into an app in Safari on iPhone',
+				title: 'Turn a website into an app in Safari on iPhone — Apple Support',
 				url: 'https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/ios',
 				note: 'Page Menu / Share, Add to Home Screen, Edit Actions, Open as Web App.'
 			},
 			{
-				title: 'Apple Support — Turn a website into an app in Safari on iPhone (iOS 26)',
+				title: 'Turn a website into an app in Safari on iPhone (iOS 26) — Apple Support',
 				url: 'https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/26/ios/26',
 				note: 'iOS 26 More button before Share.'
 			},
 			{
-				title: 'Apple Support — Turn a website into an app in Safari on iPad',
-				url: 'https://support.apple.com/guide/ipad/ipad8f1f7a29/ipados',
-				note: 'Share, View More, Add to Home Screen, Open as Web App.'
+				title: 'Turn a website into an app in Safari on iPad — Apple Support',
+				url: 'https://support.apple.com/guide/ipad/open-as-web-app-ipad8f1f7a29/ipados',
+				note: 'Share, View More (More on iPadOS 26), Add to Home Screen, Open as Web App.'
 			},
 			{
-				title: 'Apple Support — Remove or delete apps from iPhone',
+				title: 'Remove or delete apps from iPhone — Apple Support',
 				url: 'https://support.apple.com/guide/iphone/remove-or-delete-apps-iph248b543ca/ios',
-				note: 'Touch and hold, Remove App, Delete App, Delete.'
+				note: 'Touch and hold, Remove App, Delete App, Delete, and Home Screen vs App Library for regular apps.'
 			},
 			{
-				title: 'WebKit — News from WWDC25: Safari 26 beta',
+				title: 'News from WWDC25: WebKit in Safari 26 beta — WebKit',
 				url: 'https://webkit.org/blog/16993/news-from-wwdc25-web-technology-coming-this-fall-in-safari-26-beta/',
-				note: 'Open as Web App enabled by default for sites added to Home Screen in Safari 26+.'
+				note: 'Open as Web App enabled by default for every site added to Home Screen in Safari 26+.'
 			},
 			{
-				title: 'Google Chrome Help — Create shortcuts on iPhone and iPad',
+				title: 'Create shortcuts for websites in Chrome (iPhone & iPad) — Google Chrome Help',
 				url: 'https://support.google.com/chrome/answer/15085120?co=GENIE.Platform%3DiOS&hl=en',
 				note: 'Share > Add to Home Screen > Add in Chrome on iOS.'
 			},
 			{
-				title: 'MDN — Installing and uninstalling web apps',
+				title: 'Browser web app installation concepts — MDN',
 				url: 'https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Installing',
-				note: 'App Library search and iOS removal behavior.'
+				note: 'App Library search, Settings exclusion, and iOS Home Screen removal behavior.'
 			}
 		]
 	},
@@ -206,7 +206,7 @@ export const GUIDES = [
 			{
 				title: 'No automatic install prompt appeared when opening the site',
 				answer:
-					'Chrome shows an automatic prompt only when a site meets installability criteria and you have engaged with it. You can still install manually from **More > Install and create shortcut > Install**.'
+					'Chrome does not show an automatic prompt on every visit. You can still install manually from **More > Install and create shortcut > Install**.'
 			},
 			{
 				title: 'Chrome asks about an app name update',
@@ -216,62 +216,62 @@ export const GUIDES = [
 		],
 		sources: [
 			{
-				title: 'Google Chrome Help — Use web apps (Android)',
+				title: 'Use web apps (Android phone & tablet) — Google Chrome Help',
 				url: 'https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid&hl=en',
 				note: 'More > Install and create shortcut > Install, uninstall via Settings > Apps > See all apps, and app name update alerts.'
 			},
 			{
-				title: 'Google Chrome Help — Create shortcuts for websites in Chrome (Android)',
+				title: 'Create shortcuts for websites in Chrome (Android phone & tablet) — Google Chrome Help',
 				url: 'https://support.google.com/chrome/answer/15085120?co=GENIE.Platform%3DAndroid&hl=en',
 				note: 'Create shortcut > Add and Chrome-logo shortcut behavior.'
 			},
 			{
-				title: 'Chrome for Developers — How Chrome helps users install the apps they value',
+				title: 'How Chrome helps users install the apps they value — Chrome for Developers',
 				url: 'https://developer.chrome.com/blog/how_chrome_helps_users_install_the_apps_they_value',
 				note: 'Add to Home screen > Install app menu wording and manual app install.'
 			},
 			{
-				title: 'web.dev — Learn PWA: Installation',
+				title: 'Installation — web.dev',
 				url: 'https://web.dev/learn/pwa/installation',
 				note: 'Difference between WebAPK installs and Home screen shortcuts on Android.'
 			}
 		]
 	},
 	{
-		slug: 'samsung-internet',
+		slug: 'samsung-browser',
 		icon: 'samsung',
-		shortTitle: 'Samsung Internet',
-		cardTitle: 'Samsung Internet',
-		title: 'How to install a website as an app on Samsung Internet',
+		shortTitle: 'Samsung Browser',
+		cardTitle: 'Samsung Browser',
+		title: 'How to install a website as an app on Samsung Browser',
 		metaDescription:
-			'Install websites as apps in Samsung Internet on Galaxy and Android phones using the address bar plus icon or browser menu, and remove them.',
+			'Install websites as apps in Samsung Browser on Galaxy and Android phones using the address bar plus icon or browser menu, and remove them.',
 		cardSummary: 'Use the "+" install badge in the URL bar or the browser menu on Samsung Galaxy and Android.',
-		covers: 'Samsung Internet for Android (Samsung Galaxy and other Android devices)',
-		quickAction: 'URL bar "+" icon or Menu → Add shortcut on Home screen',
+		covers: 'Samsung Browser for Android (Samsung Galaxy and other Android devices)',
+		quickAction: 'URL bar "+" icon or Menu → Add page to → Home screen',
 		directAnswer:
-			'Open the website in Samsung Internet and tap the "+" icon in the address bar when it appears, or open the browser menu and select Add shortcut on Home screen. On Samsung Galaxy phones and tablets, qualifying web apps install as standalone Android apps. On non-Samsung Android devices, Samsung Internet creates a Home screen shortcut.',
+			'Open the website in Samsung Browser (formerly Samsung Internet) and tap the "+" icon in the address bar when it appears, or open the browser menu and select Add page to > Home screen (older versions show Add shortcut on Home screen). On Samsung Galaxy phones and tablets, qualifying web apps install as standalone Android apps. On non-Samsung Android devices, Samsung Browser creates a Home screen shortcut.',
 		stepGroups: [
 			{
 				label: 'Using the address bar "+" icon (qualifying PWAs)',
 				steps: [
-					'Open **Samsung Internet** and go to the website.',
-					'Look for the **+** (plus) icon in the URL bar. Samsung Internet shows this badge when it detects a Progressive Web App.',
+					'Open **Samsung Browser** and go to the website.',
+					'Look for the **+** (plus) icon in the URL bar. Samsung’s developer docs note that the browser shows this badge when it detects a qualifying Progressive Web App.',
 					'Tap the **+** icon and confirm to add the web app to your Home screen.'
 				]
 			},
 			{
-				label: 'From the Samsung Internet menu (any website)',
+				label: 'From the Samsung Browser menu (any website)',
 				steps: [
-					'Open **Samsung Internet** and go to the website.',
-					'Open the Samsung Internet browser menu.',
-					'Choose **Add shortcut on Home screen** and confirm. (Samsung’s public developer docs use this label; newer One UI builds may group Home screen under an add-page option.)'
+					'Open **Samsung Browser** and go to the website.',
+					'Open the Samsung Browser menu (three lines in the bottom corner).',
+					'Select **Add page to** > **Home screen**, then tap **Add** to confirm. Older versions show **Add shortcut on Home screen** instead. (Samsung’s current written docs cover the URL bar **+** icon, install criteria, and Galaxy uninstall steps, but do not publish the current menu label; Samsung’s older developer docs name **Add shortcut on Home screen**.)'
 				]
 			}
 		],
 		verifyPoints: [
 			'Look for the web app icon on your **Home screen**. On Samsung Galaxy devices, qualifying PWAs install as a WebAPK and also appear on your **Apps screen** and under **Settings > Apps**.',
 			'Tap the icon. If the website’s manifest sets `display` to `standalone` or `fullscreen`, the app opens without the browser URL bar.',
-			'On **Samsung DeX**, Samsung Internet adds the web app icon to your DeX desktop.'
+			'On **Samsung DeX**, Samsung Browser adds the web app icon to your DeX desktop.'
 		],
 		removeGroups: [
 			{
@@ -284,47 +284,47 @@ export const GUIDES = [
 			}
 		],
 		removeNote:
-			'Touching and holding an app on the Home screen and tapping Remove only removes it from the Home screen while leaving it on the Apps screen. For a plain shortcut that does not appear on the Apps screen, touch and hold it on the Home screen and tap Remove.',
+			'Samsung US Support documents uninstalling apps from the Apps screen. Plain Home screen shortcuts that do not appear on the Apps screen can be removed directly from the Home screen.',
 		problems: [
 			{
 				title: 'The "+" icon does not appear in the URL bar',
 				answer:
-					'Samsung’s ambient badging docs state the **+** icon appears only when the site uses HTTPS, registers a Service Worker, and has a manifest with a name, start URL, an icon at least 144×144 px, and `standalone` or `fullscreen` display. Use the browser menu to add other sites.'
+					'Samsung’s ambient badging docs list these requirements for the **+** icon: HTTPS, a registered Service Worker, and a manifest with a name, start URL, an icon at least 144×144 px, and `standalone` or `fullscreen` display (and note criteria may change in newer versions). Use the browser menu to add other sites.'
 			},
 			{
 				title: 'The app is not listed in the Apps screen or Settings > Apps',
 				answer:
-					'According to web.dev, Samsung Internet mints full WebAPKs only on Samsung-manufactured devices. On other Android phones, or for non-PWA sites, it creates a Home screen shortcut instead.'
+					'According to web.dev, Samsung Browser mints full WebAPKs only on Samsung-manufactured devices. On other Android phones, or for non-PWA sites, it creates a Home screen shortcut instead.'
 			},
 			{
 				title: 'The site opened inside Instagram, TikTok, or Facebook',
 				answer:
-					'In-app browsers do not show Samsung Internet’s URL bar badge or menu. Open the link in Samsung Internet first.'
+					'In-app browsers do not show Samsung Browser’s URL bar badge or menu. Open the link in Samsung Browser first.'
 			}
 		],
 		sources: [
 			{
-				title: 'Samsung Developer — Samsung Internet for Android Overview',
-				url: 'https://developer.samsung.com/internet/android/overview.html',
-				note: 'Progressive Web App "+" indication badge in URL bar and shortcut promotion banner.'
+				title: 'Samsung Browser for Android — Samsung Developer',
+				url: 'https://developer.samsung.com/browser/android/overview.html',
+				note: 'Official product name, URL bar "+" indication badge, and shortcut promotion banner.'
 			},
 			{
-				title: 'Samsung Internet Developer Hub — Progressive Web Apps',
+				title: 'Progressive Web Apps — Samsung Developer Hub (legacy docs)',
 				url: 'https://samsunginternet.github.io/docs/progressive-web-apps',
-				note: 'Menu option "Add shortcut on Home screen", URL bar plus icon, and Samsung DeX.'
+				note: 'Legacy menu option "Add shortcut on Home screen", URL bar plus icon, standalone display, and Samsung DeX.'
 			},
 			{
-				title: 'Samsung Internet Developer Hub — Ambient Badging',
+				title: 'Ambient Badging — Samsung Developer Hub (legacy docs)',
 				url: 'https://samsunginternet.github.io/docs/ambient-badging',
 				note: 'Criteria for the "+" symbol to appear in the URL bar.'
 			},
 			{
-				title: 'Samsung US Support — Manage apps on your Galaxy phone or tablet',
-				url: 'https://www.samsung.com/us/support/answer/ANS10001912',
+				title: 'Manage apps on your Galaxy phone or tablet — Samsung US Support',
+				url: 'https://www.samsung.com/us/support/answer/ANS10001912/',
 				note: 'Swipe to Apps screen, touch and hold app, tap Uninstall.'
 			},
 			{
-				title: 'web.dev — Learn PWA: Installation',
+				title: 'Installation — web.dev',
 				url: 'https://web.dev/learn/pwa/installation',
 				note: 'WebAPK support on Samsung devices vs shortcuts on non-Samsung devices.'
 			}
@@ -393,12 +393,12 @@ export const GUIDES = [
 		],
 		sources: [
 			{
-				title: 'Apple Support — Use Safari web apps on Mac',
+				title: 'Use Safari web apps on Mac — Apple Support',
 				url: 'https://support.apple.com/en-us/104996',
 				note: 'macOS Sonoma 14+ requirement, File > Add to Dock, Share > Add to Dock, Settings, independent cookies, and deletion from home Applications folder.'
 			},
 			{
-				title: 'MDN — Installing and uninstalling web apps',
+				title: 'Browser web app installation concepts — MDN',
 				url: 'https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Installing',
 				note: 'macOS 14+ Safari support alongside other desktop browsers.'
 			}
@@ -486,27 +486,27 @@ export const GUIDES = [
 		],
 		sources: [
 			{
-				title: 'Google Chrome Help — Use web apps (Computer)',
+				title: 'Use web apps (Computer) — Google Chrome Help',
 				url: 'https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DDesktop&hl=en',
 				note: 'Install icon, More > Cast, save, and share > Install page as app, uninstall flow, and chrome://apps.'
 			},
 			{
-				title: 'Google Chrome Help — Create shortcuts for websites in Chrome (Computer)',
+				title: 'Create shortcuts for websites in Chrome (Computer) — Google Chrome Help',
 				url: 'https://support.google.com/chrome/answer/15085120?co=GENIE.Platform%3DDesktop&hl=en',
 				note: 'More > Cast, save, and share > Create shortcut > Create.'
 			},
 			{
-				title: 'Microsoft Support — Install, manage, or uninstall apps in Microsoft Edge',
-				url: 'https://support.microsoft.com/en-us/topic/install-manage-or-uninstall-apps-in-microsoft-edge-0c156575-a94a-45e4-a54f-3a84846f6113',
+				title: 'Install, manage, or uninstall apps in Microsoft Edge — Microsoft Support',
+				url: 'https://support.microsoft.com/en-us/edge/install-manage-or-uninstall-apps-in-microsoft-edge',
 				note: 'Settings and more > More tools > Apps > Install this site as an app, edge://apps, pinning, and uninstall.'
 			},
 			{
-				title: 'Microsoft Learn — Use Progressive Web Apps (PWAs) in Microsoft Edge',
+				title: 'Use Progressive Web Apps (PWAs) in Microsoft Edge — Microsoft Learn',
 				url: 'https://learn.microsoft.com/en-us/microsoft-edge/progressive-web-apps/ux',
 				note: 'App available address bar icon, Windows Start/Taskbar/Alt+Tab integration, and Add or remove programs.'
 			},
 			{
-				title: 'MDN — Installing and uninstalling web apps',
+				title: 'Browser web app installation concepts — MDN',
 				url: 'https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Installing',
 				note: 'Per-browser app isolation and desktop Firefox extension note.'
 			}
@@ -519,35 +519,36 @@ export const GUIDES = [
 		cardTitle: 'Inside Instagram, TikTok & other apps',
 		title: 'How to install a website opened inside Instagram, TikTok, or Facebook',
 		metaDescription:
-			'Open a website from Instagram, Facebook, or TikTok in Safari, Chrome, or Samsung Internet so you can install it to your Home Screen.',
+			'Open a website from Instagram, Facebook, or TikTok in Safari, Chrome, or Samsung Browser so you can install it to your Home Screen.',
 		cardSummary:
 			'Leave the in-app browser in Instagram, Facebook, or TikTok so your real browser can install the site.',
 		covers: 'iPhone, iPad, and Android links opened inside Instagram, Facebook, TikTok, and similar apps',
-		quickAction: 'Top-right menu → Open in external browser → install in Safari/Chrome',
+		quickAction:
+			'Instagram/Facebook: More → Open in external browser. TikTok: copy link into Safari, Chrome, or Samsung Browser.',
 		directAnswer:
-			'Links tapped inside Instagram, Facebook, or TikTok open in a built-in in-app browser that hides your phone’s Add to Home Screen and Install controls. Open the page in your device’s default browser from the top-right menu—or copy the link into Safari, Chrome, or Samsung Internet—then install the website from there.',
+			'Links tapped inside Instagram, Facebook, or TikTok open in a built-in in-app browser that hides your phone’s Add to Home Screen and Install controls. In Instagram and Facebook, open the top-right More menu and tap Open in external browser. In TikTok—or any app without an external browser menu option—copy the link, open Safari, Chrome, or Samsung Browser, paste the address, and install the website from there.',
 		stepGroups: [
 			{
-				label: 'From Instagram or Facebook',
+				label: 'From Instagram or Facebook (documented by Meta)',
 				steps: [
 					'Tap the link in a post, Story, Reel, ad, or message so it opens in the in-app browser.',
 					'Tap **More** (three dots) in the top-right corner.',
-					'Tap **Open in external browser** to open the site in your phone’s default browser (Safari, Chrome, or Samsung Internet).',
-					'Once the site loads in your full browser, follow the install steps for iPhone/iPad, Android Chrome, or Samsung Internet.'
+					'Tap **Open in external browser** to open the site in your phone’s default browser (Safari, Chrome, or Samsung Browser).',
+					'Once the site loads in your full browser, follow the install steps for iPhone/iPad, Android Chrome, or Samsung Browser.'
 				]
 			},
 			{
 				label: 'From TikTok and other apps',
 				steps: [
-					'Tap the link so it opens inside the app’s in-app browser.',
-					'Tap the **More options (…)** button at the top of the screen.',
-					'Choose the option to open the page in your device’s web browser. (TikTok’s public Help Center notes that profile links open in its in-app browser and may prompt you to open in your device’s browser, but does not document a fixed menu label across versions.)',
-					'If no external browser button appears, copy the link, open **Safari**, **Chrome**, or **Samsung Internet** yourself, paste the address, and install the site from there.'
+					'Copy the website link from the TikTok profile or in-app browser.',
+					'Open **Safari**, **Chrome**, or **Samsung Browser** on your phone.',
+					'Paste the address into the address bar, load the page, and follow the install steps for that browser.',
+					'If TikTok shows a prompt to open the page in your device’s web browser, you can tap that instead. (TikTok’s Help Center notes that profile links open in its in-app browser and may prompt you to open in your device’s web browser, but does not document a menu item for opening an external browser.)'
 				]
 			}
 		],
 		verifyPoints: [
-			'Confirm you left the social app: you should see your normal browser toolbar (**Share** / **Page Menu** in Safari, **More** three dots in Chrome, or the **+** / menu bar in Samsung Internet).',
+			'Confirm you left the social app: you should see your normal browser toolbar (**Share** / **Page Menu** in Safari, **More** three dots in Chrome, or the **+** / menu bar in Samsung Browser).',
 			'After following your browser’s install steps, the website’s icon appears on your **Home Screen** and opens without launching Instagram, Facebook, or TikTok.'
 		],
 		removeGroups: [
@@ -556,7 +557,7 @@ export const GUIDES = [
 				steps: [
 					'**iPhone and iPad (Safari):** Touch and hold the icon on the **Home Screen**, tap **Remove App > Delete App > Delete**.',
 					'**Android (Chrome):** Open **Settings > Apps > See all apps**, tap the web app, and tap **Uninstall**.',
-					'**Samsung Galaxy (Samsung Internet):** Open the **Apps screen**, touch and hold the icon, and tap **Uninstall**.'
+					'**Samsung Galaxy (Samsung Browser):** Open the **Apps screen**, touch and hold the icon, and tap **Uninstall**.'
 				]
 			}
 		],
@@ -566,48 +567,48 @@ export const GUIDES = [
 			{
 				title: 'Why is Add to Home Screen or Install missing inside social apps?',
 				answer:
-					'Instagram, Facebook, and TikTok open links inside an in-app browser so you stay inside their app. Full browser installation controls live in Safari, Chrome, and Samsung Internet.'
+					'Instagram, Facebook, and TikTok open links inside an in-app browser so you stay inside their app. Full browser installation controls live in Safari, Chrome, and Samsung Browser.'
 			},
 			{
 				title: 'Open in external browser opens the wrong browser on Android',
 				answer:
-					'Change your default browser in Android **Settings > Apps > Choose default apps** (on Samsung Galaxy), or copy the link and paste it into Chrome or Samsung Internet.'
+					'Change your default browser in Android **Settings > Apps > Choose default apps** (on Samsung Galaxy), or copy the link and paste it into Chrome or Samsung Browser.'
 			},
 			{
 				title: 'I had to sign in again after opening in Safari or Chrome',
 				answer:
-					'In-app browsers do not share cookies or logins with your device’s main browser. Sign in once in Safari, Chrome, or Samsung Internet before installing.'
+					'In-app browsers do not share cookies or logins with your device’s main browser. Sign in once in Safari, Chrome, or Samsung Browser before installing.'
 			}
 		],
 		sources: [
 			{
-				title: 'Instagram Help Center — About in-app browsing on Instagram',
+				title: 'About in-app browsing on Instagram — Instagram Help Center',
 				url: 'https://help.instagram.com/1076828371437103',
-				note: 'More in top right > Open in external browser.'
+				note: 'Documented steps: tap More in the top right, then Open in external browser.'
 			},
 			{
-				title: 'Facebook Help Center — About in-app browsing on Facebook',
+				title: 'About in-app browsing on Facebook — Facebook Help Center',
 				url: 'https://www.facebook.com/help/1601749424720842',
-				note: 'More in top right > Open in external browser.'
+				note: 'Documented steps: tap More in the top right, then Open in external browser.'
 			},
 			{
-				title: 'TikTok Support — Adding and viewing a website link on a profile',
-				url: 'https://support.tiktok.com/en/getting-started/setting-up-your-profile/linking-another-social-media-account',
-				note: 'In-app browser behavior, More options (...) button, and device web browser prompt.'
+				title: 'Adding a website link to your profile — TikTok Support',
+				url: 'https://www.tiktok.com/support/faq_detail?id=7581821550328896012',
+				note: 'Notes profile links open in TikTok’s in-app browser and may show a prompt to open in your device’s web browser (no external-browser menu item is documented).'
 			},
 			{
-				title: 'Apple Support — Turn a website into an app in Safari on iPhone',
+				title: 'Turn a website into an app in Safari on iPhone — Apple Support',
 				url: 'https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/ios',
 				note: 'Install steps once opened in Safari.'
 			},
 			{
-				title: 'Google Chrome Help — Use web apps (Android)',
+				title: 'Use web apps (Android phone & tablet) — Google Chrome Help',
 				url: 'https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid&hl=en',
 				note: 'Install and uninstall steps once opened in Chrome.'
 			},
 			{
-				title: 'Samsung US Support — Manage apps on your Galaxy phone or tablet',
-				url: 'https://www.samsung.com/us/support/answer/ANS10001912',
+				title: 'Manage apps on your Galaxy phone or tablet — Samsung US Support',
+				url: 'https://www.samsung.com/us/support/answer/ANS10001912/',
 				note: 'Default browser settings and Galaxy uninstall steps.'
 			}
 		]
@@ -652,8 +653,8 @@ export function matchGuideForDevice(device) {
 	}
 
 	if (device.os === 'android' && device.browser === 'samsung') {
-		const guide = getGuideBySlug('samsung-internet')
-		return guide ? { guide, label: 'Using Samsung Internet?' } : null
+		const guide = getGuideBySlug('samsung-browser')
+		return guide ? { guide, label: 'Using Samsung Browser?' } : null
 	}
 
 	if (device.os === 'android') {
