@@ -1,5 +1,5 @@
 <script>
-	import { onMount } from 'svelte'
+	import { onMount, tick } from 'svelte'
 	import { browser } from '$app/environment'
 	import { Tab, TabGroup, TabList } from '@rgossiaux/svelte-headlessui'
 	import DevicePreview from '$lib/components/DevicePreview.svelte'
@@ -22,12 +22,38 @@
 	 * 2 - Desktop
 	 */
 	let selectedTab = device.tab
-	// SSR defaults to Android (tab 0). When a non-Android client hydrates, mount a fresh
-	// steps section onMount (matching DevicePreview) instead of shrinking the SSR node in place.
-	let stepsReady = !browser || device.tab === 0
+	// SSR defaults to Android (tab 0). When a non-Android or WebView client hydrates, mount
+	// a fresh steps section onMount (matching DevicePreview) instead of shifting the SSR node.
+	let stepsReady = !browser || (device.tab === 0 && !device.isWebView)
+	/** @type {HTMLElement | undefined} */
+	let stepsPaneEl
+	/** @type {HTMLAnchorElement | undefined} */
+	let openWebsiteLink
+	/** @type {HTMLButtonElement | undefined} */
+	let hintButton
 
-	onMount(() => {
-		if (!stepsReady) stepsReady = true
+	const initialActive = browser ? document.activeElement : null
+	const focusedStepsControl =
+		browser && initialActive instanceof HTMLElement && initialActive.closest('.steps-pane') != null
+			? initialActive.tagName === 'BUTTON'
+				? 'hint'
+				: initialActive.tagName === 'A'
+					? 'link'
+					: 'any'
+			: null
+
+	onMount(async () => {
+		if (!stepsReady) {
+			stepsReady = true
+			await tick()
+			if (focusedStepsControl && (!document.activeElement || document.activeElement === document.body)) {
+				const target =
+					(focusedStepsControl === 'hint' ? hintButton : null) ||
+					(focusedStepsControl === 'link' ? openWebsiteLink : null) ||
+					stepsPaneEl?.querySelector('a, button')
+				if (target instanceof HTMLElement) target.focus({ preventScroll: true })
+			}
+		}
 	})
 
 	const devices = previewDevices(domainUrl)
@@ -70,19 +96,25 @@
 			class={isEmbed
 				? 'embed-grid grid min-h-0 w-full max-w-4xl flex-1 gap-1'
 				: 'guide-grid grid min-h-0 w-full max-w-5xl flex-1 gap-1'}
+			class:has-banner={!isEmbed && device.isWebView}
 		>
-			<DevicePreview
-				src={selectedDevice.capture}
-				cutout={selectedDevice.cutout}
-				cutoutMarginTop={selectedDevice.cutoutMarginTop}
-				width={selectedDevice.width}
-				height={selectedDevice.height}
-				alt={`Capture of ${domain} on ${selectedDevice.name}`}
-				{domain}
-			/>
+			<div class="preview-column flex h-full min-h-0 w-full flex-col items-center justify-center gap-1 self-stretch">
+				<slot name="banner" />
+				<DevicePreview
+					src={selectedDevice.capture}
+					cutout={selectedDevice.cutout}
+					cutoutMarginTop={selectedDevice.cutoutMarginTop}
+					width={selectedDevice.width}
+					height={selectedDevice.height}
+					alt={`Capture of ${domain} on ${selectedDevice.name}`}
+					{domain}
+					deferHydration={!isEmbed && device.isWebView}
+				/>
+			</div>
 
 			{#if stepsReady}
 				<section
+					bind:this={stepsPaneEl}
 					aria-label="Installation steps"
 					class="steps-pane min-w-0"
 					class:guide-steps={!isEmbed}
@@ -103,6 +135,7 @@
 									{/if}
 
 									<a
+										bind:this={openWebsiteLink}
 										class="link link-info whitespace-nowrap"
 										href={domainUrl}
 										rel="noopener noreferrer"
@@ -154,6 +187,7 @@
 										data-tip="Try again later! Or just continue, it will still work"
 									>
 										<button
+											bind:this={hintButton}
 											class={isEmbed
 												? 'link-hover link text-left text-[13px] font-normal text-base-content/75'
 												: 'link-hover link text-left text-sm font-normal text-base-content/75'}
@@ -248,9 +282,9 @@
 
 	/*
 	 * Embed layout partition (zero dead zones):
-	 * - height <= 299px OR (width <= 479px and height <= 520px): hide preview, single-column steps
+	 * - height <= 299px OR (width <= 479px and height <= 359px): hide preview, single-column steps
 	 * - width >= 480px and height >= 300px: side-by-side preview and steps
-	 * - width <= 479px and height >= 521px: stacked preview over steps (base)
+	 * - width <= 479px and height >= 360px: stacked preview over steps (base)
 	 */
 	@media (min-width: 480px) and (min-height: 300px) {
 		.embed-grid {
@@ -305,12 +339,13 @@
 		}
 	}
 
-	@media (max-height: 299px), (max-width: 479px) and (max-height: 520px) {
+	@media (max-height: 299px), (max-width: 479px) and (max-height: 359px) {
 		.embed-grid {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: minmax(min-content, 1fr);
 		}
 
+		.embed-grid .preview-column,
 		.embed-grid :global(.preview-stage) {
 			display: none;
 		}
@@ -357,10 +392,10 @@
 
 	/*
 	 * Full-guide layout partition (zero dead zones):
-	 * - height <= 359px OR (width <= 599px and height <= 520px): hide preview, single-column steps
+	 * - height <= 359px OR (width <= 599px and height <= 459px): hide preview, single-column steps
 	 * - width >= 600px and 360px <= height <= 659px: compact landscape side-by-side
 	 * - width >= 768px and height >= 660px: desktop side-by-side
-	 * - (width <= 599px and height >= 521px) OR (600px <= width <= 767px and height >= 660px):
+	 * - (width <= 599px and height >= 460px) OR (600px <= width <= 767px and height >= 660px):
 	 *   stacked preview over steps (base)
 	 */
 	@media (min-width: 640px) and (min-height: 660px) {
@@ -424,10 +459,23 @@
 		}
 	}
 
-	@media (max-height: 359px), (max-width: 599px) and (max-height: 520px) {
+	@media (max-height: 359px), (max-width: 599px) and (max-height: 459px) {
 		.guide-grid {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: minmax(min-content, 1fr);
+		}
+
+		.guide-grid.has-banner {
+			grid-template-rows: auto minmax(min-content, 1fr);
+		}
+
+		.guide-grid:not(.has-banner) .preview-column {
+			display: none;
+		}
+
+		.guide-grid.has-banner .preview-column {
+			height: auto;
+			justify-content: flex-start;
 		}
 
 		.guide-grid :global(.preview-stage) {
@@ -452,21 +500,21 @@
 
 		.guide-steps .guide-list {
 			font-size: 0.875rem;
-			line-height: 1.25;
+			line-height: 1.2;
 		}
 
 		.guide-steps .guide-list > li + li {
-			margin-top: 0.125rem;
+			margin-top: 0;
 		}
 
 		.guide-steps .guide-list h3,
 		.guide-steps .guide-list button {
 			font-size: 0.875rem;
-			line-height: 1.25;
+			line-height: 1.2;
 		}
 
 		.guide-steps .guide-list kbd {
-			height: 1.25rem;
+			height: 1.125rem;
 			min-height: 0;
 		}
 	}
@@ -484,12 +532,20 @@
 	}
 
 	/* Very narrow + short guide viewports: tighten step copy to >=12px so all 4 steps fit. */
-	@media (max-width: 479px) and (max-height: 359px) {
+	@media (max-width: 479px) and (max-height: 399px) {
 		.guide-steps .guide-list,
 		.guide-steps .guide-list h3,
 		.guide-steps .guide-list button {
 			font-size: 0.75rem;
-			line-height: 1.2;
+			line-height: 1.15;
+		}
+
+		.guide-steps .guide-list kbd {
+			font-size: 0.75rem;
+		}
+
+		.guide-steps .hint-tooltip {
+			margin-top: 0;
 		}
 
 		.guide-steps .domain-code {

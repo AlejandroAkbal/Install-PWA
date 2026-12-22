@@ -2,8 +2,11 @@ import { expect, test } from '@playwright/test'
 import { detectDevice } from '../src/lib/device.js'
 import { domainFromUrlInput, normalizeDomain, SITE_ORIGIN } from '../src/lib/domain.js'
 
-const BASE = 'http://localhost:4173'
+const BASE = process.env.BASE_URL ?? 'http://localhost:4173'
 const TINY_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+
+/** @type {WeakMap<import('@playwright/test').Page, { waitForPaint: boolean, paintObserved: boolean, jsReleasedBeforePaint: boolean, jsRequestCount: number, painted: Promise<void> }>} */
+const paintGateStates = new WeakMap()
 
 const ANDROID_CHROME =
 	'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
@@ -23,29 +26,37 @@ const INSTAGRAM_IOS =
  * layout shifts are always recorded instead of racing first paint.
  * @param {import('@playwright/test').Page} page
  * @param {'fulfill' | 'abort'} [screenshot]
- * @param {{ waitForPaint?: boolean }} [options]
+ * @param {{ waitForPaint?: boolean, documentDelayMs?: number }} [options]
  */
-async function stubExternal(page, screenshot = 'fulfill', { waitForPaint = false } = {}) {
+async function stubExternal(page, screenshot = 'fulfill', { waitForPaint = false, documentDelayMs = 0 } = {}) {
+	const state = {
+		waitForPaint,
+		paintObserved: false,
+		jsReleasedBeforePaint: false,
+		jsRequestCount: 0,
+		painted: Promise.resolve()
+	}
+	paintGateStates.set(page, state)
+
 	/** @type {() => void} */
 	let resolvePainted = () => {}
-	/** @type {ReturnType<typeof setTimeout> | undefined} */
-	let fallbackTimer
-	let painted = Promise.resolve()
 
 	function armPaintGate() {
-		clearTimeout(fallbackTimer)
-		painted = new Promise((resolve) => {
-			resolvePainted = () => {
-				clearTimeout(fallbackTimer)
-				resolve()
-			}
+		state.paintObserved = false
+		state.jsReleasedBeforePaint = false
+		state.jsRequestCount = 0
+		state.painted = new Promise((resolve) => {
+			resolvePainted = resolve
 		})
-		fallbackTimer = setTimeout(resolvePainted, 500)
 	}
 
 	if (waitForPaint) {
 		armPaintGate()
-		await page.exposeFunction('__onSsrPainted', () => resolvePainted())
+		page.once('close', () => resolvePainted())
+		await page.exposeFunction('__onSsrPainted', () => {
+			state.paintObserved = true
+			resolvePainted()
+		})
 		await page.addInitScript(() => {
 			new PerformanceObserver((list) => {
 				if (list.getEntriesByName('first-contentful-paint').length > 0) {
@@ -60,8 +71,12 @@ async function stubExternal(page, screenshot = 'fulfill', { waitForPaint = false
 		if (url.startsWith(BASE)) {
 			if (waitForPaint && route.request().resourceType() === 'document') {
 				armPaintGate()
+				if (documentDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, documentDelayMs))
 			} else if (waitForPaint && new URL(url).pathname.endsWith('.js')) {
-				await painted
+				state.jsRequestCount += 1
+				await state.painted
+				if (page.isClosed()) return
+				if (!state.paintObserved) state.jsReleasedBeforePaint = true
 			}
 			return route.continue()
 		}
@@ -113,6 +128,12 @@ async function installClsObserver(page, { ignoreSyntheticMobileInput = false } =
  * @param {import('@playwright/test').Page} page
  */
 async function readSettledCls(page) {
+	const gate = paintGateStates.get(page)
+	expect(gate?.waitForPaint, 'CLS tests must enable waitForPaint in stubExternal').toBe(true)
+	if (gate) await gate.painted
+	expect(gate?.paintObserved, 'SSR first-contentful-paint must complete before releasing hydration scripts').toBe(true)
+	expect(gate?.jsReleasedBeforePaint, 'hydration scripts must not be released before SSR paint').toBe(false)
+	expect(gate?.jsRequestCount ?? 0, 'hydration scripts must be gated on SSR paint').toBeGreaterThan(0)
 	return page.evaluate(
 		() =>
 			new Promise((resolve) => {
@@ -699,9 +720,9 @@ test('in-app WebView shows copy-link banner and fits one viewport', async ({ bro
 			hasTouch: true
 		})
 		const page = await context.newPage()
-		await stubExternal(page)
+		await stubExternal(page, 'fulfill', { waitForPaint: true })
 		await stubClipboard(page)
-		await installClsObserver(page)
+		await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 		/** @type {string[]} */
 		const errors = []
 		page.on('pageerror', (error) => errors.push(error.message))
@@ -713,20 +734,23 @@ test('in-app WebView shows copy-link banner and fits one viewport', async ({ bro
 		expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
 		await expect(page.getByRole('tab', { name: 'iOS / iPadOS' })).toHaveAttribute('aria-selected', 'true')
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+		await assertSingleViewportFit(page, {
+			minStepFontPx: 14,
+			expectedRatio: 1024 / 715,
+			lastSelector: 'footer',
+			footerSelector: 'main > section:last-of-type'
+		})
 		if (viewport.width === 320 && viewport.height === 480) {
-			await assertCompactGuideWithoutPreview(page, { minStepFontPx: 14 })
-			for (const label of ['Android', 'iOS / iPadOS', 'Desktop']) {
-				await page.getByRole('tab', { name: label }).click()
-				await expect(page.getByRole('tab', { name: label })).toHaveAttribute('aria-selected', 'true')
-				await assertCompactGuideWithoutPreview(page, { minStepFontPx: 14 })
+			for (const tab of GUIDE_TABS) {
+				await page.getByRole('tab', { name: tab.name }).click()
+				await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
+				await assertSingleViewportFit(page, {
+					minStepFontPx: 14,
+					expectedRatio: tab.expectedRatio,
+					lastSelector: 'footer',
+					footerSelector: 'main > section:last-of-type'
+				})
 			}
-		} else {
-			await assertSingleViewportFit(page, {
-				minStepFontPx: 14,
-				expectedRatio: 1024 / 715,
-				lastSelector: 'footer',
-				footerSelector: 'main > section:last-of-type'
-			})
 		}
 		expect(errors).toEqual([])
 
@@ -816,14 +840,22 @@ async function assertNoVerticalCollisions(page, { sideBySide = false } = {}) {
 				if (overlap > 1) pairs.push({ pair, overlap: Number(overlap.toFixed(2)) })
 			}
 
-			checkPair('header->banner', header, banner)
 			checkPair('header->title', header, title)
-			checkPair('banner->title', banner, title)
 			checkPair('title->tabs', title, tabs)
+			checkPair('tabs->banner', tabs, banner)
 			checkPair('tabs->steps', tabs, stepsSection)
 			checkPair('tabs->firstStep', tabs, firstStep)
+			if (banner) {
+				checkPair('banner->guideFooter', banner, guideFooter)
+				checkPair('banner->pageFooter', banner, pageFooter)
+				if (!sideBySide) {
+					checkPair('banner->steps', banner, stepsSection)
+					checkPair('banner->firstStep', banner, firstStep)
+				}
+			}
 			if (figure) {
 				checkPair('tabs->figure', tabs, figure)
+				checkPair('banner->figure', banner, figure)
 				if (!sideBySide) {
 					checkPair('figure->steps', figure, stepsSection)
 					checkPair('figure->firstStep', figure, firstStep)
@@ -1144,7 +1176,7 @@ for (const viewport of EMBED_VIEWPORTS) {
 			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
 			expect(await page.locator('h3').allTextContents()).toEqual(['Step 1', 'Step 2', 'Done! ✨'])
 
-			const hidesPreview = viewport.height <= 299 || (viewport.width <= 479 && viewport.height <= 520)
+			const hidesPreview = viewport.height <= 299 || (viewport.width <= 479 && viewport.height <= 359)
 			if (hidesPreview) {
 				await assertCompactEmbedWithoutPreview(page, {
 					minStepFontPx: 13,
@@ -1473,10 +1505,13 @@ test('embed boundary sizes (480x300 CLS and 768x221 no-preview) fit without over
 	await context.close()
 })
 
-test('full guide stays below 0.05 CLS at mid-width boundaries (599x520, 599x530, 620x700)', async ({ browser }) => {
+test('full guide stays below 0.05 CLS at mid-width boundaries (599x459, 599x460, 599x520, 620x700)', async ({
+	browser
+}) => {
 	const cases = [
-		{ viewport: { width: 599, height: 520 }, hidesPreview: true },
-		{ viewport: { width: 599, height: 530 }, hidesPreview: false },
+		{ viewport: { width: 599, height: 459 }, hidesPreview: true },
+		{ viewport: { width: 599, height: 460 }, hidesPreview: false },
+		{ viewport: { width: 599, height: 520 }, hidesPreview: false },
 		{ viewport: { width: 620, height: 700 }, hidesPreview: false }
 	]
 
@@ -1548,8 +1583,8 @@ test('full guide narrow short and WebView boundaries (340x320, 320x320, 768x660)
 			hasTouch: true
 		})
 		const page = await context.newPage()
-		await stubExternal(page)
-		await installClsObserver(page)
+		await stubExternal(page, 'fulfill', { waitForPaint: true })
+		await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 		const response = await page.goto(`${BASE}/from/${longDomain}`)
 		expect(response?.status()).toBe(200)
@@ -1567,5 +1602,217 @@ test('full guide narrow short and WebView boundaries (340x320, 320x320, 768x660)
 		}
 
 		await context.close()
+	}
+})
+
+test('narrow embeds keep preview from 360px height up and hide cleanly at 359px', async ({ browser }) => {
+	const visibleCases = [
+		{ viewport: { width: 300, height: 360 }, domain: 'r34.app', minHeight: 140 },
+		{ viewport: { width: 375, height: 360 }, domain: 'r34.app', minHeight: 150 },
+		{ viewport: { width: 400, height: 500 }, domain: 'youtube.com', minHeight: 200 },
+		{ viewport: { width: 479, height: 520 }, domain: 'r34.app', minHeight: 240 }
+	]
+
+	for (const { viewport, domain, minHeight } of visibleCases) {
+		for (const tab of GUIDE_TABS) {
+			const context = await browser.newContext({
+				userAgent: tab.ua,
+				viewport,
+				isMobile: true,
+				hasTouch: true
+			})
+			const page = await context.newPage()
+			await stubExternal(page, 'fulfill', { waitForPaint: true })
+			await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+			const response = await page.goto(`${BASE}/from/${domain}/embed`)
+			expect(response?.status()).toBe(200)
+			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
+			await assertSingleViewportFit(page, {
+				minStepFontPx: 13,
+				expectedRatio: tab.expectedRatio,
+				lastSelector: 'ol li:last-child',
+				minFigureWidth: 180,
+				minFigureHeight: minHeight,
+				sideBySide: false,
+				requireHint: tab.name === 'Android'
+			})
+
+			await context.close()
+		}
+	}
+
+	const context = await browser.newContext({
+		userAgent: ANDROID_CHROME,
+		viewport: { width: 375, height: 359 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+	await stubExternal(page, 'fulfill', { waitForPaint: true })
+	await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+	const response = await page.goto(`${BASE}/from/r34.app/embed`)
+	expect(response?.status()).toBe(200)
+	await assertCompactEmbedWithoutPreview(page, { minStepFontPx: 13, expectHint: true })
+	await context.close()
+})
+
+test('in-app WebView banner renders without layout shift across mobile viewports', async ({ browser }) => {
+	const androidWebView =
+		'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36'
+	const viewports = [
+		{ width: 393, height: 852 },
+		{ width: 375, height: 667 },
+		{ width: 390, height: 664 },
+		{ width: 412, height: 780 },
+		{ width: 320, height: 480 }
+	]
+
+	for (const { ua, tabName, expectedRatio } of [
+		{ ua: INSTAGRAM_IOS, tabName: 'iOS / iPadOS', expectedRatio: 1024 / 715 },
+		{ ua: androidWebView, tabName: 'Android', expectedRatio: 360 / 780 }
+	]) {
+		for (const viewport of viewports) {
+			const context = await browser.newContext({
+				userAgent: ua,
+				viewport,
+				isMobile: true,
+				hasTouch: true
+			})
+			const page = await context.newPage()
+			await stubExternal(page, 'fulfill', { waitForPaint: true })
+			await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+			const response = await page.goto(`${BASE}/from/youtube.com`)
+			expect(response?.status()).toBe(200)
+			await expect(page.locator('.webview-banner')).toBeVisible()
+			await expect(page.getByRole('tab', { name: tabName })).toHaveAttribute('aria-selected', 'true')
+			await assertSingleViewportFit(page, {
+				minStepFontPx: 14,
+				expectedRatio,
+				lastSelector: 'footer',
+				footerSelector: 'main > section:last-of-type'
+			})
+
+			await context.close()
+		}
+	}
+})
+
+test('paint gate holds hydration scripts past slow document delivery until SSR paint completes', async ({
+	browser
+}) => {
+	const context = await browser.newContext({
+		userAgent: INSTAGRAM_IOS,
+		viewport: { width: 375, height: 667 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+	await stubExternal(page, 'fulfill', { waitForPaint: true, documentDelayMs: 700 })
+	await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+	const response = await page.goto(`${BASE}/from/youtube.com`)
+	expect(response?.status()).toBe(200)
+	await expect(page.locator('.webview-banner')).toBeVisible()
+	const cls = await readSettledCls(page)
+	expect(cls).toBeLessThan(0.05)
+
+	const gate = paintGateStates.get(page)
+	expect(gate?.paintObserved).toBe(true)
+	expect(gate?.jsReleasedBeforePaint).toBe(false)
+	expect(gate?.jsRequestCount ?? 0).toBeGreaterThan(0)
+
+	await context.close()
+})
+
+test('keyboard focus inside steps pane survives non-Android hydration', async ({ browser }) => {
+	for (const { ua, expectedTab } of [
+		{ ua: IPHONE_SAFARI_26, expectedTab: 'iOS / iPadOS' },
+		{ ua: CHROME_WINDOWS, expectedTab: 'Desktop' }
+	]) {
+		const context = await browser.newContext({
+			userAgent: ua,
+			viewport: { width: 1280, height: 800 }
+		})
+		const page = await context.newPage()
+
+		/** @type {() => void} */
+		let releaseScripts = () => {}
+		const scriptsHeld = new Promise((resolve) => {
+			releaseScripts = () => resolve(undefined)
+		})
+
+		await page.route('**/*', async (route) => {
+			const url = route.request().url()
+			if (url.startsWith(BASE)) {
+				if (new URL(url).pathname.endsWith('.js')) {
+					await scriptsHeld
+					if (page.isClosed()) return
+				}
+				return route.continue()
+			}
+			if (url.startsWith('https://screenshot.akbal.dev/')) {
+				return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
+			}
+			return route.abort()
+		})
+
+		const navigation = page.goto(`${BASE}/from/youtube.com`, { waitUntil: 'domcontentloaded' })
+		const stepLink = page.locator('.steps-pane a').first()
+		await expect(stepLink).toBeVisible()
+		await stepLink.focus()
+		expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe('Open the website')
+
+		releaseScripts()
+		await navigation
+		await expect(page.getByRole('tab', { name: expectedTab })).toHaveAttribute('aria-selected', 'true')
+		expect(
+			await page.evaluate(() => ({
+				tag: document.activeElement?.tagName,
+				text: document.activeElement?.textContent?.trim(),
+				inSteps: document.activeElement?.closest('.steps-pane') != null
+			}))
+		).toEqual({ tag: 'A', text: 'Open the website', inSteps: true })
+
+		await context.close()
+	}
+})
+
+test('in-app WebView fits 320x300, 480x300, and 540x300 with a very long domain without overflow', async ({
+	browser
+}) => {
+	const androidWebView =
+		'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36'
+	const longDomain = 'a-very-long-domain-name-for-testing.example.com'
+	const cases = [
+		{ width: 320, height: 300, minStepFontPx: 12 },
+		{ width: 480, height: 300, minStepFontPx: 14 },
+		{ width: 540, height: 300, minStepFontPx: 14 }
+	]
+
+	for (const { ua, tabName } of [
+		{ ua: INSTAGRAM_IOS, tabName: 'iOS / iPadOS' },
+		{ ua: androidWebView, tabName: 'Android' }
+	]) {
+		for (const { width, height, minStepFontPx } of cases) {
+			const context = await browser.newContext({
+				userAgent: ua,
+				viewport: { width, height },
+				isMobile: true,
+				hasTouch: true
+			})
+			const page = await context.newPage()
+			await stubExternal(page, 'fulfill', { waitForPaint: true })
+			await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+			const response = await page.goto(`${BASE}/from/${longDomain}`)
+			expect(response?.status()).toBe(200)
+			await expect(page.getByRole('tab', { name: tabName })).toHaveAttribute('aria-selected', 'true')
+			await assertCompactGuideWithoutPreview(page, { minStepFontPx, expectBanner: true })
+
+			await context.close()
+		}
 	}
 })

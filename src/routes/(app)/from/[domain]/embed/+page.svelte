@@ -17,9 +17,9 @@
 	Embed layout contract (300..1280px wide x 180..800px high):
 	- side-by-side preview and steps at >= 480px width and >= 300px height
 	  (compact chrome/steps below 360px height or 640px width; spacious at >= 640x360)
-	- stacked preview and steps at <= 479px width and >= 521px height
+	- stacked preview and steps at <= 479px width and >= 360px height
 	- preview hidden (steps only) whenever height <= 299px (any width) or
-	  width <= 479px and height <= 520px
+	  width <= 479px and height <= 359px
 	Step 1, Step 2, the hint, and Done remain visible without scrolling.
 -->
 <div class="embed-shell via-base-0 flex flex-col bg-gradient-to-b from-base-100">

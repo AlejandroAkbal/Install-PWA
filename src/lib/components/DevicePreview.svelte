@@ -16,15 +16,17 @@
 	export let alt
 	/** @type {string} */
 	export let domain = ''
+	/** @type {boolean} */
+	export let deferHydration = false
 
 	/** @type {boolean} */
 	let failed = false
 	/** @type {HTMLImageElement | undefined} */
 	let image
 	let lastSrc = ''
-	// SSR defaults to Android (width 360). When a non-Android client hydrates,
-	// mount a fresh <figure> onMount instead of resizing the SSR node in place.
-	let ready = !browser || width === 360
+	// SSR defaults to Android (width 360). When a non-Android client or WebView hydrates,
+	// mount a fresh <figure> onMount instead of resizing or shifting the SSR node in place.
+	let ready = !browser || (width === 360 && !deferHydration)
 
 	/**
 	 * Reflect an image that already failed before hydration attached the error
@@ -58,7 +60,7 @@
 	$: fallbackText = `Preview unavailable\nYou can still install ${domain} using the steps shown.`
 </script>
 
-<div class="preview-stage flex h-full min-h-0 w-full items-center justify-center self-stretch">
+<div class="preview-stage flex h-full min-h-0 w-full flex-1 items-center justify-center self-stretch">
 	{#if ready}
 		{#key `${width}x${height}`}
 			<figure
