@@ -1382,3 +1382,190 @@ for (const domain of ['youtube.com', 'a-very-long-domain-name-for-testing.exampl
 		})
 	}
 }
+
+const ALL_BROWSERS = [...GUIDE_TABS, { name: 'Desktop', ua: MAC_SAFARI, expectedRatio: 1920 / 1080 }]
+
+test('short wide embeds (640x300, 728x300, 900x300) fit long domains across all browsers', async ({ browser }) => {
+	const cases = [
+		{ domain: 'accounts.google.com', viewport: { width: 640, height: 300 } },
+		{ domain: 'store.steampowered.com', viewport: { width: 728, height: 300 } },
+		{ domain: 'a-very-long-domain-name-for-testing.example.com', viewport: { width: 728, height: 300 } },
+		{ domain: 'a-very-long-domain-name-for-testing.example.com', viewport: { width: 900, height: 300 } }
+	]
+
+	for (const { domain, viewport } of cases) {
+		for (const tab of ALL_BROWSERS) {
+			const context = await browser.newContext({
+				userAgent: tab.ua,
+				viewport,
+				isMobile: viewport.width < 640,
+				hasTouch: viewport.width < 640
+			})
+			const page = await context.newPage()
+			await stubExternal(page, 'fulfill', { waitForPaint: true })
+			await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+			const response = await page.goto(`${BASE}/from/${domain}/embed`)
+			expect(response?.status()).toBe(200)
+			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
+			await expect(page.locator('ol li:last-child code')).toHaveAttribute('title', domain)
+			await assertSingleViewportFit(page, {
+				minStepFontPx: 13,
+				expectedRatio: tab.expectedRatio,
+				lastSelector: 'ol li:last-child',
+				minFigureWidth: 150,
+				minFigureHeight: 150,
+				sideBySide: true,
+				requireHint: tab.name === 'Android'
+			})
+
+			await context.close()
+		}
+	}
+})
+
+test('embed boundary sizes (480x300 CLS and 768x221 no-preview) fit without overflow or layout shift', async ({
+	browser
+}) => {
+	const longDomain = 'a-very-long-domain-name-for-testing.example.com'
+
+	// 480x300 side-by-side on Windows/macOS Safari: guards hydration CLS < 0.05
+	for (const ua of [CHROME_WINDOWS, MAC_SAFARI]) {
+		const context = await browser.newContext({
+			userAgent: ua,
+			viewport: { width: 480, height: 300 },
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		await stubExternal(page, 'fulfill', { waitForPaint: true })
+		await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+		const response = await page.goto(`${BASE}/from/${longDomain}/embed`)
+		expect(response?.status()).toBe(200)
+		await expect(page.getByRole('tab', { name: 'Desktop' })).toHaveAttribute('aria-selected', 'true')
+		await assertSingleViewportFit(page, {
+			minStepFontPx: 13,
+			expectedRatio: 1920 / 1080,
+			lastSelector: 'ol li:last-child',
+			minFigureWidth: 150,
+			minFigureHeight: 120,
+			sideBySide: true
+		})
+
+		await context.close()
+	}
+
+	// 768x221 no-preview wide short embed: guards against width-only sm:/md: padding overflow
+	const context = await browser.newContext({
+		userAgent: ANDROID_CHROME,
+		viewport: { width: 768, height: 221 }
+	})
+	const page = await context.newPage()
+	await stubExternal(page, 'fulfill', { waitForPaint: true })
+	await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+	const response = await page.goto(`${BASE}/from/${longDomain}/embed`)
+	expect(response?.status()).toBe(200)
+	await expect(page.getByRole('tab', { name: 'Android' })).toHaveAttribute('aria-selected', 'true')
+	await assertCompactEmbedWithoutPreview(page, { minStepFontPx: 13, expectHint: true })
+
+	await context.close()
+})
+
+test('full guide stays below 0.05 CLS at mid-width boundaries (599x520, 599x530, 620x700)', async ({ browser }) => {
+	const cases = [
+		{ viewport: { width: 599, height: 520 }, hidesPreview: true },
+		{ viewport: { width: 599, height: 530 }, hidesPreview: false },
+		{ viewport: { width: 620, height: 700 }, hidesPreview: false }
+	]
+
+	for (const { viewport, hidesPreview } of cases) {
+		for (const tab of ALL_BROWSERS.slice(1)) {
+			const context = await browser.newContext({
+				userAgent: tab.ua,
+				viewport,
+				isMobile: true,
+				hasTouch: true
+			})
+			const page = await context.newPage()
+			await stubExternal(page, 'fulfill', { waitForPaint: true })
+			await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+			const response = await page.goto(`${BASE}/from/youtube.com`)
+			expect(response?.status()).toBe(200)
+			await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
+			if (hidesPreview) {
+				await assertCompactGuideWithoutPreview(page, { minStepFontPx: 14, expectBanner: false })
+			} else {
+				await assertSingleViewportFit(page, {
+					minStepFontPx: 14,
+					expectedRatio: tab.expectedRatio,
+					lastSelector: 'footer',
+					footerSelector: 'main > section:last-of-type',
+					sideBySide: false
+				})
+			}
+
+			await context.close()
+		}
+	}
+})
+
+test('full guide narrow short and WebView boundaries (340x320, 320x320, 768x660) fit without overflow', async ({
+	browser
+}) => {
+	// 340x320 non-WebView: guards footer heading wrap and narrow short overflow
+	for (const tab of [GUIDE_TABS[0], ALL_BROWSERS[3]]) {
+		const context = await browser.newContext({
+			userAgent: tab.ua,
+			viewport: { width: 340, height: 320 },
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		await stubExternal(page, 'fulfill', { waitForPaint: true })
+		await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+		const response = await page.goto(`${BASE}/from/store.steampowered.com`)
+		expect(response?.status()).toBe(200)
+		await expect(page.getByRole('tab', { name: tab.name })).toHaveAttribute('aria-selected', 'true')
+		await assertCompactGuideWithoutPreview(page, { minStepFontPx: 12, expectBanner: false })
+
+		await context.close()
+	}
+
+	// WebView 320x320 (no preview) and 768x660 (desktop with banner) with long domain
+	const longDomain = 'a-very-long-domain-name-for-testing.example.com'
+	for (const { viewport, hidesPreview } of [
+		{ viewport: { width: 320, height: 320 }, hidesPreview: true },
+		{ viewport: { width: 768, height: 660 }, hidesPreview: false }
+	]) {
+		const context = await browser.newContext({
+			userAgent: INSTAGRAM_IOS,
+			viewport,
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		await stubExternal(page)
+		await installClsObserver(page)
+
+		const response = await page.goto(`${BASE}/from/${longDomain}`)
+		expect(response?.status()).toBe(200)
+		await expect(page.getByRole('tab', { name: 'iOS / iPadOS' })).toHaveAttribute('aria-selected', 'true')
+		if (hidesPreview) {
+			await assertCompactGuideWithoutPreview(page, { minStepFontPx: 12, expectBanner: true })
+		} else {
+			await assertSingleViewportFit(page, {
+				minStepFontPx: 14,
+				expectedRatio: 1024 / 715,
+				lastSelector: 'footer',
+				footerSelector: 'main > section:last-of-type',
+				sideBySide: true
+			})
+		}
+
+		await context.close()
+	}
+})
