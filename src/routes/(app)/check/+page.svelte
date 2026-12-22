@@ -368,6 +368,7 @@
 						<a
 							aria-disabled={isChecking ? 'true' : undefined}
 							class={`inline-flex min-h-[44px] items-center rounded-full border border-gray-300 bg-gray-50 px-3.5 text-sm font-medium text-gray-900 hover:bg-gray-100 ${isChecking ? 'pointer-events-none opacity-60' : ''} ${FOCUS_RING}`}
+							data-sveltekit-preload-data="off"
 							href={`/check?url=${encodeURIComponent(sample)}`}
 							on:click|preventDefault={() => startCheck(`/check?url=${encodeURIComponent(sample)}`, sample)}
 						>
@@ -406,6 +407,7 @@
 				<div class="mt-4 flex flex-wrap gap-2.5">
 					<a
 						class={`inline-flex min-h-[44px] items-center justify-center rounded-lg bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-800 ${FOCUS_RING}`}
+						data-sveltekit-preload-data="off"
 						href={`/check?url=${encodeURIComponent(data.target || data.domain || '')}`}
 						on:click|preventDefault={() =>
 							startCheck(
@@ -536,6 +538,7 @@
 					<a
 						aria-disabled={isChecking ? 'true' : undefined}
 						class={`inline-flex min-h-[44px] items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-900 hover:bg-gray-50 ${isChecking ? 'pointer-events-none opacity-60' : ''} ${FOCUS_RING}`}
+						data-sveltekit-preload-data="off"
 						href={`/check?url=${encodeURIComponent(report.target)}&refresh=1`}
 						on:click|preventDefault={() =>
 							startCheck(`/check?url=${encodeURIComponent(report.target)}&refresh=1`, report.target)}>Check again</a

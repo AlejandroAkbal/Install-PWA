@@ -495,17 +495,31 @@ describe('buildCheckReport wording & untrusted text sanitization', () => {
 			assert.doesNotMatch(missing.summary, /blocked|rejected/i)
 		}
 
-		const serverError = buildCheckReport({
+		for (const httpStatus of [500, 503]) {
+			const serverError = buildCheckReport({
+				status: 'fallback',
+				domain: 'error.example',
+				reason: 'http_error',
+				httpStatus,
+				meta: {}
+			})
+			assert.equal(serverError.outcome, 'could_not_check')
+			assert.match(serverError.headline, new RegExp(`HTTP ${httpStatus} error`, 'i'))
+			assert.doesNotMatch(serverError.headline, /blocked|rejected/i)
+			assert.doesNotMatch(serverError.summary, /blocked|rejected/i)
+			assert.doesNotMatch(serverError.summary, /still open the site|install it manually/i)
+		}
+
+		const forbiddenError = buildCheckReport({
 			status: 'fallback',
-			domain: 'error.example',
+			domain: 'blocked.example',
 			reason: 'http_error',
-			httpStatus: 503,
+			httpStatus: 403,
 			meta: {}
 		})
-		assert.equal(serverError.outcome, 'could_not_check')
-		assert.match(serverError.headline, /HTTP 503 error/i)
-		assert.doesNotMatch(serverError.headline, /blocked|rejected/i)
-		assert.doesNotMatch(serverError.summary, /blocked|rejected/i)
+		assert.equal(forbiddenError.outcome, 'could_not_check')
+		assert.match(forbiddenError.headline, /HTTP 403 error/i)
+		assert.match(forbiddenError.summary, /install it manually/i)
 
 		const genericHttpError = buildCheckReport({
 			status: 'fallback',

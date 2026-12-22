@@ -160,6 +160,7 @@
 
 			<a
 				class={`inline-flex min-h-[44px] items-center rounded-full border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 ${FOCUS_RING}`}
+				data-sveltekit-preload-data="off"
 				href={snippets && !isSample ? `/check?url=${encodeURIComponent(snippets.domain)}` : '/check'}
 			>
 				PWA Install Prompt Checker
@@ -289,6 +290,7 @@
 						>
 						<a
 							class={`inline-flex min-h-[44px] items-center rounded-lg border border-gray-300 bg-white px-3.5 text-sm font-medium text-gray-900 hover:bg-gray-50 ${FOCUS_RING}`}
+							data-sveltekit-preload-data="off"
 							href={`/check?url=${encodeURIComponent(snippets.domain)}`}>Check install prompt</a
 						>
 					</div>
