@@ -401,6 +401,167 @@ describe('re-check TTL/refresh and path inspection with SSRF redirect protection
 			await new Promise((r) => trap.close(() => r(null)))
 		}
 	})
+
+	test('keeps the last failed verdict with cooldown wait note for every failed outcome without weakening flood protection', async () => {
+		/** @type {Record<string, number>} */
+		const hits = {}
+		let recover404 = false
+
+		const server = http.createServer((req, res) => {
+			const host = String(req.headers.host || '').split(':')[0]
+			const path = req.url || '/'
+			const key = `${host}${path}`
+			hits[key] = (hits[key] || 0) + 1
+
+			if (host === 'fail-404.example') {
+				if (recover404) {
+					if (path === '/manifest.json') {
+						res.writeHead(200, { 'content-type': 'application/manifest+json' })
+						return res.end(
+							JSON.stringify({
+								name: 'Recovered App',
+								start_url: '/',
+								display: 'standalone',
+								icons: [{ src: '/192.png', sizes: '192x192', type: 'image/png' }]
+							})
+						)
+					}
+					res.writeHead(200, { 'content-type': 'text/html' })
+					return res.end('<html><head><link rel="manifest" href="/manifest.json"></head></html>')
+				}
+				res.writeHead(404, { 'content-type': 'text/html' })
+				return res.end('<html><body>Not Found</body></html>')
+			}
+			if (host === 'fail-410.example') {
+				res.writeHead(410, { 'content-type': 'text/html' })
+				return res.end('<html><body>Gone</body></html>')
+			}
+			if (host === 'fail-403.example') {
+				res.writeHead(403, { 'content-type': 'text/html' })
+				return res.end('<html><body>Forbidden</body></html>')
+			}
+			if (host === 'fail-503.example') {
+				res.writeHead(503, { 'content-type': 'text/html' })
+				return res.end('<html><body>Unavailable</body></html>')
+			}
+			if (host === 'fail-challenge.example') {
+				res.writeHead(202, { 'content-type': 'text/html', 'x-amzn-waf-action': 'challenge' })
+				return res.end('<html><body>Challenge</body></html>')
+			}
+			if (host === 'fail-manifest-http.example') {
+				if (path === '/manifest.json') {
+					res.writeHead(500, { 'content-type': 'text/plain' })
+					return res.end('Broken manifest')
+				}
+				res.writeHead(200, { 'content-type': 'text/html' })
+				return res.end('<html><head><link rel="manifest" href="/manifest.json"></head></html>')
+			}
+			if (host === 'fail-timeout.example') {
+				const t = setTimeout(() => {
+					if (!res.destroyed) {
+						res.writeHead(200, { 'content-type': 'text/html' })
+						res.end('<html></html>')
+					}
+				}, 400)
+				t.unref()
+				res.on('close', () => clearTimeout(t))
+				return
+			}
+			if (host === 'fail-reset.example') {
+				res.socket?.destroy()
+				return
+			}
+			res.writeHead(404)
+			res.end()
+		})
+
+		await new Promise((r) => server.listen(TEST_SERVER_PORT, '127.0.0.1', () => r(null)))
+
+		class FailureAgent extends http.Agent {
+			constructor() {
+				super({ keepAlive: false })
+			}
+			/** @param {any} opts @param {(err: Error | null, socket?: any) => void} [cb] */
+			createConnection(opts, cb) {
+				opts.lookup(opts.host, { all: true }, (/** @type {Error | null} */ err) => {
+					if (err) return cb?.(err)
+					cb?.(null, net.connect({ host: '127.0.0.1', port: TEST_SERVER_PORT }))
+				})
+				return undefined
+			}
+		}
+
+		try {
+			let fakeNow = 1766400000000
+			const inspector = createManifestInspector({
+				protocol: 'http:',
+				lookup: async (h) => {
+					if (h === 'fail-dns.example') {
+						const err = Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' })
+						throw err
+					}
+					return [{ address: PUBLIC_IP, family: 4 }]
+				},
+				agent: new FailureAgent(),
+				domainCooldownMs: 5 * 1000,
+				timeoutMs: 120,
+				now: () => fakeNow
+			})
+
+			/** @type {Array<[string, string, number | undefined, RegExp]>} */
+			const cases = [
+				['fail-404.example/missing', 'http_error', 404, /Page not found \(HTTP 404\)/],
+				['fail-410.example/gone', 'http_error', 410, /Page not found \(HTTP 410\)/],
+				['fail-403.example', 'http_error', 403, /HTTP 403 error/],
+				['fail-503.example', 'http_error', 503, /HTTP 503 error/],
+				['fail-challenge.example', 'bot_challenge', undefined, /bot protection challenge/i],
+				['fail-manifest-http.example', 'manifest_http_error', undefined, /could not fetch it/i],
+				['fail-timeout.example', 'timeout', undefined, /too long to respond/i],
+				['fail-dns.example', 'dns_error', undefined, /Could not resolve this domain/i],
+				['fail-reset.example', 'upstream_error', undefined, /Could not connect to this website/i]
+			]
+
+			for (const [target, expectedReason, expectedHttpStatus, headlineRe] of cases) {
+				const first = await inspector.inspect(target)
+				assert.equal(first.status, 'fallback', target)
+				assert.equal(first.reason, expectedReason, target)
+				if (expectedHttpStatus !== undefined) assert.equal(first.httpStatus, expectedHttpStatus, target)
+				assert.equal(inspector.getCacheSize(), 0, `${target} should not enter long-lived cache`)
+
+				const hitKey = target.includes('/') ? target : `${target}/`
+				const hitsAfterFirst = hits[hitKey] || 0
+
+				// Repeat within 5s via both Check again (bypassCache: true) and normal inspect:
+				// must keep the last verdict + cooldown note and send 0 upstream requests.
+				fakeNow += 2000
+				for (const bypassCache of [true, false]) {
+					const second = await inspector.inspect(target, { bypassCache })
+					assert.equal(hits[hitKey] || 0, hitsAfterFirst, `${target} bypassCache=${bypassCache} must not hit upstream`)
+					assert.equal(second.status, 'fallback', `${target} bypassCache=${bypassCache}`)
+					assert.equal(second.reason, expectedReason, `${target} bypassCache=${bypassCache} must keep reason`)
+					if (expectedHttpStatus !== undefined) assert.equal(second.httpStatus, expectedHttpStatus, target)
+					assert.equal(second.fetchedAt, first.fetchedAt, target)
+					assert.equal(second.refreshCooldownSeconds, 3, target)
+
+					const report = buildCheckReport(second, { target })
+					assert.match(report.headline, headlineRe, target)
+					assert.doesNotMatch(report.headline, /another page/i, target)
+					assert.equal(report.refreshCooldownSeconds, 3, target)
+				}
+			}
+
+			// After cooldown expires, Check again fetches fresh upstream result and picks up recovery.
+			recover404 = true
+			fakeNow += 6000
+			const recovered = await inspector.inspect('fail-404.example/missing', { bypassCache: true })
+			assert.equal(recovered.status, 'ok')
+			assert.equal(recovered.manifest.name, 'Recovered App')
+			assert.equal(recovered.checks.hasInstallableDisplay, true)
+			assert.equal(recovered.refreshCooldownSeconds, undefined)
+		} finally {
+			await new Promise((r) => server.close(() => r(null)))
+		}
+	})
 })
 
 describe('buildCheckReport wording & untrusted text sanitization', () => {
