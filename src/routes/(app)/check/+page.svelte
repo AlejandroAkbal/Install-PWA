@@ -1,66 +1,177 @@
 <script>
-	import { SITE_ORIGIN } from '$lib/domain.js'
+	import { tick } from 'svelte'
+	import { afterNavigate, goto } from '$app/navigation'
+	import { navigating } from '$app/stores'
+	import { buildToolStructuredData } from '$lib/domain.js'
 
 	/** @type {import('./$types').PageData} */
 	export let data
 
-	const SAMPLE_DOMAINS = ['youtube.com', 'open.spotify.com', 'squoosh.app', 'example.com']
+	const SAMPLE_TARGETS = ['youtube.com', 'open.spotify.com', 'squoosh.app', 'example.com']
+	const FOCUS_RING =
+		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2'
 
-	const structuredData = JSON.stringify([
-		{
-			'@context': 'https://schema.org',
-			'@type': 'WebApplication',
-			name: 'Install PWA Installability Checker',
-			url: `${SITE_ORIGIN}/check`,
-			applicationCategory: 'DeveloperApplication',
-			operatingSystem: 'Any',
-			description:
-				'Check if any website meets Chrome and Edge web app manifest requirements for installation, see what to fix, and learn how Safari handles Home Screen web apps.',
-			offers: {
-				'@type': 'Offer',
-				price: '0',
-				priceCurrency: 'USD'
-			}
+	const CRITERIA_ROWS = [
+		[
+			'HTTPS + valid JSON manifest',
+			'Required (Chrome & Edge)',
+			'Enables the automatic install prompt and configures app launch.'
+		],
+		['name / short_name', 'Required (Chrome & Edge)', 'App label shown in the install prompt and on the Home Screen.'],
+		['Same-origin start_url', 'Required (Chrome & Edge)', 'Entry URL opened when launching the installed app.'],
+		['App display mode', 'Required (Chrome & Edge)', 'Opens in an app window instead of a standard browser tab.'],
+		[
+			'Square icon ≥144×144 px (any)',
+			'Required (Chrome & Edge)',
+			'Minimum PNG, SVG, or WebP icon required for the automatic prompt.'
+		],
+		[
+			'192/512 icons, maskable, id, screenshots',
+			'Recommended',
+			'Sharper icons, stable app identity, and Chrome’s richer install sheet.'
+		],
+		['apple-touch-icon', 'Recommended (Safari)', 'Provides a crisp Home Screen icon on iPhone and iPad.']
+	]
+
+	/** @type {Record<string, { badge: string, card: string, label: string }>} */
+	const OUTCOME_STYLES = {
+		installable: {
+			badge: 'bg-emerald-800 text-white border-emerald-900',
+			card: 'bg-emerald-50 border-emerald-300',
+			label: 'Install prompt ready'
 		},
-		{
-			'@context': 'https://schema.org',
-			'@type': 'BreadcrumbList',
-			itemListElement: [
-				{
-					'@type': 'ListItem',
-					position: 1,
-					name: 'Home',
-					item: `${SITE_ORIGIN}/`
-				},
-				{
-					'@type': 'ListItem',
-					position: 2,
-					name: 'PWA Checker',
-					item: `${SITE_ORIGIN}/check`
-				}
-			]
+		not_installable: {
+			badge: 'bg-rose-700 text-white border-rose-800',
+			card: 'bg-rose-50 border-rose-300',
+			label: 'No automatic prompt'
+		},
+		could_not_check: {
+			badge: 'bg-amber-900 text-white border-amber-950',
+			card: 'bg-amber-50 border-amber-300',
+			label: 'Could not check'
 		}
-	]).replace(/</g, '\\u003c')
+	}
 
+	/** @type {Record<string, string>} */
+	const ITEM_BADGE_CLASSES = {
+		pass: 'bg-emerald-100 text-emerald-900',
+		fail: 'bg-rose-700 text-white',
+		improve: 'bg-sky-100 text-sky-950',
+		skipped: 'bg-gray-200 text-gray-800'
+	}
+
+	const structuredData = buildToolStructuredData({
+		name: 'Install PWA Install Prompt Checker',
+		path: '/check',
+		crumb: 'PWA Checker',
+		description:
+			'Check if a website meets Chrome and Edge web app manifest criteria for an automatic install prompt, see what to fix, and learn how manual install works in Chrome, Edge, and Safari.'
+	})
+
+	let submitting = false
+	let checkingTarget = ''
+	let liveAnnouncement = ''
+	let pendingAnnouncement = false
+
+	/** @type {HTMLInputElement | null} */
+	let urlInputEl = null
+	/** @type {HTMLElement | null} */
+	let resultSectionEl = null
+	/** @type {HTMLElement | null} */
+	let resultHeadingEl = null
+
+	$: isChecking = submitting || Boolean($navigating && $navigating.to?.url.pathname === '/check')
+	$: isCompact = data.state !== 'empty'
 	$: report = data.report
-	$: outcomeBadgeClass =
-		report?.outcome === 'installable'
-			? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-			: report?.outcome === 'not_installable'
-				? 'bg-rose-100 text-rose-900 border-rose-300'
-				: 'bg-amber-100 text-amber-950 border-amber-300'
-	$: outcomeCardClass =
-		report?.outcome === 'installable'
-			? 'bg-emerald-50 border-emerald-300'
-			: report?.outcome === 'not_installable'
-				? 'bg-rose-50 border-rose-300'
-				: 'bg-amber-50 border-amber-300'
-	$: outcomeLabel =
-		report?.outcome === 'installable'
-			? 'Installable'
-			: report?.outcome === 'not_installable'
-				? 'Not installable'
-				: 'Could not check'
+	$: outcomeStyle = OUTCOME_STYLES[report?.outcome || 'could_not_check']
+
+	$: urlCards = report
+		? [
+				report.pageUrl && { title: 'Checked page', url: report.pageUrl },
+				report.manifestUrl && { title: 'Manifest file', url: report.manifestUrl }
+			].filter(Boolean)
+		: []
+
+	$: checkSections = report
+		? [
+				report.requiredChecks.length > 0 && {
+					id: 'required-checks-heading',
+					title: 'Required for Chrome & Edge install prompt',
+					subtitle:
+						'Every item below is required for Chrome and Edge to show an automatic install prompt. Visitors can still install any website manually from the browser menu.',
+					countText: `${report.passedRequiredCount} of ${report.requiredChecks.length} passed`,
+					fixLabel: 'How to fix:',
+					labels: /** @type {Record<string, string>} */ ({
+						pass: 'Pass',
+						fail: 'Needs fix',
+						improve: 'Recommended',
+						skipped: 'Not checked yet'
+					}),
+					items: report.requiredChecks
+				},
+				report.recommendations.length > 0 && {
+					id: 'recommendations-heading',
+					title: 'Recommendations (optional)',
+					subtitle:
+						'Not required for the automatic install prompt, but these improve app icons, identity stability, and Chrome’s richer install sheet.',
+					countText: '',
+					fixLabel: 'How to improve:',
+					labels: /** @type {Record<string, string>} */ ({
+						pass: 'Present',
+						fail: 'Needs fix',
+						improve: 'Recommended',
+						skipped: 'After manifest'
+					}),
+					items: report.recommendations
+				}
+			].filter(Boolean)
+		: []
+
+	/** @param {string} href @param {string} label */
+	async function startCheck(href, label) {
+		if (isChecking) return
+		submitting = true
+		checkingTarget = label
+		pendingAnnouncement = true
+		liveAnnouncement = `Checking ${label}…`
+		try {
+			await goto(href, { invalidateAll: true, noScroll: true })
+		} finally {
+			submitting = false
+			checkingTarget = ''
+		}
+	}
+
+	/** @param {SubmitEvent} event */
+	function handleFormSubmit(event) {
+		if (isChecking) return event.preventDefault()
+		const raw = (urlInputEl ? urlInputEl.value : data.inputValue || '').trim()
+		if (!raw) return
+		event.preventDefault()
+		startCheck(`/check?url=${encodeURIComponent(raw)}`, raw)
+	}
+
+	afterNavigate(async ({ from }) => {
+		submitting = false
+		checkingTarget = ''
+		if (!pendingAnnouncement && !from) return
+		pendingAnnouncement = false
+
+		if (data.state === 'result' && data.report) {
+			liveAnnouncement = `Check complete for ${data.report.target}: ${outcomeStyle.label}. ${data.report.headline}.`
+		} else if (data.state === 'rate_limited') {
+			liveAnnouncement = `Rate limit reached. Wait ${data.retryAfterSeconds} seconds and try again.`
+		} else {
+			if (data.state === 'error' && data.errorMessage) liveAnnouncement = data.errorMessage
+			return
+		}
+
+		await tick()
+		const reduceMotion =
+			typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+		resultSectionEl?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
+		resultHeadingEl?.focus({ preventScroll: true })
+	})
 </script>
 
 <svelte:head>
@@ -74,20 +185,18 @@
 	{/if}
 </svelte:head>
 
-<main class="via-base-0 bg-gradient-to-b from-base-100 pb-16 pt-2 sm:pt-6">
+<main class={`via-base-0 bg-gradient-to-b from-base-100 pb-16 ${isCompact ? 'pt-0 sm:pt-3' : 'pt-2 sm:pt-6'}`}>
 	<div class="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
 		<nav
 			aria-label="Breadcrumb"
-			class="mb-6 flex flex-wrap items-center justify-between gap-3 text-sm text-gray-700"
+			class={`flex items-center justify-between gap-2 text-sm text-gray-700 ${isCompact ? 'mb-2 flex-nowrap' : 'mb-6 flex-wrap'}`}
 		>
-			<ol class="flex flex-wrap items-center gap-2">
+			<ol class="flex min-w-0 items-center gap-1.5 sm:gap-2">
 				<li>
 					<a
-						class="inline-flex min-h-[44px] items-center rounded-md px-1 text-sky-900 underline decoration-sky-900/40 hover:decoration-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
-						href="/"
+						class={`inline-flex min-h-[44px] items-center rounded-md px-1 text-sky-900 underline decoration-sky-900/40 hover:decoration-sky-900 ${FOCUS_RING}`}
+						href="/">Home</a
 					>
-						Home
-					</a>
 				</li>
 				<li
 					aria-hidden="true"
@@ -97,68 +206,121 @@
 				</li>
 				<li
 					aria-current="page"
-					class="font-medium text-gray-900"
+					class="truncate font-medium text-gray-900"
 				>
 					PWA Checker
 				</li>
 			</ol>
 
 			<a
-				class="inline-flex min-h-[44px] items-center rounded-full border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
+				class={`inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-gray-300 bg-white px-3.5 text-sm font-medium text-gray-900 hover:bg-gray-50 sm:px-4 ${FOCUS_RING}`}
 				href={data.domain ? `/embed?domain=${encodeURIComponent(data.domain)}` : '/embed'}
 			>
-				Embed &amp; Badge Builder
+				{isCompact ? 'Embed & Badge' : 'Embed & Badge Builder'}
 			</a>
 		</nav>
 
-		<section class="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-8">
-			<h1 class="text-2xl font-bold tracking-tight text-gray-900 sm:text-4xl">PWA Installability Checker</h1>
-			<p class="mt-2 max-w-2xl text-base text-gray-700">
-				Enter any website to see whether Chrome and Edge can install it as an app, which web app manifest fields are
-				missing, and exactly how to fix them.
-			</p>
+		<div
+			aria-live="polite"
+			class="sr-only"
+			role="status"
+		>
+			{liveAnnouncement}
+		</div>
+
+		<section class={`rounded-2xl border border-gray-200 bg-white shadow-sm ${isCompact ? 'p-3 sm:p-4' : 'p-5 sm:p-8'}`}>
+			<h1
+				class={isCompact
+					? 'text-base font-bold tracking-tight text-gray-900 sm:text-lg'
+					: 'text-2xl font-bold tracking-tight text-gray-900 sm:text-4xl'}
+			>
+				PWA Install Prompt Checker
+			</h1>
+			{#if !isCompact}
+				<p class="mt-2 max-w-2xl text-base text-gray-700">
+					Check whether a page meets Chrome and Edge criteria for an automatic install prompt, inspect its web app
+					manifest, and see what to fix.
+				</p>
+			{/if}
 
 			<form
 				action="/check"
-				class="mt-6"
+				aria-busy={isChecking ? 'true' : undefined}
+				class={isCompact ? 'mt-2' : 'mt-6'}
 				method="GET"
+				on:submit={handleFormSubmit}
 			>
 				<label
-					class="block text-sm font-semibold text-gray-900"
-					for="check-url"
+					class={isCompact ? 'sr-only' : 'block text-sm font-semibold text-gray-900'}
+					for="check-url">Website domain or URL</label
 				>
-					Website domain or URL
-				</label>
-				<div class="mt-2 flex flex-col gap-3 sm:flex-row">
+				<div class={isCompact ? 'flex gap-2' : 'mt-2 flex flex-col gap-3 sm:flex-row'}>
 					<input
-						aria-describedby={data.errorMessage ? 'check-url-error check-url-help' : 'check-url-help'}
+						aria-describedby={data.errorMessage
+							? isCompact
+								? 'check-url-error'
+								: 'check-url-error check-url-help'
+							: isCompact
+								? undefined
+								: 'check-url-help'}
 						aria-invalid={data.errorMessage ? 'true' : undefined}
 						autocapitalize="none"
 						autocomplete="url"
-						class="min-h-[44px] min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-base text-gray-900 placeholder-gray-500 focus-visible:border-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
+						bind:this={urlInputEl}
+						class={`min-h-[44px] min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-base text-gray-900 placeholder-gray-500 focus-visible:border-sky-900 ${FOCUS_RING}`}
 						id="check-url"
 						inputmode="url"
 						name="url"
-						placeholder="youtube.com or https://youtube.com/path"
+						placeholder="youtube.com or https://www.google.com/maps"
 						required
 						spellcheck="false"
 						type="text"
 						value={data.inputValue}
 					/>
 					<button
-						class="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg bg-gradient-to-r from-primary to-secondary px-6 py-2.5 text-base font-semibold text-primary-content shadow-sm hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
+						aria-disabled={isChecking ? 'true' : undefined}
+						class={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-primary to-secondary font-semibold text-primary-content shadow-sm hover:brightness-95 disabled:cursor-wait disabled:opacity-75 ${isCompact ? 'px-4 py-2 text-sm sm:px-5 sm:text-base' : 'px-6 py-2.5 text-base'} ${FOCUS_RING}`}
+						disabled={isChecking}
 						type="submit"
 					>
-						Check website
+						{#if isChecking}
+							<span
+								aria-hidden="true"
+								class="h-4 w-4 shrink-0 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin"
+							/>
+							<span>Checking…</span>
+						{:else}
+							<span>{isCompact ? 'Check' : 'Check website'}</span>
+						{/if}
 					</button>
 				</div>
 
-				<p
-					class="mt-2 text-sm text-gray-600"
-					id="check-url-help"
-				>
-					Works with bare domains (<code>youtube.com</code>) or full URLs. No JavaScript required.
-				</p>
+				{#if isChecking}
+					<div
+						class="mt-2.5 flex items-center gap-2 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2.5 text-sm font-medium text-sky-950"
+						data-testid="checking-progress"
+						role="status"
+					>
+						<span
+							aria-hidden="true"
+							class="h-4 w-4 shrink-0 rounded-full border-2 border-sky-900 border-t-transparent motion-safe:animate-spin"
+							data-testid="spinner"
+						/>
+						<span class="[overflow-wrap:anywhere]">
+							Checking <strong>{checkingTarget || data.inputValue || 'website'}</strong>… Fetching page and web app
+							manifest.
+						</span>
+					</div>
+				{/if}
+
+				{#if !isCompact}
+					<p
+						class="mt-2 text-sm text-gray-600"
+						id="check-url-help"
+					>
+						Checks the exact page path you enter (query strings and <code>#fragments</code> are ignored). No JavaScript required.
+					</p>
+				{/if}
 
 				{#if data.errorMessage}
 					<div
@@ -171,53 +333,63 @@
 				{/if}
 			</form>
 
-			<div class="mt-5 flex flex-wrap items-center gap-2 text-sm">
-				<span class="font-medium text-gray-700">Try an example:</span>
-				{#each SAMPLE_DOMAINS as sample}
-					<a
-						class="inline-flex min-h-[44px] items-center rounded-full border border-gray-300 bg-gray-50 px-3.5 text-sm font-medium text-gray-900 hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
-						href={`/check?url=${encodeURIComponent(sample)}`}
-					>
-						{sample}
-					</a>
-				{/each}
-			</div>
+			{#if !isCompact}
+				<div class="mt-5 flex flex-wrap items-center gap-2 text-sm">
+					<span class="font-medium text-gray-700">Try an example:</span>
+					{#each SAMPLE_TARGETS as sample}
+						<a
+							aria-disabled={isChecking ? 'true' : undefined}
+							class={`inline-flex min-h-[44px] items-center rounded-full border border-gray-300 bg-gray-50 px-3.5 text-sm font-medium text-gray-900 hover:bg-gray-100 ${isChecking ? 'pointer-events-none opacity-60' : ''} ${FOCUS_RING}`}
+							href={`/check?url=${encodeURIComponent(sample)}`}
+							on:click|preventDefault={() => startCheck(`/check?url=${encodeURIComponent(sample)}`, sample)}
+						>
+							{sample}
+						</a>
+					{/each}
+				</div>
+			{/if}
 		</section>
 
 		{#if data.state === 'rate_limited'}
 			<section
 				aria-labelledby="rate-limit-heading"
-				class="mt-6 rounded-2xl border border-amber-300 bg-amber-50 p-5 shadow-sm sm:p-6"
+				bind:this={resultSectionEl}
+				class="mt-3 scroll-mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm sm:mt-5 sm:p-6"
 				role="alert"
 			>
-				<div class="flex flex-wrap items-center gap-2">
-					<span
-						class="inline-flex rounded-full border border-amber-400 bg-amber-100 px-3 py-1 text-xs font-bold uppercase tracking-wide text-amber-950"
-					>
-						Rate limit reached
-					</span>
-				</div>
+				<span
+					class="inline-flex rounded-full border border-amber-950 bg-amber-900 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white"
+				>
+					Rate limit reached
+				</span>
 				<h2
-					class="mt-3 text-xl font-bold text-gray-900"
+					bind:this={resultHeadingEl}
+					class={`mt-2.5 text-xl font-bold text-gray-900 sm:text-2xl ${FOCUS_RING}`}
 					id="rate-limit-heading"
+					tabindex="-1"
 				>
 					Too many checks in a short time
 				</h2>
-				<p class="mt-2 text-base text-gray-800">
+				<p class="mt-1.5 text-base text-gray-800">
 					To protect target websites and keep this tool free, live checks are rate-limited. Wait about
 					<strong>{data.retryAfterSeconds} {data.retryAfterSeconds === 1 ? 'second' : 'seconds'}</strong> and try
-					checking <code class="font-mono text-sm [overflow-wrap:anywhere]">{data.domain}</code> again.
+					checking <code class="font-mono text-sm [overflow-wrap:anywhere]">{data.target || data.domain}</code> again.
 				</p>
-				<div class="mt-4 flex flex-wrap gap-3">
+				<div class="mt-4 flex flex-wrap gap-2.5">
 					<a
-						class="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
-						href={`/check?url=${encodeURIComponent(data.domain || '')}`}
+						class={`inline-flex min-h-[44px] items-center justify-center rounded-lg bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-800 ${FOCUS_RING}`}
+						href={`/check?url=${encodeURIComponent(data.target || data.domain || '')}`}
+						on:click|preventDefault={() =>
+							startCheck(
+								`/check?url=${encodeURIComponent(data.target || data.domain || '')}`,
+								data.target || data.domain || ''
+							)}
 					>
 						Try again
 					</a>
 					{#if data.domain}
 						<a
-							class="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-900 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
+							class={`inline-flex min-h-[44px] items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-900 hover:bg-gray-50 ${FOCUS_RING}`}
 							href={`/from/${encodeURIComponent(data.domain)}`}
 						>
 							Open install guide
@@ -226,99 +398,107 @@
 				</div>
 			</section>
 		{:else if data.state === 'result' && report}
-			<!-- Verdict card -->
 			<section
 				aria-labelledby="verdict-heading"
-				class={`mt-6 rounded-2xl border p-5 shadow-sm sm:p-8 ${outcomeCardClass}`}
+				bind:this={resultSectionEl}
+				class={`mt-3 scroll-mt-4 rounded-2xl border p-4 shadow-sm sm:mt-5 sm:p-6 ${outcomeStyle.card}`}
 			>
-				<div class="flex flex-wrap items-center gap-2.5">
+				<div class="flex flex-wrap items-center gap-2">
 					<span
-						class={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold uppercase tracking-wide ${outcomeBadgeClass}`}
+						class={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-bold uppercase tracking-wide ${outcomeStyle.badge}`}
 						data-testid="verdict-badge"
 					>
-						{outcomeLabel}
+						{outcomeStyle.label}
 					</span>
-					<span class="font-mono text-sm font-medium text-gray-800 [overflow-wrap:anywhere]">{report.domain}</span>
+					<span class="font-mono text-sm font-medium text-gray-900 [overflow-wrap:anywhere]">{report.target}</span>
 				</div>
 
 				<h2
-					class="mt-3 break-words text-2xl font-bold text-gray-900 sm:text-3xl"
+					bind:this={resultHeadingEl}
+					class={`mt-2.5 break-words text-xl font-bold leading-snug text-gray-900 sm:text-3xl ${FOCUS_RING}`}
 					id="verdict-heading"
+					tabindex="-1"
 				>
 					{report.headline}
 				</h2>
 
-				<p class="mt-2 break-words text-base text-gray-800">
-					{report.summary}
-				</p>
+				<p class="mt-1.5 break-words text-sm leading-relaxed text-gray-800 sm:text-base">{report.summary}</p>
 
-				{#if report.description}
-					<p class="mt-2 break-words text-sm text-gray-700">
-						Site summary: {report.description}
+				{#if report.checkedAtLabel}
+					<p class="mt-2 text-xs text-gray-700">
+						Checked <time
+							data-testid="checked-at"
+							datetime={report.checkedAt}>{report.checkedAtLabel}</time
+						>{#if report.droppedQuery}{' · '}Query string ignored{/if}
 					</p>
 				{/if}
 
-				{#if report.preferRelatedApplications}
-					<div class="mt-4 rounded-xl border border-sky-300 bg-sky-50 px-4 py-3 text-sm text-sky-950">
-						<strong>Note:</strong> This manifest sets <code>prefer_related_applications: true</code>. Chrome may suggest
-						a native app-store app instead of the web app even though the manifest itself is installable.
+				{#if report.refreshCooldownSeconds > 0}
+					<div
+						class="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-950"
+						role="status"
+					>
+						Checked a moment ago — wait {report.refreshCooldownSeconds}
+						{report.refreshCooldownSeconds === 1 ? 'second' : 'seconds'} before requesting a fresh copy from this site.
 					</div>
 				{/if}
 
-				<dl class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-					{#if report.pageUrl}
-						<div class="min-w-0 rounded-xl bg-white/80 p-3">
-							<dt class="font-semibold text-gray-700">Checked page</dt>
-							<dd class="mt-0.5 text-gray-900 [overflow-wrap:anywhere]">
-								<a
-									class="text-sky-900 underline decoration-sky-900/50 hover:decoration-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900"
-									href={report.pageUrl.href}
-									rel="noopener noreferrer nofollow"
-									target="_blank">{report.pageUrl.label}</a
-								>
-							</dd>
-						</div>
-					{/if}
-					{#if report.manifestUrl}
-						<div class="min-w-0 rounded-xl bg-white/80 p-3">
-							<dt class="font-semibold text-gray-700">Manifest file</dt>
-							<dd class="mt-0.5 text-gray-900 [overflow-wrap:anywhere]">
-								<a
-									class="text-sky-900 underline decoration-sky-900/50 hover:decoration-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900"
-									href={report.manifestUrl.href}
-									rel="noopener noreferrer nofollow"
-									target="_blank">{report.manifestUrl.label}</a
-								>
-							</dd>
-						</div>
-					{/if}
-				</dl>
+				{#if report.description}
+					<p class="mt-2 break-words text-sm text-gray-700">Site summary: {report.description}</p>
+				{/if}
 
-				<div class="mt-5 flex flex-wrap gap-3">
+				{#if report.preferRelatedApplications}
+					<div class="mt-3 rounded-xl border border-sky-300 bg-sky-50 px-4 py-3 text-sm text-sky-950">
+						<strong>Note:</strong> This manifest sets <code>prefer_related_applications: true</code>. Chrome may suggest
+						a native app-store app instead of the web app, even though the manifest meets the install prompt criteria.
+					</div>
+				{/if}
+
+				{#if urlCards.length > 0}
+					<dl class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+						{#each urlCards as card}
+							{#if card}
+								<div class="min-w-0 rounded-xl bg-white/85 p-3">
+									<dt class="font-semibold text-gray-700">{card.title}</dt>
+									<dd class="mt-0.5 text-gray-900 [overflow-wrap:anywhere]">
+										<a
+											class={`text-sky-900 underline decoration-sky-900/50 hover:decoration-sky-900 ${FOCUS_RING}`}
+											href={card.url.href}
+											rel="noopener noreferrer nofollow"
+											target="_blank">{card.url.label}</a
+										>
+									</dd>
+								</div>
+							{/if}
+						{/each}
+					</dl>
+				{/if}
+
+				<div class="mt-4 flex flex-wrap gap-2.5">
 					<a
-						class="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-gray-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
-						href={`/from/${encodeURIComponent(report.domain)}`}
+						class={`inline-flex min-h-[44px] items-center justify-center rounded-lg bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-800 ${FOCUS_RING}`}
+						href={`/from/${encodeURIComponent(report.domain)}`}>Open install guide</a
 					>
-						Open install guide
-					</a>
 					<a
-						class="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-sm font-semibold text-gray-900 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
-						href={`/embed?domain=${encodeURIComponent(report.domain)}`}
+						class={`inline-flex min-h-[44px] items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-900 hover:bg-gray-50 ${FOCUS_RING}`}
+						href={`/embed?domain=${encodeURIComponent(report.domain)}`}>Get embed &amp; badge</a
 					>
-						Get embed &amp; badge
-					</a>
-					{#if report.outcome === 'could_not_check'}
-						<a
-							class="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-sm font-semibold text-gray-900 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
-							href={`/check?url=${encodeURIComponent(report.domain)}`}
-						>
-							Retry check
-						</a>
-					{/if}
+					<a
+						aria-disabled={isChecking ? 'true' : undefined}
+						class={`inline-flex min-h-[44px] items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-900 hover:bg-gray-50 ${isChecking ? 'pointer-events-none opacity-60' : ''} ${FOCUS_RING}`}
+						href={`/check?url=${encodeURIComponent(report.target)}&refresh=1`}
+						on:click|preventDefault={() =>
+							startCheck(`/check?url=${encodeURIComponent(report.target)}&refresh=1`, report.target)}>Check again</a
+					>
 				</div>
+
+				{#if report.hasPath}
+					<p class="mt-2.5 text-xs text-gray-700">
+						Install guides and embeds apply to the domain (<code>{report.domain}</code>), not a specific subpage path.
+					</p>
+				{/if}
 			</section>
 
-			<!-- Safari iPhone & iPad note -->
 			<section
 				aria-labelledby="safari-note-heading"
 				class="mt-6 rounded-2xl border border-sky-200 bg-sky-50 p-5 sm:p-6"
@@ -327,155 +507,79 @@
 					class="text-base font-bold text-sky-950"
 					id="safari-note-heading"
 				>
-					What about iPhone and iPad?
+					Manual install in Chrome, Edge, and Safari
 				</h3>
 				<p class="mt-1.5 text-sm leading-relaxed text-sky-950">
-					In Safari on iPhone and iPad, users can add <strong>any website</strong> to their Home Screen from the
-					<strong>Share</strong> menu → <strong>Add to Home Screen</strong>. Starting in Safari 26 (iOS and iPadOS 26),
-					every site added to the Home Screen has <strong>Open as Web App</strong> turned on by default even without a
-					web app manifest (users can toggle it off if they want a bookmark). Adding a manifest and an
-					<code>apple-touch-icon</code> still improves the app icon, name, and display experience.
-					<a
-						class="font-semibold text-sky-900 underline decoration-sky-900/50 hover:decoration-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900"
+					Visitors can install <strong>any website</strong> as an app from the browser menu in Chrome, Edge, and Safari,
+					even without a web app manifest. On iPhone and iPad, Safari’s <strong>Share → Add to Home Screen</strong>
+					turns
+					<strong>Open as Web App</strong> on by default starting in Safari 26 (<a
+						class={`font-semibold text-sky-900 underline decoration-sky-900/50 hover:decoration-sky-900 ${FOCUS_RING}`}
 						href="https://webkit.org/blog/16993/news-from-wwdc25-web-technology-coming-this-fall-in-safari-26-beta/"
 						rel="noopener noreferrer"
-						target="_blank">WebKit Safari 26 documentation</a
-					>.
+						target="_blank">WebKit Safari 26</a
+					>). Adding a valid manifest and <code>apple-touch-icon</code> unlocks automatic install prompts in Chrome and Edge
+					and gives every platform a proper name and icon.
 				</p>
 			</section>
 
-			{#if report.requiredChecks.length > 0}
-				<!-- Required checks -->
-				<section
-					aria-labelledby="required-checks-heading"
-					class="mt-6 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-8"
-				>
-					<div class="flex flex-wrap items-baseline justify-between gap-2">
-						<h3
-							class="text-xl font-bold text-gray-900"
-							id="required-checks-heading"
-						>
-							Required for Chrome &amp; Edge install
-						</h3>
-						<span class="text-sm font-medium text-gray-700">
-							{report.passedRequiredCount} of {report.requiredChecks.length} passed
-						</span>
-					</div>
-					<p class="mt-1 text-sm text-gray-600">
-						Every item below is required by Chrome and Edge to show an install option based on your web app manifest.
-					</p>
-
-					<ul class="mt-5 space-y-4">
-						{#each report.requiredChecks as item (item.id)}
-							<li class="rounded-xl border border-gray-200 bg-gray-50/70 p-4">
-								<div class="flex flex-wrap items-center justify-between gap-2">
-									<h4 class="text-base font-semibold text-gray-900">{item.label}</h4>
-									{#if item.status === 'pass'}
-										<span
-											class="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-900"
-										>
-											Pass
-										</span>
-									{:else if item.status === 'fail'}
-										<span class="inline-flex rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-900">
-											Needs fix
-										</span>
-									{:else}
-										<span class="inline-flex rounded-full bg-gray-200 px-2.5 py-0.5 text-xs font-bold text-gray-800">
-											Not checked yet
-										</span>
-									{/if}
-								</div>
-
-								<p class="mt-1.5 break-words text-sm text-gray-800">{item.summary}</p>
-								<p class="mt-2 text-sm text-gray-700">
-									<strong class="font-semibold text-gray-900">Why it matters:</strong>
-									{item.why}
-								</p>
-
-								{#if item.status !== 'pass'}
-									<p class="mt-1.5 text-sm text-gray-800">
-										<strong class="font-semibold text-gray-900">How to fix:</strong>
-										{item.fix}
-									</p>
-									{#if item.code}
-										<pre
-											class="mt-2 whitespace-pre-wrap rounded-lg bg-gray-900 p-3 text-xs leading-relaxed text-gray-100 [overflow-wrap:anywhere]"><code
-												>{item.code}</code
-											></pre>
-									{/if}
-								{/if}
-							</li>
-						{/each}
-					</ul>
-				</section>
-			{/if}
-
-			{#if report.recommendations.length > 0}
-				<!-- Optional recommendations -->
-				<section
-					aria-labelledby="recommendations-heading"
-					class="mt-6 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-8"
-				>
-					<h3
-						class="text-xl font-bold text-gray-900"
-						id="recommendations-heading"
+			{#each checkSections as section}
+				{#if section}
+					<section
+						aria-labelledby={section.id}
+						class="mt-6 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-8"
 					>
-						Recommendations (optional)
-					</h3>
-					<p class="mt-1 text-sm text-gray-600">
-						These are not required to make a site installable, but they improve app icons, identity stability, and
-						Chrome’s install sheet.
-					</p>
+						<div class="flex flex-wrap items-baseline justify-between gap-2">
+							<h3
+								class="text-xl font-bold text-gray-900"
+								id={section.id}
+							>
+								{section.title}
+							</h3>
+							{#if section.countText}
+								<span class="text-sm font-medium text-gray-700">{section.countText}</span>
+							{/if}
+						</div>
+						<p class="mt-1 text-sm text-gray-600">{section.subtitle}</p>
 
-					<ul class="mt-5 space-y-4">
-						{#each report.recommendations as item (item.id)}
-							<li class="rounded-xl border border-gray-200 bg-gray-50/70 p-4">
-								<div class="flex flex-wrap items-center justify-between gap-2">
-									<h4 class="text-base font-semibold text-gray-900">{item.label}</h4>
-									{#if item.status === 'pass'}
+						<ul class="mt-5 space-y-4">
+							{#each section.items as item (item.id)}
+								<li class="rounded-xl border border-gray-200 bg-gray-50/70 p-4">
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<h4 class="text-base font-semibold text-gray-900">{item.label}</h4>
 										<span
-											class="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-900"
+											class={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${ITEM_BADGE_CLASSES[item.status]}`}
 										>
-											Present
+											{section.labels[item.status]}
 										</span>
-									{:else if item.status === 'improve'}
-										<span class="inline-flex rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-950">
-											Recommended
-										</span>
-									{:else}
-										<span class="inline-flex rounded-full bg-gray-200 px-2.5 py-0.5 text-xs font-bold text-gray-800">
-											After manifest
-										</span>
-									{/if}
-								</div>
+									</div>
 
-								<p class="mt-1.5 break-words text-sm text-gray-800">{item.summary}</p>
-								<p class="mt-2 text-sm text-gray-700">
-									<strong class="font-semibold text-gray-900">Why it matters:</strong>
-									{item.why}
-								</p>
-
-								{#if item.status !== 'pass'}
-									<p class="mt-1.5 text-sm text-gray-800">
-										<strong class="font-semibold text-gray-900">How to improve:</strong>
-										{item.fix}
+									<p class="mt-1.5 break-words text-sm text-gray-800">{item.summary}</p>
+									<p class="mt-2 text-sm text-gray-700">
+										<strong class="font-semibold text-gray-900">Why it matters:</strong>
+										{item.why}
 									</p>
-									{#if item.code}
-										<pre
-											class="mt-2 whitespace-pre-wrap rounded-lg bg-gray-900 p-3 text-xs leading-relaxed text-gray-100 [overflow-wrap:anywhere]"><code
-												>{item.code}</code
-											></pre>
+
+									{#if item.status !== 'pass'}
+										<p class="mt-1.5 text-sm text-gray-800">
+											<strong class="font-semibold text-gray-900">{section.fixLabel}</strong>
+											{item.fix}
+										</p>
+										{#if item.code}
+											<pre
+												class="mt-2 whitespace-pre-wrap rounded-lg bg-gray-900 p-3 text-xs leading-relaxed text-gray-100 [overflow-wrap:anywhere]"><code
+													>{item.code}</code
+												></pre>
+										{/if}
 									{/if}
-								{/if}
-							</li>
-						{/each}
-					</ul>
-				</section>
-			{/if}
+								</li>
+							{/each}
+						</ul>
+					</section>
+				{/if}
+			{/each}
 		{/if}
 
-		<!-- Always server-rendered explanation for search & AI answers -->
 		<section
 			aria-labelledby="how-installability-works-heading"
 			class="mt-8 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-8"
@@ -484,27 +588,39 @@
 				class="text-xl font-bold text-gray-900 sm:text-2xl"
 				id="how-installability-works-heading"
 			>
-				What makes a website installable as an app?
+				What triggers an automatic PWA install prompt?
 			</h2>
 			<p class="mt-2 text-base leading-relaxed text-gray-700">
-				To show a native install prompt in Chrome and Edge, a website must be served over <strong>HTTPS</strong> and
-				link a valid JSON <strong>web app manifest</strong> containing an app name (<code>name</code> or
-				<code>short_name</code>), a same-origin <code>start_url</code>, an app-like <code>display</code> mode (<code
-					>standalone</code
-				>, <code>fullscreen</code>, or <code>minimal-ui</code>), and at least one square PNG, SVG, or WebP icon of
-				<strong>144×144 px or larger</strong>
-				with <code>purpose</code> including
-				<code>"any"</code>.
+				Users can install any website manually from the browser menu in Chrome, Edge, and Safari. To let
+				<strong>Chrome and Edge promote installation automatically</strong> (for example, an install button in the
+				address bar or a custom install prompt), a page must be served over <strong>HTTPS</strong> and link a valid JSON
+				<strong>web app manifest</strong> with <code>name</code> or <code>short_name</code>, a same-origin
+				<code>start_url</code>, an app-like <code>display</code> mode (<code>standalone</code>,
+				<code>fullscreen</code>, or <code>minimal-ui</code>), and a square PNG, SVG, or WebP icon of at least
+				<strong>144×144 px</strong> with <code>purpose</code> including <code>"any"</code> (per
+				<a
+					class={`font-medium text-sky-900 underline decoration-sky-900/50 hover:decoration-sky-900 ${FOCUS_RING}`}
+					href="https://web.dev/articles/install-criteria"
+					rel="noopener noreferrer"
+					target="_blank">web.dev</a
+				>
+				and
+				<a
+					class={`font-medium text-sky-900 underline decoration-sky-900/50 hover:decoration-sky-900 ${FOCUS_RING}`}
+					href="https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable"
+					rel="noopener noreferrer"
+					target="_blank">MDN</a
+				>).
 			</p>
 			<p class="mt-3 text-base leading-relaxed text-gray-700">
-				On <strong>iPhone and iPad</strong>, Safari does not require a web app manifest: users can add any website to
-				their Home Screen from <strong>Share → Add to Home Screen</strong> (with <strong>Open as Web App</strong>
-				enabled by default in Safari 26+, per
+				On <strong>iPhone and iPad</strong>, Safari does not require a manifest: users can add any website from
+				<strong>Share → Add to Home Screen</strong> (with <strong>Open as Web App</strong> on by default in Safari 26+,
+				per
 				<a
-					class="font-medium text-sky-900 underline decoration-sky-900/50 hover:decoration-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900"
+					class={`font-medium text-sky-900 underline decoration-sky-900/50 hover:decoration-sky-900 ${FOCUS_RING}`}
 					href="https://webkit.org/blog/16993/news-from-wwdc25-web-technology-coming-this-fall-in-safari-26-beta/"
 					rel="noopener noreferrer"
-					target="_blank">WebKit’s documentation</a
+					target="_blank">WebKit</a
 				>). Publishing a manifest and an <code>apple-touch-icon</code> still ensures a crisp icon and proper app title across
 				every platform.
 			</p>
@@ -519,43 +635,13 @@
 						</tr>
 					</thead>
 					<tbody class="divide-y divide-gray-200 text-gray-700 [overflow-wrap:anywhere]">
-						<tr>
-							<td class="py-2.5 pr-2 font-medium text-gray-900 sm:pr-4">HTTPS + valid JSON manifest</td>
-							<td class="py-2.5 pr-2 sm:pr-4">Required (Chrome &amp; Edge)</td>
-							<td class="py-2.5">Enables secure installation and tells browsers how to launch the app.</td>
-						</tr>
-						<tr>
-							<td class="py-2.5 pr-2 font-medium text-gray-900 sm:pr-4"><code>name</code> / <code>short_name</code></td>
-							<td class="py-2.5 pr-2 sm:pr-4">Required (Chrome &amp; Edge)</td>
-							<td class="py-2.5">App label shown in install dialogs and on the Home Screen.</td>
-						</tr>
-						<tr>
-							<td class="py-2.5 pr-2 font-medium text-gray-900 sm:pr-4">Same-origin <code>start_url</code></td>
-							<td class="py-2.5 pr-2 sm:pr-4">Required (Chrome &amp; Edge)</td>
-							<td class="py-2.5">Entry URL opened when launching the installed app.</td>
-						</tr>
-						<tr>
-							<td class="py-2.5 pr-2 font-medium text-gray-900 sm:pr-4">App <code>display</code> mode</td>
-							<td class="py-2.5 pr-2 sm:pr-4">Required (Chrome &amp; Edge)</td>
-							<td class="py-2.5">Opens in an app window instead of a standard browser tab.</td>
-						</tr>
-						<tr>
-							<td class="py-2.5 pr-2 font-medium text-gray-900 sm:pr-4">Square icon ≥144×144 px (<code>any</code>)</td>
-							<td class="py-2.5 pr-2 sm:pr-4">Required (Chrome &amp; Edge)</td>
-							<td class="py-2.5">Minimum PNG, SVG, or WebP icon needed for Chromium installability.</td>
-						</tr>
-						<tr>
-							<td class="py-2.5 pr-2 font-medium text-gray-900 sm:pr-4"
-								>192/512 icons, maskable, <code>id</code>, screenshots</td
-							>
-							<td class="py-2.5 pr-2 sm:pr-4">Recommended</td>
-							<td class="py-2.5">Sharper icons, stable app identity, and Chrome’s richer install sheet.</td>
-						</tr>
-						<tr>
-							<td class="py-2.5 pr-2 font-medium text-gray-900 sm:pr-4"><code>apple-touch-icon</code></td>
-							<td class="py-2.5 pr-2 sm:pr-4">Recommended (Safari)</td>
-							<td class="py-2.5">Provides a crisp Home Screen icon on iPhone and iPad.</td>
-						</tr>
+						{#each CRITERIA_ROWS as [check, level, detail]}
+							<tr>
+								<td class="py-2.5 pr-2 font-medium text-gray-900 sm:pr-4">{check}</td>
+								<td class="py-2.5 pr-2 sm:pr-4">{level}</td>
+								<td class="py-2.5">{detail}</td>
+							</tr>
+						{/each}
 					</tbody>
 				</table>
 			</div>

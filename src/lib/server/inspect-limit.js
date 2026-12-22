@@ -60,26 +60,33 @@ export function resolveClientKey(getClientAddress) {
 export const sharedInspectRateLimiter = createRateLimiter()
 
 /**
- * Run a domain inspection behind the shared cache-first rate limiter.
- * Cache hits bypass token consumption; misses consume a token from the client bucket.
+ * Run a target inspection behind the shared cache-first rate limiter.
+ * Normal cache hits bypass token consumption; misses and explicit refreshes consume a token.
  * @param {{
- *   domain: string,
+ *   domain?: string,
+ *   target?: string,
+ *   bypassCache?: boolean,
  *   getClientAddress?: () => string,
- *   inspect: (domain: string) => Promise<any>,
- *   getCached?: ((domain: string) => any) | null,
+ *   inspect: (target: string, options?: { bypassCache?: boolean }) => Promise<any>,
+ *   getCached?: ((target: string) => any) | null,
  *   rateLimiter?: ReturnType<typeof createRateLimiter>
  * }} opts
  */
 export async function inspectWithRateLimit(opts) {
+	const target = /** @type {string} */ (opts.target || opts.domain)
+	const bypassCache = Boolean(opts.bypassCache)
 	const rateLimiter = opts.rateLimiter || sharedInspectRateLimiter
-	const cached = opts.getCached ? opts.getCached(opts.domain) : null
-	if (cached) return { kind: /** @type {const} */ ('ok'), result: cached, cached: true }
+
+	if (!bypassCache) {
+		const cached = opts.getCached ? opts.getCached(target) : null
+		if (cached) return { kind: /** @type {const} */ ('ok'), result: cached, cached: true }
+	}
 
 	const rate = rateLimiter.consume(resolveClientKey(opts.getClientAddress))
 	if (!rate.allowed) {
 		return { kind: /** @type {const} */ ('rate_limited'), retryAfterSeconds: rate.retryAfterSeconds }
 	}
 
-	const result = await opts.inspect(opts.domain)
+	const result = await (bypassCache ? opts.inspect(target, { bypassCache: true }) : opts.inspect(target))
 	return { kind: /** @type {const} */ ('ok'), result, cached: false }
 }

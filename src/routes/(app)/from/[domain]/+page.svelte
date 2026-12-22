@@ -146,12 +146,12 @@
 		class="guide-footer mt-1 flex w-full max-w-5xl shrink-0 flex-col items-center gap-0.5 border-t border-base-200 pt-1 md:mt-3 md:pt-2.5"
 	>
 		<div class="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 md:gap-x-3">
-			<h2 class="sr-only text-xs font-semibold min-[360px]:not-sr-only md:text-base">Found this useful?</h2>
+			<h2 class="sr-only text-xs font-semibold min-[560px]:not-sr-only md:text-base">Found this useful?</h2>
 
-			<div class="flex gap-1.5 md:gap-2">
+			<div class="flex items-center gap-1.5 md:gap-2">
 				<!-- Copy button -->
 				<button
-					class="btn btn-ghost btn-outline btn-sm h-7 min-h-0 gap-1 px-2.5 text-xs md:h-8 md:gap-1.5 md:text-sm"
+					class="btn btn-ghost btn-outline btn-sm h-7 min-h-0 gap-1 px-2 text-xs md:h-8 md:gap-1.5 md:px-2.5 md:text-sm"
 					type="button"
 					on:click={copyUrl}
 				>
@@ -177,7 +177,7 @@
 
 				<!-- Share button -->
 				<button
-					class="btn btn-ghost btn-outline btn-sm h-7 min-h-0 gap-1 px-2.5 text-xs md:h-8 md:gap-1.5 md:text-sm"
+					class="btn btn-ghost btn-outline btn-sm h-7 min-h-0 gap-1 px-2 text-xs md:h-8 md:gap-1.5 md:px-2.5 md:text-sm"
 					type="button"
 					on:click={shareUrl}
 				>
@@ -200,6 +200,19 @@
 
 					Share
 				</button>
+
+				<a
+					class="link link-neutral whitespace-nowrap text-xs font-medium md:text-sm"
+					href="/check"
+				>
+					Check PWA
+				</a>
+				<a
+					class="link link-neutral whitespace-nowrap text-xs font-medium md:text-sm"
+					href="/embed"
+				>
+					Embed
+				</a>
 			</div>
 		</div>
 

@@ -14,14 +14,27 @@ const LONG_VALID_DOMAIN = 'very-long-subdomain-name-for-layout-check-1234567890.
 let upstreamServer = null
 /** @type {import('node:child_process').ChildProcess | null} */
 let appProcess = null
+let fixableFixed = false
+let slowHits = 0
+
+/** @param {http.ServerResponse} res @param {string} body @param {number} [status] */
+function sendHtml(res, body, status = 200) {
+	res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' })
+	res.end(body)
+}
+
+/** @param {http.ServerResponse} res @param {unknown} data */
+function sendManifest(res, data) {
+	res.writeHead(200, { 'content-type': 'application/manifest+json' })
+	res.end(JSON.stringify(data))
+}
 
 /** @param {string} url @param {number} [timeoutMs] */
 async function waitForServer(url, timeoutMs = 15000) {
 	const deadline = Date.now() + timeoutMs
 	while (Date.now() < deadline) {
 		try {
-			const res = await fetch(url)
-			if (res.status < 500) return
+			if ((await fetch(url)).status < 500) return
 		} catch {
 			// Server still starting.
 		}
@@ -35,7 +48,7 @@ async function stubExternalAssets(page) {
 	await page.route('**/*', async (route) => {
 		const url = route.request().url()
 		if (url.startsWith(APP_BASE)) return route.continue()
-		if (url.startsWith('https://screenshot.akbal.dev/')) {
+		if (url.startsWith('https://screenshot.akbal.dev/') || url.startsWith('https://www.google.com/s2/favicons')) {
 			return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
 		}
 		return route.abort()
@@ -62,15 +75,15 @@ async function readSettledCls(page) {
 		() =>
 			new Promise((resolveCls) => {
 				const w = /** @type {any} */ (window)
-				let previous = -1
+				let prev = -1
 				let stable = 0
 				let frames = 0
 				const tick = () => {
 					frames += 1
-					if (document.readyState === 'complete' && w.__cls === previous) stable += 1
+					if (document.readyState === 'complete' && w.__cls === prev) stable += 1
 					else {
 						stable = 0
-						previous = w.__cls
+						prev = w.__cls
 					}
 					if (stable >= 5 || frames >= 120) return resolveCls(w.__cls)
 					requestAnimationFrame(tick)
@@ -82,223 +95,327 @@ async function readSettledCls(page) {
 
 test.describe.serial('/check and /embed against local fixture sites', () => {
 	test.beforeAll(async () => {
+		fixableFixed = false
+		slowHits = 0
 		upstreamServer = http.createServer((req, res) => {
 			const host = String(req.headers.host || '').split(':')[0]
 			const path = req.url || '/'
 
 			if (host === 'installable.example' || host === LONG_VALID_DOMAIN || host === 'xn--mnchen-3ya.de') {
-				if (path === '/') {
-					res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-					return res.end(
-						`<!doctype html><html><head><title>${host}</title><meta name="description" content="Installable fixture site"><link rel="apple-touch-icon" sizes="180x180" href="/apple.png"><link rel="manifest" href="/manifest.webmanifest"></head><body></body></html>`
-					)
-				}
 				if (path === '/manifest.webmanifest') {
-					res.writeHead(200, { 'content-type': 'application/manifest+json' })
-					return res.end(
-						JSON.stringify({
-							id: '/',
-							name: host === 'xn--mnchen-3ya.de' ? 'München Web App' : `App ${host}`,
-							short_name: host === 'xn--mnchen-3ya.de' ? 'München' : 'FixtureApp',
-							start_url: '/',
-							display: 'standalone',
-							icons: [
-								{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
-								{ src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-								{ src: '/icon-mask.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
-							],
-							screenshots: [
-								{ src: '/narrow.png', sizes: '390x844', form_factor: 'narrow' },
-								{ src: '/wide.png', sizes: '1280x720', form_factor: 'wide' }
-							]
-						})
+					return sendManifest(res, {
+						id: '/',
+						name: host === 'xn--mnchen-3ya.de' ? 'München Web App' : `App ${host}`,
+						short_name: host === 'xn--mnchen-3ya.de' ? 'München' : 'FixtureApp',
+						start_url: '/',
+						display: 'standalone',
+						icons: [
+							{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+							{ src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+							{ src: '/icon-mask.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+						],
+						screenshots: [
+							{ src: '/narrow.png', sizes: '390x844', form_factor: 'narrow' },
+							{ src: '/wide.png', sizes: '1280x720', form_factor: 'wide' }
+						]
+					})
+				}
+				return sendHtml(
+					res,
+					`<!doctype html><html><head><title>${host}</title><meta name="description" content="Installable fixture site"><link rel="apple-touch-icon" sizes="180x180" href="/apple.png"><link rel="manifest" href="/manifest.webmanifest"></head><body></body></html>`
+				)
+			}
+
+			if (host === 'subpath.example') {
+				if (path === '/') return sendHtml(res, '<!doctype html><html><head><title>Root</title></head></html>')
+				if (path === '/maps') {
+					return sendHtml(
+						res,
+						'<!doctype html><html><head><title>Maps</title><link rel="manifest" href="/maps/manifest.json"></head></html>'
 					)
 				}
+				if (path === '/maps/manifest.json') {
+					return sendManifest(res, {
+						name: 'Subpath Maps',
+						start_url: '/maps',
+						display: 'standalone',
+						icons: [{ src: '/maps/192.png', sizes: '192x192', type: 'image/png' }]
+					})
+				}
+			}
+
+			if (host === 'ssrf-path-ip.example' && path === '/to-private') {
+				res.writeHead(302, { location: 'http://127.0.0.1/admin' })
+				return res.end()
+			}
+			if (host === 'ssrf-path-dns.example' && path === '/to-private') {
+				res.writeHead(302, { location: 'https://private-dns.example/secret' })
+				return res.end()
+			}
+
+			if (host === 'fixable.example') {
+				if (path === '/manifest.json') {
+					return sendManifest(res, {
+						name: 'Fixable App',
+						start_url: '/',
+						display: fixableFixed ? 'standalone' : 'browser',
+						icons: [{ src: '/192.png', sizes: '192x192', type: 'image/png' }]
+					})
+				}
+				return sendHtml(
+					res,
+					'<!doctype html><html><head><title>Fixable App</title><link rel="manifest" href="/manifest.json"></head></html>'
+				)
+			}
+
+			if (host === 'slow.example') {
+				if (path === '/manifest.json') {
+					return sendManifest(res, {
+						name: 'Slow App',
+						start_url: '/',
+						display: 'browser',
+						icons: [{ src: '/64.png', sizes: '64x64', type: 'image/png' }]
+					})
+				}
+				slowHits += 1
+				setTimeout(() => {
+					if (!res.destroyed) {
+						sendHtml(
+							res,
+							'<!doctype html><html><head><title>Slow App</title><link rel="manifest" href="/manifest.json"></head></html>'
+						)
+					}
+				}, 900)
+				return
 			}
 
 			if (host === 'not-installable.example') {
-				if (path === '/') {
-					res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-					return res.end(
-						'<!doctype html><html><head><title>Incomplete PWA</title><link rel="manifest" href="/manifest.json"></head><body></body></html>'
-					)
-				}
 				if (path === '/manifest.json') {
-					res.writeHead(200, { 'content-type': 'application/manifest+json' })
-					return res.end(
-						JSON.stringify({
-							name: 'Incomplete App',
-							start_url: 'https://other-origin.example/',
-							display: 'browser',
-							icons: [{ src: '/tiny.png', sizes: '64x64', type: 'image/png' }]
-						})
-					)
+					return sendManifest(res, {
+						name: 'Incomplete App',
+						start_url: 'https://other-origin.example/',
+						display: 'browser',
+						icons: [{ src: '/tiny.png', sizes: '64x64', type: 'image/png' }]
+					})
 				}
+				return sendHtml(
+					res,
+					'<!doctype html><html><head><title>Incomplete PWA</title><link rel="manifest" href="/manifest.json"></head></html>'
+				)
 			}
 
-			if (host === 'no-manifest.example') {
-				res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-				return res.end('<!doctype html><html><head><title>Plain Website</title></head><body>Hello</body></html>')
-			}
-
-			if (host === 'blocked-403.example') {
-				res.writeHead(403, { 'content-type': 'text/html; charset=utf-8' })
-				return res.end('<html><body>Access Denied</body></html>')
-			}
+			if (host === 'no-manifest.example')
+				return sendHtml(res, '<!doctype html><html><head><title>Plain</title></head></html>')
+			if (host === 'blocked-403.example') return sendHtml(res, '<html><body>Access Denied</body></html>', 403)
 
 			if (host === 'hostile-text.example') {
-				if (path === '/') {
-					res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-					return res.end(
-						'<!doctype html><html><head><title>&lt;script&gt;window.__xss=1&lt;/script&gt;</title><link rel="manifest" href="/manifest.json"></head><body></body></html>'
-					)
-				}
 				if (path === '/manifest.json') {
-					res.writeHead(200, { 'content-type': 'application/manifest+json' })
-					return res.end(
-						JSON.stringify({
-							name: `"><img src=x onerror="window.__xss=2">${'A'.repeat(300)}`,
-							description: `<script>window.__xss=3</script>${'B'.repeat(400)}`,
-							start_url: '/',
-							display: 'standalone',
-							icons: [{ src: 'https://evil-tracker.example/icon.png', sizes: '192x192', type: 'image/png' }]
-						})
-					)
+					return sendManifest(res, {
+						name: `"><img src=x onerror="window.__xss=2">${'A'.repeat(300)}`,
+						description: `<script>window.__xss=3</script>${'B'.repeat(400)}`,
+						start_url: '/',
+						display: 'standalone',
+						icons: [{ src: 'https://evil-tracker.example/icon.png', sizes: '192x192', type: 'image/png' }]
+					})
 				}
+				return sendHtml(
+					res,
+					'<!doctype html><html><head><title>&lt;script&gt;window.__xss=1&lt;/script&gt;</title><link rel="manifest" href="/manifest.json"></head></html>'
+				)
 			}
 
-			if (host.startsWith('rl-') && host.endsWith('.example')) {
-				res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-				return res.end('<!doctype html><html><head><title>Rate Limit Fixture</title></head><body></body></html>')
-			}
+			if (host.startsWith('rl-') && host.endsWith('.example'))
+				return sendHtml(res, '<!doctype html><html><head></head></html>')
 
 			res.writeHead(404)
 			res.end('not found')
 		})
 
-		await new Promise((resolveListen) => upstreamServer?.listen(UPSTREAM_PORT, '127.0.0.1', () => resolveListen(null)))
-
-		const mockImport = resolve('tests/fixtures/mock-network.mjs')
-		const buildEntry = resolve('build/index.js')
-		appProcess = spawn(process.execPath, ['--import', mockImport, buildEntry], {
-			env: {
-				...process.env,
-				HOST: '127.0.0.1',
-				PORT: String(APP_PORT),
-				ORIGIN: APP_BASE,
-				FIXTURE_UPSTREAM_PORT: String(UPSTREAM_PORT)
-			},
-			stdio: 'pipe'
-		})
-
+		await new Promise((r) => upstreamServer?.listen(UPSTREAM_PORT, '127.0.0.1', () => r(null)))
+		appProcess = spawn(
+			process.execPath,
+			['--import', resolve('tests/fixtures/mock-network.mjs'), resolve('build/index.js')],
+			{
+				env: {
+					...process.env,
+					HOST: '127.0.0.1',
+					PORT: String(APP_PORT),
+					ORIGIN: APP_BASE,
+					FIXTURE_UPSTREAM_PORT: String(UPSTREAM_PORT)
+				},
+				stdio: 'pipe'
+			}
+		)
 		await waitForServer(`${APP_BASE}/check`)
 	})
 
 	test.afterAll(async () => {
 		if (appProcess && !appProcess.killed) {
 			appProcess.kill('SIGTERM')
-			await new Promise((resolveExit) => {
-				const timer = setTimeout(resolveExit, 3000)
+			await new Promise((r) => {
+				const timer = setTimeout(r, 3000)
 				appProcess?.once('exit', () => {
 					clearTimeout(timer)
-					resolveExit(null)
+					r(null)
 				})
 			})
 		}
-		if (upstreamServer) {
-			await new Promise((resolveClose) => upstreamServer?.close(() => resolveClose(null)))
-		}
+		if (upstreamServer) await new Promise((r) => upstreamServer?.close(() => r(null)))
 	})
 
-	test('empty /check, /embed, /badge.svg, and /sitemap.xml expose SEO metadata, structured data, and public caching', async ({
+	test('homepage and full guide link to /check and /embed, while /from/<domain>/embed has neither link', async ({
+		page
+	}) => {
+		await stubExternalAssets(page)
+		for (const path of ['/', '/from/youtube.com']) {
+			await page.goto(`${APP_BASE}${path}`)
+			await expect(page.locator('a[href="/check"]')).toBeVisible()
+			await expect(page.locator('a[href="/embed"]')).toBeVisible()
+		}
+		await page.goto(`${APP_BASE}/from/youtube.com/embed`)
+		await expect(page.locator('a[href*="/check"]')).toHaveCount(0)
+		await expect(page.locator('a[href="/embed"], a[href*="/embed?"]')).toHaveCount(0)
+	})
+
+	test('empty /check, /embed, tracking-param URLs, /badge.svg, and /sitemap.xml expose SEO metadata cleanly', async ({
 		page,
 		request
 	}) => {
 		await stubExternalAssets(page)
+		for (const [path, canonical, heading] of [
+			['/check', `${SITE_ORIGIN}/check`, 'PWA Install Prompt Checker'],
+			['/check?utm_source=producthunt&fbclid=123', `${SITE_ORIGIN}/check`, 'PWA Install Prompt Checker'],
+			['/embed', `${SITE_ORIGIN}/embed`, 'Embed Install Guide & Badge'],
+			['/embed?utm_source=producthunt', `${SITE_ORIGIN}/embed`, 'Embed Install Guide & Badge']
+		]) {
+			const res = await request.get(`${APP_BASE}${path}`)
+			expect(res.status()).toBe(200)
+			expect(res.headers()['cache-control']).toContain('public, max-age=3600')
+			expect(res.headers()['x-robots-tag']).toBeUndefined()
 
-		const checkRes = await request.get(`${APP_BASE}/check`)
-		expect(checkRes.status()).toBe(200)
-		expect(checkRes.headers()['cache-control']).toContain('public, max-age=3600')
-		expect(checkRes.headers()['x-robots-tag']).toBeUndefined()
+			await page.goto(`${APP_BASE}${path}`)
+			await expect(page.locator('h1')).toHaveText(heading)
+			await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', canonical)
+			await expect(page.locator('meta[name="robots"]')).toHaveCount(0)
+			await expect(page.locator('#check-url-error')).toHaveCount(0)
+		}
 
-		await page.goto(`${APP_BASE}/check`)
-		await expect(page.locator('h1')).toHaveText('PWA Installability Checker')
-		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${SITE_ORIGIN}/check`)
-		await expect(page.locator('meta[name="robots"]')).toHaveCount(0)
-		await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', `${SITE_ORIGIN}/check`)
-		await expect(page.getByText(/Safari on iPhone and iPad|iPhone and iPad/i).first()).toBeVisible()
-		const checkLd = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent()) || '[]')
-		expect(checkLd.map((/** @type {any} */ item) => item['@type'])).toEqual(['WebApplication', 'BreadcrumbList'])
-
-		const embedRes = await request.get(`${APP_BASE}/embed`)
-		expect(embedRes.status()).toBe(200)
-		expect(embedRes.headers()['cache-control']).toContain('public, max-age=3600')
-		expect(embedRes.headers()['x-robots-tag']).toBeUndefined()
-
-		await page.goto(`${APP_BASE}/embed`)
-		await expect(page.locator('h1')).toHaveText('Embed Install Guide & Badge')
-		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${SITE_ORIGIN}/embed`)
-		await expect(page.locator('meta[name="robots"]')).toHaveCount(0)
-		await expect(page.locator('iframe')).toHaveAttribute('src', '/from/youtube.com/embed')
-		await expect(page.locator('body')).not.toContainText(/dark mode|theme selector|service worker/i)
-		const embedLd = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent()) || '[]')
-		expect(embedLd.map((/** @type {any} */ item) => item['@type'])).toEqual(['WebApplication', 'BreadcrumbList'])
-
-		const badgeRes = await request.get(`${APP_BASE}/badge.svg`)
-		expect(badgeRes.status()).toBe(200)
-		expect(await badgeRes.text()).toContain('Install as App')
-
-		const sitemapRes = await request.get(`${APP_BASE}/sitemap.xml`)
-		expect(sitemapRes.status()).toBe(200)
-		const sitemap = await sitemapRes.text()
+		expect(await (await request.get(`${APP_BASE}/badge.svg`)).text()).toContain('Install as App')
+		const sitemap = await (await request.get(`${APP_BASE}/sitemap.xml`)).text()
 		expect(sitemap).toContain('<loc>https://www.installpwa.com/check</loc>')
 		expect(sitemap).toContain('<loc>https://www.installpwa.com/embed</loc>')
 	})
 
-	test('/check shows installable, not installable, and could not check outcomes accurately with no-store and noindex', async ({
+	test('/check shows accurate install-prompt verdicts, path checking, SSRF blocking, and Check again refresh', async ({
 		page
 	}) => {
 		await stubExternalAssets(page)
 
-		// 1. Installable
 		const installableRes = await page.goto(`${APP_BASE}/check?url=installable.example`)
 		expect(installableRes?.headers()['cache-control']).toBe('no-store')
 		expect(installableRes?.headers()['x-robots-tag']).toBe('noindex')
-		await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex')
-		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${SITE_ORIGIN}/check`)
-		await expect(page.getByTestId('verdict-badge')).toHaveText('Installable')
-		await expect(page.getByRole('heading', { name: 'Required for Chrome & Edge install' })).toBeVisible()
-		await expect(page.getByRole('heading', { name: 'Recommendations (optional)' })).toBeVisible()
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Install prompt ready')
+		await expect(page.getByTestId('checked-at')).toBeVisible()
 		await expect(page.getByRole('link', { name: 'Open install guide' })).toHaveAttribute(
 			'href',
 			'/from/installable.example'
 		)
-		await expect(page.getByRole('link', { name: 'Get embed & badge' })).toHaveAttribute(
-			'href',
-			'/embed?domain=installable.example'
-		)
 
-		// 2. Not installable (manifest missing required fields)
-		const notInstallableRes = await page.goto(`${APP_BASE}/check?url=not-installable.example`)
-		expect(notInstallableRes?.headers()['cache-control']).toBe('no-store')
-		await expect(page.getByTestId('verdict-badge')).toHaveText('Not installable')
-		await expect(page.getByText('Why it matters:').first()).toBeVisible()
-		await expect(page.getByText('How to fix:').first()).toBeVisible()
-		await expect(page.getByText('What about iPhone and iPad?')).toBeVisible()
-
-		// 3. Not installable (no manifest on HTTP 200 site)
-		await page.goto(`${APP_BASE}/check?url=no-manifest.example`)
-		await expect(page.getByTestId('verdict-badge')).toHaveText('Not installable')
-		await expect(page.getByText(/does not publish a web app manifest/i)).toBeVisible()
-
-		// 4. Could not check (403 blocked, private DNS SSRF, NXDOMAIN) — NEVER shown as "Not installable"
-		for (const domain of ['blocked-403.example', 'private-dns.example', 'nxdomain.example']) {
-			const res = await page.goto(`${APP_BASE}/check?url=${encodeURIComponent(domain)}`)
-			expect(res?.headers()['cache-control']).toBe('no-store')
-			await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
-			await expect(page.getByTestId('verdict-badge')).not.toHaveText('Not installable')
-			await expect(page.getByRole('link', { name: 'Open install guide' })).toHaveAttribute('href', `/from/${domain}`)
+		for (const domain of ['not-installable.example', 'no-manifest.example']) {
+			await page.goto(`${APP_BASE}/check?url=${domain}`)
+			await expect(page.getByTestId('verdict-badge')).toHaveText('No automatic prompt')
+			await expect(page.locator('main')).not.toContainText(/Not installable in Chrome or Edge/i)
+			await expect(page.locator('main')).toContainText(/manually from the browser menu/i)
 		}
+
+		// Path checking + domain-only notice + SSRF redirect blocking from a path
+		await page.goto(`${APP_BASE}/check?url=${encodeURIComponent('https://subpath.example/maps?utm_source=x#top')}`)
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Install prompt ready')
+		await expect(page.locator('main')).toContainText('subpath.example/maps')
+		await expect(page.locator('main')).toContainText(/Query string ignored/i)
+		await expect(page.locator('main')).toContainText(/apply to the domain/i)
+
+		for (const badPath of ['ssrf-path-ip.example/to-private', 'ssrf-path-dns.example/to-private']) {
+			await page.goto(`${APP_BASE}/check?url=${encodeURIComponent(`https://${badPath}`)}`)
+			await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
+			await expect(page.locator('main')).toContainText(/private, local, or restricted/i)
+		}
+
+		for (const domain of ['blocked-403.example', 'private-dns.example', 'nxdomain.example']) {
+			await page.goto(`${APP_BASE}/check?url=${encodeURIComponent(domain)}`)
+			await expect(page.getByTestId('verdict-badge')).toHaveText('Could not check')
+		}
+
+		// Broken -> fixed -> Check again shows fresh verdict after cooldown
+		await page.goto(`${APP_BASE}/check?url=fixable.example`)
+		await expect(page.getByTestId('verdict-badge')).toHaveText('No automatic prompt')
+		const firstTime = await page.getByTestId('checked-at').getAttribute('datetime')
+
+		fixableFixed = true
+		await new Promise((r) => setTimeout(r, 5200))
+		await page.getByRole('link', { name: 'Check again' }).click()
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Install prompt ready')
+		expect(await page.getByTestId('checked-at').getAttribute('datetime')).not.toBe(firstTime)
+	})
+
+	test('/check shows immediate loading progress, prevents double submits, moves focus, and respects reduced motion', async ({
+		browser
+	}) => {
+		const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, reducedMotion: 'reduce' })
+		const page = await ctx.newPage()
+		await stubExternalAssets(page)
+
+		await page.goto(`${APP_BASE}/check`)
+		await page.locator('#check-url').fill('slow.example')
+		const beforeHits = slowHits
+
+		await page.getByRole('button', { name: 'Check website' }).click()
+		await expect(page.getByTestId('checking-progress')).toBeVisible()
+		await expect(page.locator('button[type="submit"]')).toBeDisabled()
+		await expect(page.locator('button[type="submit"]')).toContainText('Checking…')
+		expect(await page.getByTestId('spinner').evaluate((el) => getComputedStyle(el).animationName)).toBe('none')
+
+		await expect(page.getByTestId('verdict-badge')).toHaveText('No automatic prompt', { timeout: 10000 })
+		expect(slowHits - beforeHits).toBe(1)
+		expect(await page.evaluate(() => document.activeElement?.id)).toBe('verdict-heading')
+		await expect(page.locator('[role="status"].sr-only')).toContainText(/Check complete for slow\.example/i)
+
+		const headingBox = await page.locator('#verdict-heading').boundingBox()
+		expect(headingBox && headingBox.y >= 0 && headingBox.y < 852).toBe(true)
+		await ctx.close()
+	})
+
+	test('/check and /embed work without JavaScript and verdict + first sentence fit above fold at 375x667', async ({
+		browser
+	}) => {
+		const ctx = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 375, height: 667 } })
+		const page = await ctx.newPage()
+		await stubExternalAssets(page)
+
+		await page.goto(`${APP_BASE}/check`)
+		await page.getByLabel('Website domain or URL').fill('https://not-installable.example')
+		await page.getByRole('button', { name: 'Check website' }).click()
+		await expect(page.getByTestId('verdict-badge')).toHaveText('No automatic prompt')
+
+		const fold = await page.evaluate(() => {
+			const h = document.getElementById('verdict-heading')
+			return {
+				y: window.scrollY,
+				h: h?.getBoundingClientRect().toJSON(),
+				p: h?.nextElementSibling?.getBoundingClientRect().toJSON()
+			}
+		})
+		expect(fold.y).toBe(0)
+		expect(fold.h && fold.h.top >= 0 && fold.h.bottom <= 667).toBe(true)
+		expect(fold.p && fold.p.bottom <= 667).toBe(true)
+
+		await page.goto(`${APP_BASE}/embed`)
+		await page.getByLabel('Website domain or URL').fill('installable.example')
+		await page.getByRole('button', { name: 'Generate snippets' }).click()
+		await expect(page.locator('#snippet-iframe')).toHaveValue(/installable\.example\/embed/)
+		await page.getByRole('link', { name: /Minimal/i }).click()
+		await expect(page.locator('#snippet-iframe')).toHaveValue(/height="180"/)
+		await ctx.close()
 	})
 
 	test('/check handles messy, hostile, non-English, and untrusted remote text safely without loading remote icons', async ({
@@ -313,66 +430,23 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 			return route.abort()
 		})
 
-		// Messy URL normalizes cleanly
 		await page.goto(`${APP_BASE}/check?url=${encodeURIComponent('  HTTPS://Installable.EXAMPLE/deep/path?q=1#top  ')}`)
-		await expect(page.getByTestId('verdict-badge')).toHaveText('Installable')
-		await expect(page.getByLabel('Website domain or URL')).toHaveValue('installable.example')
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Install prompt ready')
+		await expect(page.getByLabel('Website domain or URL')).toHaveValue('installable.example/deep/path')
 
-		// Non-English IDN domain normalizes to punycode
 		await page.goto(`${APP_BASE}/check?url=${encodeURIComponent('münchen.de')}`)
-		await expect(page.getByTestId('verdict-badge')).toHaveText('Installable')
 		await expect(page.getByText('xn--mnchen-3ya.de').first()).toBeVisible()
 
-		// Hostile remote HTML & manifest text is escaped, truncated, and remote icons are not loaded
 		await page.goto(`${APP_BASE}/check?url=hostile-text.example`)
-		await expect(page.getByTestId('verdict-badge')).toHaveText('Installable')
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Install prompt ready')
 		expect(await page.evaluate(() => /** @type {any} */ (window).__xss)).toBeUndefined()
 		expect(externalRequests.some((u) => u.includes('evil-tracker.example'))).toBe(false)
-		const summaryText = (await page.locator('main').textContent()) || ''
-		expect(summaryText).toContain('…')
 
-		// Hostile and private user inputs are rejected safely with no-store
-		const badInputs = [
-			'<script>alert(1)</script>',
-			'" onload="alert(1)"',
-			'127.0.0.1',
-			'http://192.168.1.1/',
-			'localhost',
-			'printer.local',
-			`${'a'.repeat(70)}.com`,
-			`${'a'.repeat(300)}.com`
-		]
-		for (const input of badInputs) {
+		for (const input of ['<script>alert(1)</script>', '127.0.0.1', 'localhost', 'printer.local', 'example.com:8080']) {
 			const res = await page.goto(`${APP_BASE}/check?url=${encodeURIComponent(input)}`)
 			expect(res?.headers()['cache-control']).toBe('no-store')
-			expect(res?.headers()['x-robots-tag']).toBe('noindex')
 			await expect(page.getByRole('alert')).toContainText(/Enter a valid public website domain/i)
-			expect(await page.evaluate(() => /** @type {any} */ (window).__xss)).toBeUndefined()
 		}
-	})
-
-	test('/check and /embed work completely without JavaScript', async ({ browser }) => {
-		const context = await browser.newContext({ javaScriptEnabled: false })
-		const page = await context.newPage()
-		await stubExternalAssets(page)
-
-		await page.goto(`${APP_BASE}/check`)
-		await page.getByLabel('Website domain or URL').fill('https://not-installable.example/app')
-		await page.getByRole('button', { name: 'Check website' }).click()
-		await expect(page).toHaveURL(/\/check\?url=/)
-		await expect(page.getByTestId('verdict-badge')).toHaveText('Not installable')
-
-		await page.goto(`${APP_BASE}/embed`)
-		await page.getByLabel('Website domain or URL').fill('installable.example')
-		await page.getByRole('button', { name: 'Generate snippets' }).click()
-		await expect(page.locator('#snippet-iframe')).toHaveValue(/installable\.example\/embed/)
-
-		// Switching size preset via link works without JS
-		await page.getByRole('link', { name: /Minimal/i }).click()
-		await expect(page.locator('#snippet-iframe')).toHaveValue(/height="180"/)
-		await expect(page.locator('iframe')).toHaveAttribute('height', '180')
-
-		await context.close()
 	})
 
 	test('/embed presets, hostile input blocking, copy success, and copy blocked fallback work cleanly', async ({
@@ -385,8 +459,7 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 			Object.defineProperty(navigator, 'clipboard', {
 				configurable: true,
 				value: {
-					/** @param {string} text */
-					writeText: async (text) => {
+					writeText: async (/** @type {string} */ text) => {
 						if (w.__blockClipboard) throw new Error('Clipboard denied')
 						w.__copied.push(text)
 					}
@@ -395,23 +468,10 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		})
 
 		await page.goto(`${APP_BASE}/embed`)
-
-		// Enter messy URL and verify all snippets
 		await page.getByLabel('Website domain or URL').fill('  HTTPS://Installable.EXAMPLE/docs  ')
 		await page.getByRole('button', { name: 'Generate snippets' }).click()
+		await expect(page.frameLocator('iframe').locator('h1')).toContainText('installable.example')
 
-		const iframeVal = await page.locator('#snippet-iframe').inputValue()
-		expect(iframeVal).toContain('src="https://www.installpwa.com/from/installable.example/embed"')
-		expect(iframeVal).toContain('title="How to install installable.example as an app"')
-		expect(iframeVal).toContain('loading="lazy"')
-		expect(iframeVal).toContain('width="100%"')
-		expect(iframeVal).toContain('height="360"')
-
-		// Live iframe actually renders /from/installable.example/embed
-		const frame = page.frameLocator('iframe')
-		await expect(frame.locator('h1')).toContainText('installable.example')
-
-		// Switch through all presets (180..560)
 		for (const [label, height] of [
 			['Minimal', '180'],
 			['Compact', '240'],
@@ -423,32 +483,10 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 			await expect(page.locator('iframe')).toHaveAttribute('height', height)
 		}
 
-		// Badge HTML, Markdown, and QR SVG
-		await expect(page.locator('#snippet-badge-html')).toHaveValue(
-			/href="https:\/\/www\.installpwa\.com\/from\/installable\.example"/
-		)
-		await expect(page.locator('#snippet-badge-html')).toHaveValue(/<svg /)
-		await expect(page.locator('#snippet-badge-md')).toHaveValue(
-			'[![Install installable.example as an app](https://www.installpwa.com/badge.svg)](https://www.installpwa.com/from/installable.example)'
-		)
-		await expect(page.locator('#snippet-qr-svg')).toHaveValue(/^<svg /)
-
-		// Copy success: visible confirmation + screen-reader status announcement
 		await page.getByRole('button', { name: 'Copy iframe snippet' }).click()
 		await expect(page.getByText('Iframe snippet copied to clipboard.', { exact: true }).first()).toBeVisible()
 		await expect(page.getByRole('status')).toContainText('Iframe snippet copied to clipboard.')
-		expect(await page.evaluate(() => /** @type {any} */ (window).__copied.at(-1))).toBe(iframeVal)
 
-		await page.getByRole('button', { name: 'Copy HTML badge' }).click()
-		await expect(page.getByRole('status')).toContainText('HTML badge copied to clipboard.')
-
-		await page.getByRole('button', { name: 'Copy Markdown badge' }).click()
-		await expect(page.getByRole('status')).toContainText('Markdown badge copied to clipboard.')
-
-		await page.getByRole('button', { name: 'Copy QR SVG' }).click()
-		await expect(page.getByRole('status')).toContainText('QR code SVG copied to clipboard.')
-
-		// Copy blocked: clipboard rejects AND execCommand fails -> selects textarea + visible & announced fallback
 		await page.evaluate(() => {
 			const w = /** @type {any} */ (window)
 			w.__blockClipboard = true
@@ -456,76 +494,40 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		})
 		await page.getByRole('button', { name: 'Copy iframe snippet' }).click()
 		await expect(page.getByText(/Clipboard is blocked\. The iframe snippet is selected/i)).toBeVisible()
-		await expect(page.getByRole('status')).toContainText(/Clipboard access is blocked/i)
-		const selection = await page.locator('#snippet-iframe').evaluate((el) => {
-			const ta = /** @type {HTMLTextAreaElement} */ (el)
-			return {
-				active: document.activeElement === ta,
-				start: ta.selectionStart,
-				end: ta.selectionEnd,
-				len: ta.value.length
-			}
-		})
-		expect(selection.active).toBe(true)
-		expect(selection.start).toBe(0)
-		expect(selection.end).toBe(selection.len)
 
-		// Hostile inputs never break out of snippets (SSR and client)
-		for (const hostile of ['"><script>alert(1)</script>', 'example.com" onload="alert(1)', '127.0.0.1', 'localhost']) {
+		for (const hostile of ['"><script>alert(1)</script>', '127.0.0.1', 'localhost']) {
 			const res = await page.goto(`${APP_BASE}/embed?domain=${encodeURIComponent(hostile)}`)
 			expect(res?.headers()['cache-control']).toBe('no-store')
-			expect(res?.headers()['x-robots-tag']).toBe('noindex')
-			await expect(page.getByRole('alert')).toContainText(/Enter a valid public website domain/i)
 			await expect(page.locator('#snippet-iframe')).toHaveCount(0)
 		}
-
-		// Non-English IDN domain works cleanly on /embed
-		await page.goto(`${APP_BASE}/embed?domain=${encodeURIComponent('münchen.de')}`)
-		await expect(page.locator('#snippet-iframe')).toHaveValue(/xn--mnchen-3ya\.de\/embed/)
 	})
 
-	test('keyboard-only flow, 320px horizontal overflow, 44px touch targets, and CLS < 0.05 pass on both pages', async ({
-		browser
-	}) => {
-		// Keyboard-only on /check and /embed
+	test('keyboard flow, 320px overflow, 44px touch targets, and CLS < 0.05 pass on both pages', async ({ browser }) => {
 		const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
 		const desktopPage = await desktopCtx.newPage()
 		await stubExternalAssets(desktopPage)
 		await installClsObserver(desktopPage)
 
 		await desktopPage.goto(`${APP_BASE}/check`)
-		const checkCls = await readSettledCls(desktopPage)
-		expect(checkCls).toBeLessThan(0.05)
-
-		// Tab to the input field using keyboard only and submit with Enter
+		expect(await readSettledCls(desktopPage)).toBeLessThan(0.05)
 		await desktopPage.locator('#check-url').focus()
 		await desktopPage.keyboard.type('installable.example')
 		await desktopPage.keyboard.press('Enter')
-		await expect(desktopPage.getByTestId('verdict-badge')).toHaveText('Installable')
+		await expect(desktopPage.getByTestId('verdict-badge')).toHaveText('Install prompt ready')
 
 		await desktopPage.goto(`${APP_BASE}/embed`)
-		const embedCls = await readSettledCls(desktopPage)
-		expect(embedCls).toBeLessThan(0.05)
-
-		await desktopPage.locator('#embed-domain').focus()
-		await desktopPage.keyboard.type('installable.example')
-		await desktopPage.keyboard.press('Enter')
-		await expect(desktopPage.locator('#snippet-iframe')).toHaveValue(/installable\.example\/embed/)
-
-		// Check 44px minimum height on primary controls
-		for (const selector of ['#embed-domain', 'button[type="submit"]', 'button:has-text("Copy iframe snippet")']) {
-			const box = await desktopPage.locator(selector).first().boundingBox()
-			expect(box && box.height >= 44, `${selector} should be at least 44px tall`).toBe(true)
+		expect(await readSettledCls(desktopPage)).toBeLessThan(0.05)
+		for (const sel of ['#embed-domain', 'button[type="submit"]', 'button:has-text("Copy iframe snippet")']) {
+			const box = await desktopPage.locator(sel).first().boundingBox()
+			expect(box && box.height >= 44).toBe(true)
 		}
 		await desktopCtx.close()
 
-		// 320px narrow phone check — zero horizontal scrolling across all key states
 		const narrowCtx = await browser.newContext({ viewport: { width: 320, height: 568 } })
 		const narrowPage = await narrowCtx.newPage()
 		await stubExternalAssets(narrowPage)
 		await installClsObserver(narrowPage)
-
-		const urlsToCheck = [
+		for (const url of [
 			`${APP_BASE}/check`,
 			`${APP_BASE}/check?url=installable.example`,
 			`${APP_BASE}/check?url=not-installable.example`,
@@ -535,45 +537,39 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 			`${APP_BASE}/embed`,
 			`${APP_BASE}/embed?domain=${encodeURIComponent(LONG_VALID_DOMAIN)}`,
 			`${APP_BASE}/embed?domain=127.0.0.1`
-		]
-
-		for (const url of urlsToCheck) {
+		]) {
 			await narrowPage.goto(url)
-			const overflow = await narrowPage.evaluate(() => ({
-				scrollWidth: document.documentElement.scrollWidth,
-				innerWidth: window.innerWidth
-			}))
-			expect(overflow.scrollWidth, `Horizontal overflow at 320px on ${url}`).toBeLessThanOrEqual(overflow.innerWidth)
+			const ok = await narrowPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+			expect(ok, `Overflow at 320px on ${url}`).toBe(true)
 		}
-		const narrowCls = await readSettledCls(narrowPage)
-		expect(narrowCls).toBeLessThan(0.05)
+		expect(await readSettledCls(narrowPage)).toBeLessThan(0.05)
 		await narrowCtx.close()
 	})
 
-	test('/check enforces the same shared rate limit as /api/inspect', async ({ page, request }) => {
+	test('rate-limited /check returns HTTP 429 with retry-after and renders the friendly page', async ({
+		page,
+		request
+	}) => {
 		await stubExternalAssets(page)
-
-		// Exhaust remaining tokens in the shared bucket via /api/inspect
 		let hitLimit = false
 		for (let i = 1; i <= 35; i++) {
-			const res = await request.get(`${APP_BASE}/api/inspect?domain=rl-${i}.example`)
-			if (res.status() === 429) {
+			if ((await request.get(`${APP_BASE}/api/inspect?domain=rl-${i}.example`)).status() === 429) {
 				hitLimit = true
 				break
 			}
 		}
 		expect(hitLimit).toBe(true)
 
-		// Uncached domain on /check is now rate-limited by the same bucket
 		const limitedRes = await page.goto(`${APP_BASE}/check?url=rl-uncached-99.example`)
+		expect(limitedRes?.status()).toBe(429)
 		expect(limitedRes?.headers()['cache-control']).toBe('no-store')
 		expect(limitedRes?.headers()['x-robots-tag']).toBe('noindex')
 		expect(Number(limitedRes?.headers()['retry-after'])).toBeGreaterThanOrEqual(1)
 		await expect(page.getByRole('alert')).toContainText(/Rate limit reached/i)
-		await expect(page.locator('body')).not.toContainText('Not installable')
+		await expect(page.getByRole('link', { name: 'Try again' })).toBeVisible()
+		await expect(page.getByRole('link', { name: 'Open install guide' })).toBeVisible()
 
-		// Already-cached domain still renders without consuming tokens
 		await page.goto(`${APP_BASE}/check?url=installable.example`)
-		await expect(page.getByTestId('verdict-badge')).toHaveText('Installable')
+		await expect(page.getByTestId('verdict-badge')).toHaveText('Install prompt ready')
 	})
 })

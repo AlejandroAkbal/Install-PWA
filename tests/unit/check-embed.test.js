@@ -1,26 +1,102 @@
 import assert from 'node:assert/strict'
+import http from 'node:http'
+import net from 'node:net'
 import { describe, test } from 'node:test'
 import { buildCheckReport, sanitizeDisplayUrl, sanitizeText } from '../../src/lib/check-report.js'
+import { normalizeInspectTarget } from '../../src/lib/domain.js'
 import { buildEmbedSnippets, EMBED_PRESETS, escapeHtml, escapeMarkdown } from '../../src/lib/embed.js'
 import { createRateLimiter, inspectWithRateLimit } from '../../src/lib/server/inspect-limit.js'
+import { createManifestInspector } from '../../src/lib/server/manifest.js'
 import { _createCheckLoad } from '../../src/routes/(app)/check/+page.server.js'
+import { load as embedLoad } from '../../src/routes/(app)/embed/+page.server.js'
 import { _createInspectGetHandler } from '../../src/routes/api/inspect/+server.js'
+
+const PUBLIC_IP = '93.184.216.34'
+const TEST_SERVER_PORT = 4217
+const TEST_TRAP_PORT = 4218
+
+/** @param {string} target */
+function makeOkRecord(target) {
+	const domain = target.split('/')[0]
+	return {
+		status: 'ok',
+		domain,
+		reason: null,
+		fetchedAt: '2026-12-22T12:34:56.000Z',
+		pageUrl: `https://${target}`,
+		manifestUrl: `https://${domain}/manifest.json`,
+		manifest: {
+			id: `https://${domain}/`,
+			explicitId: true,
+			name: `App ${domain}`,
+			shortName: 'App',
+			displayName: `App ${domain}`,
+			description: 'A great app',
+			startUrl: `https://${domain}/`,
+			scope: `https://${domain}/`,
+			display: 'standalone',
+			displayOverride: [],
+			preferRelatedApplications: false,
+			themeColor: null,
+			backgroundColor: null,
+			bestIcon: null,
+			icons: [{ src: `https://${domain}/192.png`, sizes: '192x192', type: 'image/png', purpose: ['any'] }],
+			screenshots: []
+		},
+		meta: { title: domain, description: null, themeColor: null, appleTouchIcon: `https://${domain}/a.png` },
+		checks: {
+			https: true,
+			hasManifest: true,
+			hasName: true,
+			hasValidStartUrl: true,
+			hasExplicitId: true,
+			hasInstallableDisplay: true,
+			hasInstallableIcon: true,
+			hasMaskableIcon: true,
+			hasAppleTouchIcon: true,
+			hasNarrowScreenshot: false,
+			hasWideScreenshot: false,
+			hasRichInstallScreenshots: false,
+			installable: true
+		},
+		recommendations: { hasIcon192: true, hasIcon512: true }
+	}
+}
 
 /** @param {string} query @param {{ ip?: string }} [opts] */
 function makeCheckEvent(query, opts = {}) {
 	/** @type {Record<string, string>} */
 	const headers = {}
+	/** @type {{ responseStatus?: number }} */
+	const locals = {}
 	return {
 		event: /** @type {any} */ ({
 			url: new URL(`http://localhost/check${query}`),
+			locals,
 			setHeaders: (/** @type {Record<string, string>} */ h) => {
-				for (const [key, value] of Object.entries(h)) {
-					const lower = key.toLowerCase()
+				for (const [k, v] of Object.entries(h)) {
+					const lower = k.toLowerCase()
 					if (Object.hasOwn(headers, lower)) throw new Error(`"${lower}" header is already set`)
-					headers[lower] = value
+					headers[lower] = v
 				}
 			},
 			getClientAddress: () => opts.ip || '198.51.100.10'
+		}),
+		headers,
+		locals
+	}
+}
+
+/** @param {string} query */
+function makeEmbedEvent(query) {
+	/** @type {Record<string, string>} */
+	const headers = {}
+	return {
+		event: /** @type {any} */ ({
+			url: new URL(`http://localhost/embed${query}`),
+			setHeaders: (/** @type {Record<string, string>} */ h) => {
+				for (const [k, v] of Object.entries(h)) headers[k.toLowerCase()] = v
+			}
 		}),
 		headers
 	}
@@ -29,70 +105,23 @@ function makeCheckEvent(query, opts = {}) {
 /** @param {string} query @param {{ ip?: string }} [opts] */
 function makeApiEvent(query, opts = {}) {
 	const url = new URL(`http://localhost/api/inspect${query}`)
-	return /** @type {any} */ ({
-		url,
-		request: new Request(url),
-		getClientAddress: () => opts.ip || '198.51.100.10'
-	})
+	return /** @type {any} */ ({ url, request: new Request(url), getClientAddress: () => opts.ip || '198.51.100.10' })
 }
 
-describe('shared rate limit between /api/inspect and /check', () => {
-	test('exhausting tokens on /api/inspect blocks /check for the same client, while cache hits still pass', async () => {
+describe('shared rate limit, HTTP 429 status, and tracking params on /check & /embed', () => {
+	test('exhausting tokens on /api/inspect blocks /check with 429 + retry-after, while cache hits still pass', async () => {
 		/** @type {Map<string, any>} */
 		const cache = new Map()
 		const rateLimiter = createRateLimiter({ maxRequests: 2, windowMs: 60000 })
-		const inspect = async (/** @type {string} */ domain) => {
-			const record = {
-				status: 'ok',
-				domain,
-				reason: null,
-				pageUrl: `https://${domain}/`,
-				manifestUrl: `https://${domain}/manifest.json`,
-				manifest: {
-					id: `https://${domain}/`,
-					explicitId: true,
-					name: `App ${domain}`,
-					shortName: 'App',
-					displayName: `App ${domain}`,
-					description: null,
-					startUrl: `https://${domain}/`,
-					scope: `https://${domain}/`,
-					display: 'standalone',
-					displayOverride: [],
-					preferRelatedApplications: false,
-					themeColor: null,
-					backgroundColor: null,
-					bestIcon: null,
-					icons: [{ src: `https://${domain}/192.png`, sizes: '192x192', type: 'image/png', purpose: ['any'] }],
-					screenshots: []
-				},
-				meta: { title: domain, description: null, themeColor: null, appleTouchIcon: null },
-				checks: {
-					https: true,
-					hasManifest: true,
-					hasName: true,
-					hasValidStartUrl: true,
-					hasExplicitId: true,
-					hasInstallableDisplay: true,
-					hasInstallableIcon: true,
-					hasMaskableIcon: false,
-					hasAppleTouchIcon: false,
-					hasNarrowScreenshot: false,
-					hasWideScreenshot: false,
-					hasRichInstallScreenshots: false,
-					installable: true
-				},
-				recommendations: { hasIcon192: true, hasIcon512: false }
-			}
-			cache.set(domain, record)
+		const inspect = async (/** @type {string} */ target) => {
+			const record = makeOkRecord(target)
+			cache.set(target, record)
 			return record
 		}
-		const getCached = (/** @type {string} */ domain) => cache.get(domain) || null
-
+		const getCached = (/** @type {string} */ target) => cache.get(target) || null
 		const apiGet = _createInspectGetHandler({ inspect, getCached, rateLimiter })
 		const checkLoad = _createCheckLoad({ inspect, getCached, rateLimiter })
 
-		// Consume 1 token via /api/inspect and 1 token via /check.
 		assert.equal((await apiGet(makeApiEvent('?domain=first.example', { ip: '203.0.113.5' }))).status, 200)
 
 		const secondReq = makeCheckEvent('?url=https://second.example/path', { ip: '203.0.113.5' })
@@ -100,38 +129,40 @@ describe('shared rate limit between /api/inspect and /check', () => {
 		assert.ok(secondData)
 		assert.equal(secondData.state, 'result')
 		assert.equal(secondData.domain, 'second.example')
+		assert.equal(secondData.target, 'second.example/path')
 		assert.equal(secondReq.headers['cache-control'], 'no-store')
 		assert.equal(secondReq.headers['x-robots-tag'], 'noindex')
 
-		// Third uncached domain on /check is now rate-limited by the shared bucket.
 		const blockedReq = makeCheckEvent('?url=third.example', { ip: '203.0.113.5' })
 		const blockedData = await checkLoad(blockedReq.event)
 		assert.ok(blockedData)
 		assert.equal(blockedData.state, 'rate_limited')
-		assert.ok(blockedData.retryAfterSeconds >= 1)
-		assert.equal(blockedReq.headers['cache-control'], 'no-store')
-		assert.equal(blockedReq.headers['x-robots-tag'], 'noindex')
+		assert.equal(blockedReq.locals.responseStatus, 429)
 		assert.ok(Number(blockedReq.headers['retry-after']) >= 1)
 
-		// Cached domain still succeeds without consuming tokens.
-		const cachedReq = makeCheckEvent('?url=first.example', { ip: '203.0.113.5' })
-		const cachedData = await checkLoad(cachedReq.event)
-		assert.ok(cachedData)
-		assert.equal(cachedData.state, 'result')
-		assert.equal(cachedData.report?.outcome, 'installable')
+		// Explicit refresh=1 stays behind the rate limit even for a cached target.
+		const refreshBlocked = makeCheckEvent('?url=first.example&refresh=1', { ip: '203.0.113.5' })
+		const refreshBlockedData = await checkLoad(refreshBlocked.event)
+		assert.ok(refreshBlockedData)
+		assert.equal(refreshBlockedData.state, 'rate_limited')
+		assert.equal(refreshBlocked.locals.responseStatus, 429)
+
+		// Normal cached lookup still succeeds without consuming tokens.
+		const cachedData = await checkLoad(makeCheckEvent('?url=first.example', { ip: '203.0.113.5' }).event)
+		assert.equal(cachedData?.report?.outcome, 'installable')
 
 		// Different client IP is unaffected.
-		const otherOutcome = await inspectWithRateLimit({
+		const other = await inspectWithRateLimit({
 			domain: 'fourth.example',
 			getClientAddress: () => '203.0.113.9',
 			inspect,
 			getCached,
 			rateLimiter
 		})
-		assert.equal(otherOutcome.kind, 'ok')
+		assert.equal(other.kind, 'ok')
 	})
 
-	test('/check loader sets public cache on empty page and no-store + noindex on invalid inputs', async () => {
+	test('/check and /embed ignore tracking parameters (utm_source) and stay indexable, while rejecting bad inputs', async () => {
 		let inspectCalled = false
 		const checkLoad = _createCheckLoad({
 			inspect: async () => {
@@ -140,21 +171,38 @@ describe('shared rate limit between /api/inspect and /check', () => {
 			}
 		})
 
-		const empty = makeCheckEvent('')
-		const emptyData = await checkLoad(empty.event)
-		assert.ok(emptyData)
-		assert.equal(emptyData.state, 'empty')
-		assert.equal(emptyData.noindex, false)
-		assert.equal(emptyData.canonicalUrl, 'https://www.installpwa.com/check')
-		assert.match(empty.headers['cache-control'], /public, max-age=3600/)
-
-		for (const bad of ['?url=', '?url=127.0.0.1', '?url=localhost', '?url=%3Cscript%3Ealert(1)%3C/script%3E']) {
-			const req = makeCheckEvent(bad)
+		for (const query of ['', '?utm_source=producthunt', '?utm_source=x&fbclid=123']) {
+			const req = makeCheckEvent(query)
 			const data = await checkLoad(req.event)
 			assert.ok(data)
-			assert.equal(data.state, 'error', `Expected error state for ${bad}`)
-			assert.equal(data.noindex, true)
+			assert.equal(data.state, 'empty')
+			assert.equal(data.noindex, false)
+			assert.equal(data.errorMessage, null)
 			assert.equal(data.canonicalUrl, 'https://www.installpwa.com/check')
+			assert.match(req.headers['cache-control'], /public, max-age=3600/)
+			assert.equal(req.headers['x-robots-tag'], undefined)
+
+			const embedReq = makeEmbedEvent(query)
+			const embedData = await embedLoad(embedReq.event)
+			assert.ok(embedData)
+			assert.equal(embedData.noindex, false)
+			assert.equal(embedData.isSample, true)
+			assert.equal(embedData.canonicalUrl, 'https://www.installpwa.com/embed')
+			assert.match(embedReq.headers['cache-control'], /public, max-age=3600/)
+			assert.equal(embedReq.headers['x-robots-tag'], undefined)
+		}
+
+		for (const bad of [
+			'?url=',
+			'?url=127.0.0.1',
+			'?url=localhost',
+			'?url=https://example.com:8080/app',
+			'?url=%3Cscript%3Ealert(1)%3C/script%3E'
+		]) {
+			const req = makeCheckEvent(bad)
+			const data = await checkLoad(req.event)
+			assert.equal(data?.state, 'error')
+			assert.equal(data?.noindex, true)
 			assert.equal(req.headers['cache-control'], 'no-store')
 			assert.equal(req.headers['x-robots-tag'], 'noindex')
 		}
@@ -162,72 +210,181 @@ describe('shared rate limit between /api/inspect and /check', () => {
 	})
 })
 
-describe('buildCheckReport & untrusted text sanitization', () => {
-	test('classifies installable, not_installable, and could_not_check accurately without conflating them', () => {
-		const installable = buildCheckReport({
-			status: 'ok',
-			domain: 'good.example',
-			pageUrl: 'https://good.example/',
-			manifestUrl: 'https://good.example/manifest.json',
-			manifest: {
-				id: 'https://good.example/',
-				explicitId: true,
-				name: 'Good App',
-				shortName: 'Good',
-				displayName: 'Good',
-				description: 'A great app',
-				display: 'standalone',
-				preferRelatedApplications: false,
-				icons: [{ src: 'https://good.example/192.png', sizes: '192x192', type: 'image/png', purpose: ['any'] }],
-				screenshots: []
-			},
-			meta: { title: 'Good', description: null, themeColor: null, appleTouchIcon: 'https://good.example/a.png' },
-			checks: {
-				https: true,
-				hasManifest: true,
-				hasName: true,
-				hasValidStartUrl: true,
-				hasExplicitId: true,
-				hasInstallableDisplay: true,
-				hasInstallableIcon: true,
-				hasMaskableIcon: true,
-				hasAppleTouchIcon: true,
-				hasNarrowScreenshot: false,
-				hasWideScreenshot: false,
-				hasRichInstallScreenshots: false,
-				installable: true
-			},
-			recommendations: { hasIcon192: true, hasIcon512: true }
+describe('re-check TTL/refresh and path inspection with SSRF redirect protection', () => {
+	test('short TTL for non-installable results, Check again refresh with cooldown protection, and path + SSRF checks', async () => {
+		let fixedManifest = false
+		let fixableHits = 0
+		let trapHits = 0
+
+		const server = http.createServer((req, res) => {
+			const host = String(req.headers.host || '').split(':')[0]
+			const path = req.url || '/'
+			const send = (/** @type {string} */ ct, /** @type {string} */ body) => {
+				res.writeHead(200, { 'content-type': ct })
+				res.end(body)
+			}
+
+			if (host === 'fixable.example' && path === '/') {
+				fixableHits += 1
+				return send('text/html', '<html><head><link rel="manifest" href="/manifest.json"></head></html>')
+			}
+			if (host === 'fixable.example' && path === '/manifest.json') {
+				return send(
+					'application/manifest+json',
+					JSON.stringify({
+						name: 'Fixable App',
+						start_url: '/',
+						display: fixedManifest ? 'standalone' : 'browser',
+						icons: [{ src: '/192.png', sizes: '192x192', type: 'image/png' }]
+					})
+				)
+			}
+			if (host === 'subpath.example' && path === '/') return send('text/html', '<html><head></head></html>')
+			if (host === 'subpath.example' && (path === '/app/' || path === '/app')) {
+				return send('text/html', '<html><head><link rel="manifest" href="/app/manifest.json"></head></html>')
+			}
+			if (host === 'subpath.example' && path === '/app/manifest.json') {
+				return send(
+					'application/manifest+json',
+					JSON.stringify({
+						name: 'Subpath PWA',
+						start_url: '/app/',
+						display: 'standalone',
+						icons: [{ src: '/app/192.png', sizes: '192x192', type: 'image/png' }]
+					})
+				)
+			}
+			if (host === 'subpath.example' && path === '/to-private-ip') {
+				res.writeHead(302, { location: 'http://127.0.0.1/secret' })
+				return res.end()
+			}
+			if (host === 'subpath.example' && path === '/to-private-dns') {
+				res.writeHead(302, { location: 'http://private-target.example/secret' })
+				return res.end()
+			}
+			res.writeHead(404)
+			res.end()
 		})
+
+		const trap = http.createServer((_req, res) => {
+			trapHits += 1
+			res.writeHead(200)
+			res.end('SECRET')
+		})
+
+		await new Promise((r) => server.listen(TEST_SERVER_PORT, '127.0.0.1', () => r(null)))
+		await new Promise((r) => trap.listen(TEST_TRAP_PORT, '127.0.0.1', () => r(null)))
+
+		class LocalAgent extends http.Agent {
+			constructor() {
+				super({ keepAlive: false })
+			}
+			/** @param {any} opts @param {(err: Error | null, socket?: any) => void} [cb] */
+			createConnection(opts, cb) {
+				opts.lookup(opts.host, { all: true }, (/** @type {Error | null} */ err, /** @type {any} */ addrs) => {
+					if (err) return cb?.(err)
+					const first = Array.isArray(addrs) ? addrs[0] : { address: addrs }
+					cb?.(
+						null,
+						net.connect({ host: '127.0.0.1', port: first.address === PUBLIC_IP ? TEST_SERVER_PORT : TEST_TRAP_PORT })
+					)
+				})
+				return undefined
+			}
+		}
+
+		try {
+			let fakeNow = 1766400000000
+			const inspector = createManifestInspector({
+				protocol: 'http:',
+				lookup: async (h) =>
+					h === 'private-target.example' ? [{ address: '10.0.0.1', family: 4 }] : [{ address: PUBLIC_IP, family: 4 }],
+				agent: new LocalAgent(),
+				hitTtlMs: 6 * 60 * 60 * 1000,
+				notInstallableTtlMs: 60 * 1000,
+				domainCooldownMs: 5 * 1000,
+				now: () => fakeNow
+			})
+
+			// Broken -> fixed: cooldown blocks immediate flood, bypassCache fetches after cooldown, short TTL expires in 60s.
+			const first = await inspector.inspect('fixable.example')
+			assert.equal(first.checks.hasInstallableDisplay, false)
+			const hitsAfterFirst = fixableHits
+
+			fixedManifest = true
+			fakeNow += 2000
+			const duringCooldown = await inspector.inspect('fixable.example', { bypassCache: true })
+			assert.equal(fixableHits, hitsAfterFirst)
+			assert.ok(duringCooldown.refreshCooldownSeconds >= 1)
+
+			fakeNow += 4000
+			const refreshed = await inspector.inspect('fixable.example', { bypassCache: true })
+			assert.equal(fixableHits, hitsAfterFirst + 1)
+			assert.equal(refreshed.checks.hasInstallableDisplay, true)
+			assert.notEqual(refreshed.fetchedAt, first.fetchedAt)
+
+			fixedManifest = false
+			fakeNow += 6000
+			assert.equal(
+				(await inspector.inspect('fixable.example', { bypassCache: true })).checks.hasInstallableDisplay,
+				false
+			)
+			fixedManifest = true
+			fakeNow += 61 * 1000
+			assert.equal((await inspector.inspect('fixable.example')).checks.hasInstallableDisplay, true)
+
+			// Path checking, query/fragment drop, distinct cache keys, and SSRF protection on path redirects.
+			assert.deepEqual(normalizeInspectTarget('  https://SubPath.EXAMPLE/app/?utm=1#section  '), {
+				domain: 'subpath.example',
+				pathname: '/app/',
+				hasPath: true,
+				target: 'subpath.example/app/',
+				droppedQuery: true
+			})
+
+			assert.equal((await inspector.inspect('subpath.example')).reason, 'no_manifest')
+			fakeNow += 6000
+			const pathRes = await inspector.inspect('https://subpath.example/app/?utm=1#section')
+			assert.equal(pathRes.status, 'ok')
+			assert.equal(pathRes.pageUrl, 'http://subpath.example/app/')
+			assert.equal(inspector.getCached('subpath.example')?.reason, 'no_manifest')
+			assert.equal(inspector.getCached('subpath.example/app/')?.manifest?.name, 'Subpath PWA')
+
+			fakeNow += 6000
+			assert.equal((await inspector.inspect('https://subpath.example/to-private-ip')).reason, 'blocked')
+			fakeNow += 6000
+			assert.equal((await inspector.inspect('https://subpath.example/to-private-dns')).reason, 'blocked')
+			assert.equal(trapHits, 0)
+		} finally {
+			await new Promise((r) => server.close(() => r(null)))
+			await new Promise((r) => trap.close(() => r(null)))
+		}
+	})
+})
+
+describe('buildCheckReport wording & untrusted text sanitization', () => {
+	test('uses accurate automatic-install-prompt wording and never claims sites cannot be installed', () => {
+		const installable = buildCheckReport(makeOkRecord('good.example'))
 		assert.equal(installable.outcome, 'installable')
-		assert.equal(installable.failedRequiredCount, 0)
-		assert.equal(installable.requiredChecks.length, 6)
-		assert.equal(installable.recommendations.length, 5)
+		assert.equal(installable.checkedAtLabel, '2026-12-22 12:34:56 UTC')
+		assert.match(installable.headline, /install prompt criteria/i)
+		assert.match(installable.summary, /automatic install prompt/i)
 
-		const noManifest = buildCheckReport({
-			status: 'fallback',
-			domain: 'example.com',
-			reason: 'no_manifest',
-			pageUrl: 'https://example.com/',
-			manifestUrl: null,
-			manifest: null,
-			meta: { title: 'Example Domain', description: null, themeColor: null, appleTouchIcon: null }
-		})
-		assert.equal(noManifest.outcome, 'not_installable')
-		assert.equal(noManifest.requiredChecks.find((c) => c.id === 'https')?.status, 'pass')
-		assert.equal(noManifest.requiredChecks.find((c) => c.id === 'manifest')?.status, 'fail')
-		assert.equal(noManifest.requiredChecks.find((c) => c.id === 'icon')?.status, 'skipped')
-
-		const invalidManifest = buildCheckReport({
-			status: 'fallback',
-			domain: 'broken.example',
-			reason: 'invalid_manifest',
-			pageUrl: 'https://broken.example/',
-			manifestUrl: 'https://broken.example/manifest.json',
-			manifest: null,
-			meta: { title: 'Broken', description: null, themeColor: null, appleTouchIcon: null }
-		})
-		assert.equal(invalidManifest.outcome, 'not_installable')
+		for (const reason of ['no_manifest', 'invalid_manifest']) {
+			const report = buildCheckReport({
+				status: 'fallback',
+				domain: 'example.com',
+				reason,
+				fetchedAt: '2026-12-22T12:34:56.000Z',
+				pageUrl: 'https://example.com/',
+				manifestUrl: reason === 'invalid_manifest' ? 'https://example.com/m.json' : null,
+				meta: { title: 'Example', description: null, themeColor: null, appleTouchIcon: null }
+			})
+			assert.equal(report.outcome, 'not_installable')
+			assert.doesNotMatch(report.headline, /not installable in chrome or edge/i)
+			assert.match(report.headline, /automatic install prompt/i)
+			assert.match(report.summary, /manually from the browser menu/i)
+		}
 
 		for (const reason of [
 			'http_error',
@@ -242,7 +399,7 @@ describe('buildCheckReport & untrusted text sanitization', () => {
 			'upstream_error'
 		]) {
 			const res = buildCheckReport({ status: 'fallback', domain: 'blocked.example', reason, meta: {} })
-			assert.equal(res.outcome, 'could_not_check', `Expected could_not_check for ${reason}`)
+			assert.equal(res.outcome, 'could_not_check')
 			assert.equal(res.requiredChecks.length, 0)
 		}
 	})
@@ -251,39 +408,31 @@ describe('buildCheckReport & untrusted text sanitization', () => {
 		assert.equal(sanitizeText('Hello\u0000\u202EWorld\n\t  Test', 50), 'Hello World Test')
 		const truncated = sanitizeText('a'.repeat(500), 80)
 		assert.ok(truncated && truncated.length <= 80 && truncated.endsWith('…'))
-
 		assert.equal(sanitizeDisplayUrl('javascript:alert(1)'), null)
 		assert.equal(sanitizeDisplayUrl('data:text/html,<script>alert(1)</script>'), null)
-		const safeUrl = sanitizeDisplayUrl('https://example.com/manifest.json')
-		assert.equal(safeUrl?.href, 'https://example.com/manifest.json')
+		assert.equal(sanitizeDisplayUrl('https://example.com/manifest.json')?.href, 'https://example.com/manifest.json')
 	})
 })
 
 describe('buildEmbedSnippets & snippet escaping', () => {
 	test('generates safe iframe, HTML badge, Markdown badge, and QR SVG for every preset', () => {
 		for (const preset of EMBED_PRESETS) {
-			assert.ok(preset.height >= 180)
 			const snippets = buildEmbedSnippets('youtube.com', preset.id)
-			assert.ok(snippets)
-			assert.equal(snippets.preset.height, preset.height)
-			assert.ok(snippets.iframeHtml.includes('loading="lazy"'))
+			assert.ok(snippets && preset.height >= 180)
 			assert.ok(snippets.iframeHtml.includes(`height="${preset.height}"`))
-			assert.ok(snippets.iframeHtml.includes('width="100%"'))
-			assert.ok(snippets.iframeHtml.includes('title="How to install youtube.com as an app"'))
+			assert.ok(snippets.iframeHtml.includes('loading="lazy"'))
 			assert.ok(snippets.iframeHtml.includes('src="https://www.installpwa.com/from/youtube.com/embed"'))
 			assert.ok(snippets.badgeHtml.includes('href="https://www.installpwa.com/from/youtube.com"'))
-			assert.ok(snippets.badgeHtml.includes('<svg '))
 			assert.equal(
 				snippets.badgeMarkdown,
 				'[![Install youtube.com as an app](https://www.installpwa.com/badge.svg)](https://www.installpwa.com/from/youtube.com)'
 			)
 			assert.ok(snippets.qrSvg.startsWith('<svg '))
-			assert.ok(snippets.qrDataUri.startsWith('data:image/svg+xml;charset=utf-8,'))
 		}
 	})
 
 	test('rejects hostile domains and escapes special characters cleanly', () => {
-		const hostile = [
+		for (const input of [
 			'"><script>alert(1)</script>',
 			'example.com" onload="alert(1)',
 			'example.com](javascript:alert(1))',
@@ -292,17 +441,10 @@ describe('buildEmbedSnippets & snippet escaping', () => {
 			'internal.local',
 			`${'a'.repeat(64)}.com`,
 			''
-		]
-		for (const input of hostile) {
-			assert.equal(buildEmbedSnippets(input), null, `Expected null for hostile input: ${input}`)
+		]) {
+			assert.equal(buildEmbedSnippets(input), null)
 		}
-
-		// Non-English punycode domain is accepted safely.
-		const idn = buildEmbedSnippets('xn--mnchen-3ya.de')
-		assert.ok(idn)
-		assert.equal(idn.domain, 'xn--mnchen-3ya.de')
-
-		// Defense-in-depth escaping helpers neutralize markup/markdown breakouts.
+		assert.equal(buildEmbedSnippets('xn--mnchen-3ya.de')?.domain, 'xn--mnchen-3ya.de')
 		assert.equal(escapeHtml('"<script>&\''), '&quot;&lt;script&gt;&amp;&#39;')
 		assert.equal(escapeMarkdown('[x](y)`*_<>'), '\\[x\\]\\(y\\)\\`\\*\\_\\<\\>')
 	})

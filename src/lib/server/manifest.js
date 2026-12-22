@@ -1,22 +1,18 @@
 import { MIMEType } from 'node:util'
 import { Tokenizer } from 'htmlparser2'
-import { normalizeDomain } from '../domain.js'
+import { normalizeInspectTarget } from '../domain.js'
 import { BOT_USER_AGENT, DEFAULT_TIMEOUT_MS, MOBILE_USER_AGENT, safeFetch, SsrfError } from './ssrf.js'
 
 export const HTML_MAX_BYTES = 1536 * 1024
 const MANIFEST_MAX_BYTES = 128 * 1024
 const DEFAULT_MAX_ENTRIES = 1000
 const DEFAULT_HIT_TTL_MS = 6 * 60 * 60 * 1000
+const DEFAULT_NOT_INSTALLABLE_TTL_MS = 60 * 1000
 const MISS_TTL_MS = 5 * 60 * 1000
 const DEFAULT_DOMAIN_COOLDOWN_MS = 5 * 1000
 const DEFAULT_MAX_CONCURRENT_FETCHES = 10
-const CACHEABLE_FALLBACK_REASONS = new Set([
-	'no_manifest',
-	'invalid_manifest',
-	'blocked',
-	'response_too_large',
-	'too_many_redirects'
-])
+const NOT_INSTALLABLE_FALLBACK_REASONS = new Set(['no_manifest', 'invalid_manifest'])
+const CACHEABLE_FALLBACK_REASONS = new Set(['blocked', 'response_too_large', 'too_many_redirects'])
 
 const MAX_ICONS = 32
 const MAX_SCREENSHOTS = 16
@@ -1144,6 +1140,7 @@ function buildFallbackRecord(domain, reason, fetchedAt, extra = {}) {
  * @param {{
  *   maxEntries?: number,
  *   hitTtlMs?: number,
+ *   notInstallableTtlMs?: number,
  *   domainCooldownMs?: number,
  *   maxConcurrentFetches?: number,
  *   timeoutMs?: number,
@@ -1156,6 +1153,7 @@ function buildFallbackRecord(domain, reason, fetchedAt, extra = {}) {
 export function createManifestInspector(options = {}) {
 	const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES
 	const hitTtlMs = options.hitTtlMs ?? DEFAULT_HIT_TTL_MS
+	const notInstallableTtlMs = options.notInstallableTtlMs ?? DEFAULT_NOT_INSTALLABLE_TTL_MS
 	const domainCooldownMs = options.domainCooldownMs ?? DEFAULT_DOMAIN_COOLDOWN_MS
 	const maxConcurrentFetches = options.maxConcurrentFetches ?? DEFAULT_MAX_CONCURRENT_FETCHES
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
@@ -1190,11 +1188,11 @@ export function createManifestInspector(options = {}) {
 		while (cache.size > maxEntries) cache.delete(/** @type {string} */ (cache.keys().next().value))
 	}
 
-	/** @param {string} domain @param {number} deadline @param {string} userAgent */
-	async function fetchHtmlHead(domain, deadline, userAgent) {
+	/** @param {string} domain @param {string} pathname @param {number} deadline @param {string} userAgent */
+	async function fetchHtmlHead(domain, pathname, deadline, userAgent) {
 		/** @type {ReturnType<typeof createHtmlHeadParser> | null} */
 		let headParser = null
-		const htmlRes = await safeFetch(`${protocol}//${domain}/`, {
+		const htmlRes = await safeFetch(`${protocol}//${domain}${pathname}`, {
 			maxBytes: HTML_MAX_BYTES,
 			timeoutMs: Math.max(1, deadline - Date.now()),
 			accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
@@ -1222,22 +1220,22 @@ export function createManifestInspector(options = {}) {
 		return { ok: /** @type {const} */ (true), htmlRes, htmlMeta, meta }
 	}
 
-	/** @param {string} domain */
-	async function fetchAndInspect(domain) {
+	/** @param {string} domain @param {string} pathname */
+	async function fetchAndInspect(domain, pathname) {
 		const fetchedAt = new Date(now()).toISOString()
 		const deadline = Date.now() + timeoutMs
 		/** @type {{ pageUrl?: string | null, manifestUrl?: string | null, meta?: { title: string | null, description: string | null, themeColor: string | null, appleTouchIcon: string | null } }} */
 		let fallbackExtra = {}
 		try {
 			let activeUserAgent = MOBILE_USER_AGENT
-			let page = await fetchHtmlHead(domain, deadline, activeUserAgent)
+			let page = await fetchHtmlHead(domain, pathname, deadline, activeUserAgent)
 
 			// Some sites omit <link rel="manifest"> or reject requests on mobile/Chrome UAs without
 			// full browser headers (e.g. youtube.com -> m.youtube.com, instagram.com, whatsapp.com).
 			// Retry once with the plain bot UA when no manifest was found and budget remains.
 			if ((!page.ok || !page.htmlMeta.manifestUrl) && deadline - Date.now() > 500) {
 				try {
-					const fallbackPage = await fetchHtmlHead(domain, deadline, BOT_USER_AGENT)
+					const fallbackPage = await fetchHtmlHead(domain, pathname, deadline, BOT_USER_AGENT)
 					if (fallbackPage.ok && (fallbackPage.htmlMeta.manifestUrl || !page.ok)) {
 						page = fallbackPage
 						activeUserAgent = BOT_USER_AGENT
@@ -1307,24 +1305,36 @@ export function createManifestInspector(options = {}) {
 		}
 	}
 
-	/** @param {string} rawDomain */
-	async function inspect(rawDomain) {
-		const domain = normalizeDomain(rawDomain)
-		if (!domain) throw new SsrfError('DISALLOWED_HOST', 'Invalid domain')
+	/**
+	 * @param {string} rawTarget
+	 * @param {{ bypassCache?: boolean }} [inspectOptions]
+	 */
+	async function inspect(rawTarget, inspectOptions = {}) {
+		const parsedTarget = normalizeInspectTarget(rawTarget)
+		if (!parsedTarget) throw new SsrfError('DISALLOWED_HOST', 'Invalid domain')
 
-		const cached = getCached(domain)
-		if (cached) return cached
+		const { domain, pathname, target } = parsedTarget
+		const bypassCache = Boolean(inspectOptions.bypassCache)
 
-		const existing = inFlight.get(domain)
+		const cached = getCached(target)
+		if (cached && !bypassCache) return cached
+
+		const existing = inFlight.get(target)
 		if (existing) return existing
 
 		const currentTime = now()
 		const previousAttempt = lastFetchAt.get(domain)
 		if (domainCooldownMs > 0 && previousAttempt !== undefined && currentTime - previousAttempt < domainCooldownMs) {
+			if (cached) {
+				return {
+					...cached,
+					refreshCooldownSeconds: Math.max(1, Math.ceil((domainCooldownMs - (currentTime - previousAttempt)) / 1000))
+				}
+			}
 			return buildFallbackRecord(domain, 'rate_limited', new Date(currentTime).toISOString())
 		}
 		if (inFlight.size >= maxConcurrentFetches) {
-			return buildFallbackRecord(domain, 'busy', new Date(currentTime).toISOString())
+			return cached || buildFallbackRecord(domain, 'busy', new Date(currentTime).toISOString())
 		}
 
 		lastFetchAt.delete(domain)
@@ -1332,22 +1342,27 @@ export function createManifestInspector(options = {}) {
 		const maxTracked = Math.max(maxEntries * 2, 100)
 		while (lastFetchAt.size > maxTracked) lastFetchAt.delete(/** @type {string} */ (lastFetchAt.keys().next().value))
 
-		const promise = fetchAndInspect(domain)
+		const promise = fetchAndInspect(domain, pathname)
 			.then((record) => {
-				if (record.status === 'ok') setCached(domain, record, hitTtlMs)
-				else if (CACHEABLE_FALLBACK_REASONS.has(record.reason)) setCached(domain, record, MISS_TTL_MS)
+				if (record.status === 'ok') {
+					setCached(target, record, record.checks.installable ? hitTtlMs : notInstallableTtlMs)
+				} else if (NOT_INSTALLABLE_FALLBACK_REASONS.has(record.reason)) {
+					setCached(target, record, notInstallableTtlMs)
+				} else if (CACHEABLE_FALLBACK_REASONS.has(record.reason)) {
+					setCached(target, record, MISS_TTL_MS)
+				}
 				return record
 			})
-			.finally(() => inFlight.delete(domain))
+			.finally(() => inFlight.delete(target))
 
-		inFlight.set(domain, promise)
+		inFlight.set(target, promise)
 		return promise
 	}
 
-	/** @param {string} rawDomain */
-	function lookupCached(rawDomain) {
-		const domain = normalizeDomain(rawDomain)
-		return domain ? getCached(domain) : null
+	/** @param {string} rawTarget */
+	function lookupCached(rawTarget) {
+		const parsedTarget = normalizeInspectTarget(rawTarget)
+		return parsedTarget ? getCached(parsedTarget.target) : null
 	}
 
 	return { inspect, getCached: lookupCached, getCacheSize: () => cache.size }
@@ -1355,12 +1370,15 @@ export function createManifestInspector(options = {}) {
 
 const defaultInspector = createManifestInspector()
 
-/** @param {string} rawDomain */
-export function inspectDomain(rawDomain) {
-	return defaultInspector.inspect(rawDomain)
+/**
+ * @param {string} rawTarget
+ * @param {{ bypassCache?: boolean }} [inspectOptions]
+ */
+export function inspectDomain(rawTarget, inspectOptions) {
+	return defaultInspector.inspect(rawTarget, inspectOptions)
 }
 
-/** @param {string} rawDomain */
-export function getCachedInspection(rawDomain) {
-	return defaultInspector.getCached(rawDomain)
+/** @param {string} rawTarget */
+export function getCachedInspection(rawTarget) {
+	return defaultInspector.getCached(rawTarget)
 }
