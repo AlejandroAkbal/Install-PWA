@@ -67,10 +67,45 @@ export function detectDevice(input = {}) {
 }
 
 /**
- * Inline <head> boot script derived directly from detectDevice so CSS displays
- * the visitor's own guide, preview, and WebView banner from the first paint.
+ * Map detected device info to the CSS/DOM device key.
+ * @param {DeviceInfo} device
+ * @returns {'android' | 'ios' | 'desktop' | 'mac-safari'}
  */
-export const DEVICE_INIT_SCRIPT = `(function(){var d=(${detectDevice.toString()})(navigator),r=document.documentElement;r.dataset.device=d.os==='macos'&&d.browser==='safari'?'mac-safari':d.tab===1?'ios':d.tab===2?'desktop':'android';if(d.isWebView)r.dataset.webview='1'})()`
+export function deviceKey(device) {
+	if (device.os === 'macos' && device.browser === 'safari') return 'mac-safari'
+	if (device.tab === 1) return 'ios'
+	if (device.tab === 2) return 'desktop'
+	return 'android'
+}
+
+/**
+ * Map a CSS/DOM device key or radio tab value back to its tab index.
+ * @param {string | undefined} key
+ * @returns {0 | 1 | 2}
+ */
+export function tabIndexForDeviceKey(key) {
+	if (key === 'ios') return 1
+	if (key === 'desktop' || key === 'mac-safari') return 2
+	return 0
+}
+
+/**
+ * Synchronize root element attributes with detected device state.
+ * @param {DeviceInfo} device
+ * @param {HTMLElement} [root]
+ */
+export function syncDeviceDataset(device, root = document.documentElement) {
+	root.dataset.device = deviceKey(device)
+	if (device.isWebView) root.dataset.webview = '1'
+	else delete root.dataset.webview
+}
+
+/**
+ * Inline <head> boot script derived directly from detectDevice and deviceKey so
+ * CSS displays the visitor's own guide, preview, and WebView banner from the
+ * first paint, and pre-hydration radio tabs still work if JS bundles fail.
+ */
+export const DEVICE_INIT_SCRIPT = `(function(){var d=(${detectDevice.toString()})(navigator),k=(${deviceKey.toString()})(d),r=document.documentElement,m=k==='mac-safari',u=false;r.dataset.device=k;if(d.isWebView)r.dataset.webview='1';var sync=function(){if(u)return;var el=document.getElementById('guide-tab-'+(d.tab===1?'ios':d.tab===2?'desktop':'android'));if(el)el.checked=true};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',sync,{once:true});else sync();document.addEventListener('change',function(e){var t=e.target;if(t&&t.classList&&t.classList.contains('guide-radio')&&r.dataset.hydrated!=='1'){u=true;r.dataset.device=t.value==='desktop'&&m?'mac-safari':t.value}})})()`
 
 /**
  * Screenshot and device-cutout assets for the Android, iOS, and Desktop tabs.
@@ -79,7 +114,7 @@ export const DEVICE_INIT_SCRIPT = `(function(){var d=(${detectDevice.toString()}
  * @param {DeviceInfo} [device]
  */
 export function previewDevices(domainUrl, device) {
-	const isMacSafari = device?.os === 'macos' && device?.browser === 'safari'
+	const isMacSafari = device ? deviceKey(device) === 'mac-safari' : false
 	return [
 		{
 			key: 'android',

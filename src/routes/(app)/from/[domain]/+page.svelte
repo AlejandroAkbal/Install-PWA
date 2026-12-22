@@ -7,13 +7,11 @@
 	/** @type {import('./$types').PageData} */
 	export let data
 
-	const { domain } = data
-
-	export const domainUrl = new URL(`https://${domain}`).toString()
+	$: ({ domain } = data)
+	$: domainUrl = new URL(`https://${domain}`).toString()
 
 	const device = detectDevice(browser ? navigator : {})
-	let hydrated =
-		browser && (!document.documentElement.dataset.device || document.documentElement.dataset.hydrated === '1')
+	let hydrated = browser && document.documentElement.dataset.hydrated === '1'
 
 	onMount(() => {
 		hydrated = true
@@ -23,7 +21,23 @@
 	/** @type {ReturnType<typeof setTimeout> | undefined} */
 	let feedbackTimer
 
-	onDestroy(() => clearTimeout(feedbackTimer))
+	let bannerFeedback = ''
+	/** @type {ReturnType<typeof setTimeout> | undefined} */
+	let bannerFeedbackTimer
+
+	let lastDomain = ''
+	$: if (domain !== lastDomain) {
+		lastDomain = domain
+		feedback = ''
+		bannerFeedback = ''
+		clearTimeout(feedbackTimer)
+		clearTimeout(bannerFeedbackTimer)
+	}
+
+	onDestroy(() => {
+		clearTimeout(feedbackTimer)
+		clearTimeout(bannerFeedbackTimer)
+	})
 
 	/**
 	 * @param {string} message
@@ -69,11 +83,11 @@
 		)
 	}
 
-	let bannerFeedback = ''
-
 	async function copyLinkFromBanner() {
 		const copied = await writeClipboard()
 		bannerFeedback = copied ? 'Link copied to clipboard' : 'Could not copy the link. Copy it from the address bar.'
+		clearTimeout(bannerFeedbackTimer)
+		bannerFeedbackTimer = setTimeout(() => (bannerFeedback = ''), 3000)
 	}
 </script>
 
@@ -220,7 +234,7 @@
 </main>
 
 <style>
-	:global(html:not([data-webview='1'])) .webview-banner {
+	:global(html:not([data-hydrated='1']):not([data-webview='1'])) .webview-banner {
 		display: none !important;
 	}
 

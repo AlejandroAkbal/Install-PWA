@@ -3,7 +3,13 @@
 	import { browser } from '$app/environment'
 	import { Tab, TabGroup, TabList } from '@rgossiaux/svelte-headlessui'
 	import DevicePreview from '$lib/components/DevicePreview.svelte'
-	import { DEVICE_INIT_SCRIPT, previewDevices } from '$lib/device.js'
+	import {
+		DEVICE_INIT_SCRIPT,
+		deviceKey,
+		previewDevices,
+		syncDeviceDataset,
+		tabIndexForDeviceKey
+	} from '$lib/device.js'
 
 	const TAB_LABELS = ['Android', 'iOS / iPadOS', 'Desktop']
 
@@ -22,22 +28,21 @@
 	 * 2 - Desktop
 	 */
 	let selectedTab = device.tab
-	let hydrated =
-		browser && (!document.documentElement.dataset.device || document.documentElement.dataset.hydrated === '1')
+	let hydrated = browser && document.documentElement.dataset.hydrated === '1'
 
 	onMount(() => {
 		if (!hydrated) {
-			const checked = document.querySelector('input.guide-radio:checked')
-			if (checked instanceof HTMLInputElement && checked.value !== 'android') {
-				selectedTab = checked.value === 'ios' ? 1 : 2
+			if (document.documentElement.dataset.device) {
+				selectedTab = tabIndexForDeviceKey(document.documentElement.dataset.device)
 			}
 			hydrated = true
-			document.documentElement.dataset.hydrated = '1'
 		}
+		syncDeviceDataset(device)
+		document.documentElement.dataset.hydrated = '1'
 	})
 
 	$: devices = previewDevices(domainUrl, device)
-	$: isMacSafari = selectedTab === 2 && device.os === 'macos' && device.browser === 'safari'
+	$: isMacSafari = selectedTab === 2 && deviceKey(device) === 'mac-safari'
 	$: selectedKey = selectedTab === 0 ? 'android' : selectedTab === 1 ? 'ios' : isMacSafari ? 'mac-safari' : 'desktop'
 	$: isEmbed = mode === 'embed'
 	$: stepOffset = isEmbed ? 0 : 1
@@ -337,12 +342,12 @@
 		color: var(--fallback-pc, oklch(var(--pc) / var(--tw-text-opacity)));
 	}
 
-	:global(html:not([data-device]))
+	:global(html:not([data-hydrated='1']))
 		.guide-radio[value='android']:focus-visible
 		~ .guide-nojs-tablist
 		[data-tab='android'],
-	:global(html:not([data-device])) .guide-radio[value='ios']:focus-visible ~ .guide-nojs-tablist [data-tab='ios'],
-	:global(html:not([data-device]))
+	:global(html:not([data-hydrated='1'])) .guide-radio[value='ios']:focus-visible ~ .guide-nojs-tablist [data-tab='ios'],
+	:global(html:not([data-hydrated='1']))
 		.guide-radio[value='desktop']:focus-visible
 		~ .guide-nojs-tablist
 		[data-tab='desktop'] {
@@ -593,7 +598,7 @@
 			grid-template-rows: auto minmax(min-content, 1fr);
 		}
 
-		:global(html:not([data-webview='1'])) .guide-grid:not(.has-banner) .preview-column,
+		:global(html:not([data-hydrated='1']):not([data-webview='1'])) .guide-grid .preview-column,
 		:global(html[data-hydrated='1']) .guide-grid:not(.has-banner) .preview-column {
 			display: none;
 		}

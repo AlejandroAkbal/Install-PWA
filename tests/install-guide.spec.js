@@ -18,6 +18,8 @@ const MAC_SAFARI =
 	'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
 const INSTAGRAM_IOS =
 	'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0.0'
+const INSTAGRAM_ANDROID =
+	'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36 Instagram 350.0.0.0'
 
 /**
  * Keep tests deterministic: fulfill screenshot requests and block other third parties.
@@ -1863,5 +1865,315 @@ test('in-app WebView fits 320x300, 480x300, and 540x300 with a very long domain 
 
 			await context.close()
 		}
+	}
+})
+
+test('homepage to guide shows in-app WebView banner for Instagram on iPhone and Android', async ({ browser }) => {
+	const cases = [
+		{
+			name: 'Instagram iPhone',
+			ua: INSTAGRAM_IOS,
+			expectedTab: 'iOS / iPadOS',
+			expectedStep: 'Add to Home Screen',
+			expectedCaptureWidth: '1024',
+			expectedDevice: 'ios'
+		},
+		{
+			name: 'Instagram Android',
+			ua: INSTAGRAM_ANDROID,
+			expectedTab: 'Android',
+			expectedStep: 'Install App',
+			expectedCaptureWidth: '360',
+			expectedDevice: 'android'
+		}
+	]
+
+	for (const c of cases) {
+		const context = await browser.newContext({
+			userAgent: c.ua,
+			viewport: { width: 393, height: 852 },
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		await stubExternal(page)
+		await stubClipboard(page)
+
+		await page.goto(`${BASE}/`)
+		await page.getByLabel('Website URL').fill('youtube.com')
+		await page.getByRole('button', { name: 'Create install page' }).click()
+		await page.waitForURL('**/from/youtube.com')
+
+		const banner = page.locator('.webview-banner')
+		await expect(banner, `${c.name}: banner visible after home -> guide`).toBeVisible()
+		await expect(banner).toContainText('Open this page in your browser to install youtube.com')
+		await expect(page.getByRole('tab', { name: c.expectedTab })).toHaveAttribute('aria-selected', 'true')
+		await expect(page.locator('.steps-pane')).toContainText(c.expectedStep)
+		await expect(page.locator('figure img').first()).toHaveAttribute('width', c.expectedCaptureWidth)
+
+		await page.getByRole('button', { name: 'Copy link' }).click()
+		await expect(page.getByText('Link copied to clipboard')).toBeVisible()
+
+		// Guide -> another guide via SvelteKit client navigation
+		await page.evaluate(() => {
+			const a = document.createElement('a')
+			a.id = 'test-spa-guide-link'
+			a.href = '/from/paste.photos'
+			a.textContent = 'paste.photos'
+			document.body.appendChild(a)
+		})
+		await page.locator('#test-spa-guide-link').click()
+		await page.waitForURL('**/from/paste.photos')
+		await expect(page.locator('h1')).toHaveText('paste.photos')
+		await expect(banner, `${c.name}: banner visible after guide -> guide`).toBeVisible()
+		await expect(banner).toContainText('Open this page in your browser to install paste.photos')
+		await expect(page.getByText('Link copied to clipboard')).toHaveCount(0)
+
+		// Back -> Forward -> Reload
+		await page.goBack()
+		await page.waitForURL('**/from/youtube.com')
+		await expect(page.locator('h1')).toHaveText('youtube.com')
+		await expect(banner, `${c.name}: banner visible after back`).toBeVisible()
+		await expect(banner).toContainText('youtube.com')
+
+		await page.goForward()
+		await page.waitForURL('**/from/paste.photos')
+		await expect(page.locator('h1')).toHaveText('paste.photos')
+		await expect(banner, `${c.name}: banner visible after forward`).toBeVisible()
+		await expect(banner).toContainText('paste.photos')
+
+		await page.reload()
+		await expect(page.locator('h1')).toHaveText('paste.photos')
+		await expect(banner, `${c.name}: banner visible after reload`).toBeVisible()
+		await expect(banner).toContainText('paste.photos')
+		await expect(page.getByRole('tab', { name: c.expectedTab })).toHaveAttribute('aria-selected', 'true')
+
+		await context.close()
+	}
+})
+
+test('navigation paths preserve guide, tabs, preview, and banner state across iPhone, Android, and Windows', async ({
+	browser
+}) => {
+	const profiles = [
+		{
+			name: 'iPhone',
+			ua: IPHONE_SAFARI_26,
+			viewport: { width: 393, height: 852 },
+			isMobile: true,
+			hasTouch: true,
+			expectedTab: 'iOS / iPadOS',
+			expectedStep: 'Add to Home Screen',
+			expectedCaptureWidth: '1024',
+			expectedDevice: 'ios'
+		},
+		{
+			name: 'Android',
+			ua: ANDROID_CHROME,
+			viewport: { width: 393, height: 852 },
+			isMobile: true,
+			hasTouch: true,
+			expectedTab: 'Android',
+			expectedStep: 'Install App',
+			expectedCaptureWidth: '360',
+			expectedDevice: 'android'
+		},
+		{
+			name: 'Windows',
+			ua: CHROME_WINDOWS,
+			viewport: { width: 1280, height: 800 },
+			isMobile: false,
+			hasTouch: false,
+			expectedTab: 'Desktop',
+			expectedStep: 'Find the Install button',
+			expectedCaptureWidth: '1920',
+			expectedDevice: 'desktop'
+		}
+	]
+
+	for (const p of profiles) {
+		/**
+		 * @param {import('@playwright/test').Page} page
+		 * @param {string} domain
+		 * @param {string} stage
+		 */
+		const assertGuideState = async (page, domain, stage) => {
+			await expect(page.locator('h1'), `${p.name} ${stage}: h1`).toHaveText(domain)
+			await expect(page.locator('ol li:last-child code'), `${p.name} ${stage}: done domain`).toHaveText(domain)
+			await expect(page.locator('ol a').first(), `${p.name} ${stage}: website link`).toHaveAttribute(
+				'href',
+				`https://${domain}/`
+			)
+			await expect(page.getByRole('tab', { name: p.expectedTab }), `${p.name} ${stage}: active tab`).toHaveAttribute(
+				'aria-selected',
+				'true'
+			)
+			await expect(page.locator('.steps-pane'), `${p.name} ${stage}: step text`).toContainText(p.expectedStep)
+			await expect(
+				page.locator('figure img.preview-capture').first(),
+				`${p.name} ${stage}: preview width`
+			).toHaveAttribute('width', p.expectedCaptureWidth)
+			await expect(
+				page.locator('figure img.preview-capture').first(),
+				`${p.name} ${stage}: preview domain`
+			).toHaveAttribute('src', new RegExp(`url=https://${domain.replace(/\./g, '\\.')}/`))
+			await assertPreviewImageVisible(page)
+			await expect(page.locator('.webview-banner'), `${p.name} ${stage}: no banner`).toHaveCount(0)
+			const attrs = await page.evaluate(() => ({
+				device: document.documentElement.dataset.device,
+				webview: document.documentElement.dataset.webview ?? null,
+				hydrated: document.documentElement.dataset.hydrated
+			}))
+			expect(attrs, `${p.name} ${stage}: html dataset`).toEqual({
+				device: p.expectedDevice,
+				webview: null,
+				hydrated: '1'
+			})
+		}
+
+		// 1. Direct load
+		const directCtx = await browser.newContext({
+			userAgent: p.ua,
+			viewport: p.viewport,
+			isMobile: p.isMobile,
+			hasTouch: p.hasTouch
+		})
+		const directPage = await directCtx.newPage()
+		await stubExternal(directPage)
+		await directPage.goto(`${BASE}/from/youtube.com`)
+		await assertGuideState(directPage, 'youtube.com', 'direct')
+		await directCtx.close()
+
+		// 2. Homepage -> guide -> another guide -> back -> forward -> back to home -> forward -> reload
+		const navCtx = await browser.newContext({
+			userAgent: p.ua,
+			viewport: p.viewport,
+			isMobile: p.isMobile,
+			hasTouch: p.hasTouch
+		})
+		const page = await navCtx.newPage()
+		await stubExternal(page)
+
+		await page.goto(`${BASE}/`)
+		await page.getByLabel('Website URL').fill('youtube.com')
+		await page.getByRole('button', { name: 'Create install page' }).click()
+		await page.waitForURL('**/from/youtube.com')
+		await assertGuideState(page, 'youtube.com', 'home->guide')
+
+		// Guide -> another guide via client navigation
+		await page.evaluate(() => {
+			const a = document.createElement('a')
+			a.id = 'test-spa-guide-link'
+			a.href = '/from/paste.photos'
+			a.textContent = 'paste.photos'
+			document.body.appendChild(a)
+		})
+		await page.locator('#test-spa-guide-link').click()
+		await page.waitForURL('**/from/paste.photos')
+		await assertGuideState(page, 'paste.photos', 'guide->guide')
+
+		// Back to first guide
+		await page.goBack()
+		await page.waitForURL('**/from/youtube.com')
+		await assertGuideState(page, 'youtube.com', 'back-to-guide')
+
+		// Forward to second guide
+		await page.goForward()
+		await page.waitForURL('**/from/paste.photos')
+		await assertGuideState(page, 'paste.photos', 'forward-to-guide')
+
+		// Back twice to homepage, then forward to guide
+		await page.goBack()
+		await page.waitForURL('**/from/youtube.com')
+		await page.goBack()
+		await page.waitForURL(`${BASE}/`)
+		await expect(page.locator('h1')).toContainText('Teach how to')
+
+		await page.goForward()
+		await page.waitForURL('**/from/youtube.com')
+		await assertGuideState(page, 'youtube.com', 'forward-from-home')
+
+		// Reload
+		await page.reload()
+		await assertGuideState(page, 'youtube.com', 'reload')
+
+		await navCtx.close()
+	}
+})
+
+test('tabs still switch when external JS bundles fail to load', async ({ browser }) => {
+	const cases = [
+		{
+			name: 'iPhone',
+			ua: IPHONE_SAFARI_26,
+			viewport: { width: 393, height: 852 },
+			isMobile: true,
+			initial: 'Add to Home Screen'
+		},
+		{
+			name: 'Windows',
+			ua: CHROME_WINDOWS,
+			viewport: { width: 1280, height: 800 },
+			isMobile: false,
+			initial: 'Find the Install button'
+		},
+		{
+			name: 'Mac Safari',
+			ua: MAC_SAFARI,
+			viewport: { width: 1280, height: 800 },
+			isMobile: false,
+			initial: 'Add to Dock'
+		}
+	]
+
+	for (const c of cases) {
+		const context = await browser.newContext({
+			userAgent: c.ua,
+			viewport: c.viewport,
+			isMobile: c.isMobile,
+			hasTouch: c.isMobile
+		})
+		const page = await context.newPage()
+		await page.route('**/*', (route) => {
+			const url = route.request().url()
+			if (url.startsWith(BASE)) {
+				if (new URL(url).pathname.endsWith('.js')) return route.abort()
+				return route.continue()
+			}
+			if (url.startsWith('https://screenshot.akbal.dev/')) {
+				return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
+			}
+			return route.abort()
+		})
+
+		await page.goto(`${BASE}/from/youtube.com`, { waitUntil: 'domcontentloaded' })
+		const visibleSteps = () =>
+			page.evaluate(() => {
+				const pane = document.querySelector('.steps-pane')
+				return pane instanceof HTMLElement ? pane.innerText : ''
+			})
+
+		expect(await visibleSteps(), `${c.name}: initial`).toContain(c.initial)
+
+		await page.locator('.guide-nojs-tablist label', { hasText: 'Android' }).click()
+		expect(await visibleSteps(), `${c.name}: switch to Android`).toContain('Install App')
+		expect(await visibleSteps()).not.toContain('Click Add to Home Screen')
+
+		await page.locator('.guide-nojs-tablist label', { hasText: 'iOS / iPadOS' }).click()
+		expect(await visibleSteps(), `${c.name}: switch to iOS`).toContain('Click Add to Home Screen')
+		expect(await visibleSteps()).not.toContain('Install App')
+
+		await page.locator('.guide-nojs-tablist label', { hasText: 'Desktop' }).click()
+		const desktopText = await visibleSteps()
+		if (c.name === 'Mac Safari') {
+			expect(desktopText, `${c.name}: switch to Desktop`).toContain('Add to Dock')
+			expect(
+				await page.locator('figure img[src*="desktop-1920x1080.png"]').evaluate((el) => getComputedStyle(el).display)
+			).toBe('none')
+		} else {
+			expect(desktopText, `${c.name}: switch to Desktop`).toContain('Find the Install button')
+		}
+
+		await context.close()
 	}
 })

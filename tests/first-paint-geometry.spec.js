@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { detectDevice } from '../src/lib/device.js'
+import { detectDevice, deviceKey } from '../src/lib/device.js'
 
 const BASE = process.env.BASE_URL ?? 'http://localhost:4173'
 const TINY_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
@@ -560,17 +560,9 @@ test('tabs keyboard navigation, ARIA state, screen-reader isolation, and boot sc
 
 	await context.close()
 
-	// Verify detectDevice matches expected device keys for all 7 devices
+	// Verify detectDevice + deviceKey match expected device keys for all 7 devices
 	for (const d of DEVICES) {
 		const info = detectDevice({ userAgent: d.ua, maxTouchPoints: d.maxTouchPoints, platform: d.platform })
-		const key =
-			info.tab === 1
-				? 'ios'
-				: info.tab === 2
-					? info.os === 'macos' && info.browser === 'safari'
-						? 'mac-safari'
-						: 'desktop'
-					: 'android'
-		expect(key, d.name).toBe(d.expectedDevice)
+		expect(deviceKey(info), d.name).toBe(d.expectedDevice)
 	}
 })
