@@ -18,13 +18,53 @@ const INSTAGRAM_IOS =
 
 /**
  * Keep tests deterministic: fulfill screenshot requests and block other third parties.
+ * When `waitForPaint` is set, hold local script responses until the browser paints
+ * the server-rendered HTML (FCP + two animation frames), so hydration-driven
+ * layout shifts are always recorded instead of racing first paint.
  * @param {import('@playwright/test').Page} page
  * @param {'fulfill' | 'abort'} [screenshot]
+ * @param {{ waitForPaint?: boolean }} [options]
  */
-async function stubExternal(page, screenshot = 'fulfill') {
+async function stubExternal(page, screenshot = 'fulfill', { waitForPaint = false } = {}) {
+	/** @type {() => void} */
+	let resolvePainted = () => {}
+	/** @type {ReturnType<typeof setTimeout> | undefined} */
+	let fallbackTimer
+	let painted = Promise.resolve()
+
+	function armPaintGate() {
+		clearTimeout(fallbackTimer)
+		painted = new Promise((resolve) => {
+			resolvePainted = () => {
+				clearTimeout(fallbackTimer)
+				resolve()
+			}
+		})
+		fallbackTimer = setTimeout(resolvePainted, 500)
+	}
+
+	if (waitForPaint) {
+		armPaintGate()
+		await page.exposeFunction('__onSsrPainted', () => resolvePainted())
+		await page.addInitScript(() => {
+			new PerformanceObserver((list) => {
+				if (list.getEntriesByName('first-contentful-paint').length > 0) {
+					requestAnimationFrame(() => requestAnimationFrame(() => /** @type {any} */ (window).__onSsrPainted?.()))
+				}
+			}).observe({ type: 'paint', buffered: true })
+		})
+	}
+
 	await page.route('**/*', async (route) => {
 		const url = route.request().url()
-		if (url.startsWith(BASE)) return route.continue()
+		if (url.startsWith(BASE)) {
+			if (waitForPaint && route.request().resourceType() === 'document') {
+				armPaintGate()
+			} else if (waitForPaint && new URL(url).pathname.endsWith('.js')) {
+				await painted
+			}
+			return route.continue()
+		}
 		if (url.startsWith('https://screenshot.akbal.dev/')) {
 			if (screenshot === 'abort') return route.abort()
 			return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
@@ -34,19 +74,65 @@ async function stubExternal(page, screenshot = 'fulfill') {
 }
 
 /**
+ * Record layout shifts. When `ignoreSyntheticMobileInput` is set, exclude only
+ * shifts within 500ms of real DOM user input so Playwright's `isMobile`
+ * emulation (which sets a synthetic `lastInputTime` during navigation) cannot
+ * hide hydration-driven layout shifts within the first 500ms.
  * @param {import('@playwright/test').Page} page
+ * @param {{ ignoreSyntheticMobileInput?: boolean }} [options]
  */
-async function installClsObserver(page) {
-	await page.addInitScript(() => {
+async function installClsObserver(page, { ignoreSyntheticMobileInput = false } = {}) {
+	await page.addInitScript((useRealInputWindow) => {
 		const w = /** @type {any} */ (window)
 		w.__cls = 0
+		let lastUserInputAt = -Infinity
+		if (useRealInputWindow) {
+			for (const type of ['pointerdown', 'keydown', 'mousedown', 'touchstart']) {
+				window.addEventListener(
+					type,
+					(event) => {
+						lastUserInputAt = event.timeStamp
+					},
+					{ capture: true, passive: true }
+				)
+			}
+		}
 		new PerformanceObserver((list) => {
 			for (const entry of list.getEntries()) {
 				const shift = /** @type {any} */ (entry)
-				if (!shift.hadRecentInput) w.__cls += shift.value
+				const excluded = useRealInputWindow ? shift.startTime - lastUserInputAt <= 500 : shift.hadRecentInput
+				if (!excluded) w.__cls += shift.value
 			}
 		}).observe({ type: 'layout-shift', buffered: true })
-	})
+	}, ignoreSyntheticMobileInput)
+}
+
+/**
+ * Wait until hydration-triggered layout shifts have been recorded, then return
+ * the accumulated CLS. Five equal frames after load prove the observer drained.
+ * @param {import('@playwright/test').Page} page
+ */
+async function readSettledCls(page) {
+	return page.evaluate(
+		() =>
+			new Promise((resolve) => {
+				const w = /** @type {any} */ (window)
+				let previous = -1
+				let stable = 0
+				let frames = 0
+				const tick = () => {
+					frames += 1
+					if (document.readyState === 'complete' && w.__cls === previous) stable += 1
+					else {
+						stable = 0
+						previous = w.__cls
+					}
+					if (stable >= 5 || frames >= 120) return resolve(w.__cls)
+					requestAnimationFrame(tick)
+				}
+				requestAnimationFrame(tick)
+			})
+	)
 }
 
 /**
@@ -455,8 +541,8 @@ test('Android Chrome hydrated gets Android instructions and low CLS', async ({ b
 		hasTouch: true
 	})
 	const page = await context.newPage()
-	await stubExternal(page)
-	await installClsObserver(page)
+	await stubExternal(page, 'fulfill', { waitForPaint: true })
+	await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 	const response = await page.goto(`${BASE}/from/youtube.com`)
 	expect(response?.status()).toBe(200)
@@ -468,7 +554,7 @@ test('Android Chrome hydrated gets Android instructions and low CLS', async ({ b
 	expect(await page.locator('canvas').count()).toBe(0)
 	await assertPreviewImageVisible(page)
 
-	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
+	const cls = await readSettledCls(page)
 	expect(cls).toBeLessThan(0.05)
 
 	await context.close()
@@ -477,8 +563,8 @@ test('Android Chrome hydrated gets Android instructions and low CLS', async ({ b
 test('desktop Chrome gets desktop instructions and no canvas', async ({ browser }) => {
 	const context = await browser.newContext({ userAgent: CHROME_WINDOWS, viewport: { width: 1280, height: 800 } })
 	const page = await context.newPage()
-	await stubExternal(page)
-	await installClsObserver(page)
+	await stubExternal(page, 'fulfill', { waitForPaint: true })
+	await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 	const response = await page.goto(`${BASE}/from/youtube.com`)
 	expect(response?.status()).toBe(200)
@@ -492,7 +578,7 @@ test('desktop Chrome gets desktop instructions and no canvas', async ({ browser 
 	await assertPreviewImageVisible(page)
 	expect(await page.content()).not.toContain('sveltekit-prerender')
 
-	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
+	const cls = await readSettledCls(page)
 	expect(cls).toBeLessThan(0.05)
 
 	await context.close()
@@ -507,8 +593,8 @@ test('mobile Safari 26 UA gets iOS instructions and low CLS', async ({ browser }
 		hasTouch: true
 	})
 	const page = await context.newPage()
-	await stubExternal(page)
-	await installClsObserver(page)
+	await stubExternal(page, 'fulfill', { waitForPaint: true })
+	await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 	const response = await page.goto(`${BASE}/from/youtube.com`)
 	expect(response?.status()).toBe(200)
@@ -518,7 +604,7 @@ test('mobile Safari 26 UA gets iOS instructions and low CLS', async ({ browser }
 	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Home Screen')
 	await assertPreviewImageVisible(page)
 
-	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
+	const cls = await readSettledCls(page)
 	expect(cls).toBeLessThan(0.05)
 
 	await context.close()
@@ -527,8 +613,8 @@ test('mobile Safari 26 UA gets iOS instructions and low CLS', async ({ browser }
 test('macOS Safari gets Add to Dock instructions and low CLS', async ({ browser }) => {
 	const context = await browser.newContext({ userAgent: MAC_SAFARI, viewport: { width: 1280, height: 800 } })
 	const page = await context.newPage()
-	await stubExternal(page)
-	await installClsObserver(page)
+	await stubExternal(page, 'fulfill', { waitForPaint: true })
+	await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 	await page.goto(`${BASE}/from/youtube.com`)
 	await expect(page.getByRole('tab', { name: 'Desktop' })).toHaveAttribute('aria-selected', 'true')
@@ -536,7 +622,7 @@ test('macOS Safari gets Add to Dock instructions and low CLS', async ({ browser 
 	await expect(page.locator('li', { hasText: 'Done!' })).toContainText('Applications')
 	await assertPreviewImageVisible(page)
 
-	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
+	const cls = await readSettledCls(page)
 	expect(cls).toBeLessThan(0.05)
 
 	await context.close()
@@ -545,12 +631,13 @@ test('macOS Safari gets Add to Dock instructions and low CLS', async ({ browser 
 test('/from/r34.app/embed keeps its compact steps with low CLS and no canvas', async ({ browser }) => {
 	const context = await browser.newContext({ userAgent: CHROME_WINDOWS, viewport: { width: 900, height: 800 } })
 	const page = await context.newPage()
-	await stubExternal(page)
-	await installClsObserver(page)
+	await stubExternal(page, 'fulfill', { waitForPaint: true })
+	await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 	const response = await page.goto(`${BASE}/from/r34.app/embed`)
 	expect(response?.status()).toBe(200)
 	expect(response?.headers()['cache-control']).toContain('max-age=3600')
+	await expect(page.getByRole('tab', { name: 'Desktop' })).toHaveAttribute('aria-selected', 'true')
 	await expect(page.locator('h1')).toContainText('Install the r34.app app in 2 simple steps')
 	expect(await page.locator('canvas').count()).toBe(0)
 	expect(await page.locator('h3').allTextContents()).toEqual(['Step 1', 'Step 2', 'Done! ✨'])
@@ -559,20 +646,19 @@ test('/from/r34.app/embed keeps its compact steps with low CLS and no canvas', a
 	expect(await page.locator('footer').count()).toBe(0)
 
 	await assertPreviewImageVisible(page)
-	await page.waitForTimeout(300)
-	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
+	const cls = await readSettledCls(page)
 	expect(cls).toBeLessThan(0.05)
 
 	await context.close()
 })
 
 test('preview falls back gracefully when screenshot fails', async ({ page }) => {
-	await stubExternal(page, 'abort')
-	await installClsObserver(page)
+	await stubExternal(page, 'abort', { waitForPaint: true })
+	await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 	await page.goto(`${BASE}/from/youtube.com/embed`)
 	await expect(page.getByText('Preview unavailable')).toBeVisible()
 	await expect(page.getByText(/still install youtube.com/)).toBeVisible()
-	const cls = await page.evaluate(() => /** @type {any} */ (window).__cls)
+	const cls = await readSettledCls(page)
 	expect(cls).toBeLessThan(0.05)
 })
 
@@ -790,6 +876,7 @@ async function assertSingleViewportFit(
 	}
 ) {
 	await assertPreviewImageVisible(page)
+	await readSettledCls(page)
 
 	const metrics = await page.evaluate(
 		({ lastSelector, footerSelector }) => {
@@ -894,6 +981,7 @@ async function assertSingleViewportFit(
  * @param {{ minStepFontPx: number, expectHint: boolean }} opts
  */
 async function assertCompactEmbedWithoutPreview(page, { minStepFontPx, expectHint }) {
+	await readSettledCls(page)
 	const metrics = await page.evaluate(() => {
 		const doc = document.documentElement
 		const steps = Array.from(document.querySelectorAll('ol li'))
@@ -954,6 +1042,7 @@ async function assertCompactEmbedWithoutPreview(page, { minStepFontPx, expectHin
  * @param {{ minStepFontPx: number, expectBanner?: boolean }} opts
  */
 async function assertCompactGuideWithoutPreview(page, { minStepFontPx, expectBanner = true }) {
+	await readSettledCls(page)
 	const metrics = await page.evaluate(() => {
 		const doc = document.documentElement
 		const steps = Array.from(document.querySelectorAll('ol li'))
@@ -1021,24 +1110,24 @@ async function assertCompactGuideWithoutPreview(page, { minStepFontPx, expectBan
 	await assertNoVerticalCollisions(page)
 }
 
-test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, and desktop sizes', async ({
-	browser
-}) => {
-	const viewports = [
-		{ width: 600, height: 300 },
-		{ width: 480, height: 360 },
-		{ width: 480, height: 250 },
-		{ width: 480, height: 180 },
-		{ width: 600, height: 180 },
-		{ width: 375, height: 320 },
-		{ width: 300, height: 180 },
-		{ width: 375, height: 667 },
-		{ width: 640, height: 560 },
-		{ width: 800, height: 600 },
-		{ width: 1280, height: 720 }
-	]
+const EMBED_VIEWPORTS = [
+	{ width: 600, height: 300 },
+	{ width: 480, height: 360 },
+	{ width: 480, height: 250 },
+	{ width: 480, height: 180 },
+	{ width: 600, height: 180 },
+	{ width: 375, height: 320 },
+	{ width: 300, height: 180 },
+	{ width: 375, height: 667 },
+	{ width: 640, height: 560 },
+	{ width: 800, height: 600 },
+	{ width: 1280, height: 720 }
+]
 
-	for (const viewport of viewports) {
+for (const viewport of EMBED_VIEWPORTS) {
+	test(`/from/r34.app/embed fits cleanly in one viewport at ${viewport.width}x${viewport.height}`, async ({
+		browser
+	}) => {
 		for (const tab of GUIDE_TABS) {
 			const context = await browser.newContext({
 				userAgent: tab.ua,
@@ -1047,8 +1136,8 @@ test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, an
 				hasTouch: viewport.width < 640
 			})
 			const page = await context.newPage()
-			await stubExternal(page)
-			await installClsObserver(page)
+			await stubExternal(page, 'fulfill', { waitForPaint: true })
+			await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 			const response = await page.goto(`${BASE}/from/r34.app/embed`)
 			expect(response?.status()).toBe(200)
@@ -1091,8 +1180,8 @@ test('/from/r34.app/embed fits cleanly in one viewport across mobile, iframe, an
 
 			await context.close()
 		}
-	}
-})
+	})
+}
 
 test('compact 300x180 embeds truncate long domains without overflow or collisions', async ({ browser }) => {
 	const domains = ['store.steampowered.com', 'accounts.google.com', 'a-very-long-domain-name-for-testing.example.com']
@@ -1106,8 +1195,8 @@ test('compact 300x180 embeds truncate long domains without overflow or collision
 				hasTouch: true
 			})
 			const page = await context.newPage()
-			await stubExternal(page)
-			await installClsObserver(page)
+			await stubExternal(page, 'fulfill', { waitForPaint: true })
+			await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 			const response = await page.goto(`${BASE}/from/${domain}/embed`)
 			expect(response?.status()).toBe(200)
@@ -1125,17 +1214,19 @@ test('compact 300x180 embeds truncate long domains without overflow or collision
 	}
 })
 
-test('/from/youtube.com fits cleanly in one viewport on mobile and desktop across all tabs', async ({ browser }) => {
-	const viewports = [
-		{ width: 320, height: 568 },
-		{ width: 360, height: 640 },
-		{ width: 375, height: 667 },
-		{ width: 393, height: 852 },
-		{ width: 1280, height: 720 },
-		{ width: 1280, height: 800 }
-	]
+const MOBILE_DESKTOP_VIEWPORTS = [
+	{ width: 320, height: 568 },
+	{ width: 360, height: 640 },
+	{ width: 375, height: 667 },
+	{ width: 393, height: 852 },
+	{ width: 1280, height: 720 },
+	{ width: 1280, height: 800 }
+]
 
-	for (const viewport of viewports) {
+for (const viewport of MOBILE_DESKTOP_VIEWPORTS) {
+	test(`/from/youtube.com fits cleanly in one viewport at ${viewport.width}x${viewport.height}`, async ({
+		browser
+	}) => {
 		for (const tab of GUIDE_TABS) {
 			const context = await browser.newContext({
 				userAgent: tab.ua,
@@ -1144,8 +1235,8 @@ test('/from/youtube.com fits cleanly in one viewport on mobile and desktop acros
 				hasTouch: viewport.width < 768
 			})
 			const page = await context.newPage()
-			await stubExternal(page)
-			await installClsObserver(page)
+			await stubExternal(page, 'fulfill', { waitForPaint: true })
+			await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 			const response = await page.goto(`${BASE}/from/youtube.com`)
 			expect(response?.status()).toBe(200)
@@ -1166,23 +1257,13 @@ test('/from/youtube.com fits cleanly in one viewport on mobile and desktop acros
 
 			await context.close()
 		}
-	}
-})
+	})
+}
 
-test('/from/youtube.com fits landscape phones and short landscape viewports without overlap', async ({ browser }) => {
+test('/from/youtube.com fits landscape phones without overlap', async ({ browser }) => {
 	const sideBySideViewports = [
 		{ width: 667, height: 375 },
 		{ width: 844, height: 390 }
-	]
-	const shortLandscapeViewports = [
-		{ width: 480, height: 320 },
-		{ width: 568, height: 320 },
-		{ width: 600, height: 320 },
-		{ width: 667, height: 320 },
-		{ width: 667, height: 340 },
-		{ width: 800, height: 300 },
-		{ width: 800, height: 320 },
-		{ width: 800, height: 340 }
 	]
 
 	for (const viewport of sideBySideViewports) {
@@ -1194,8 +1275,8 @@ test('/from/youtube.com fits landscape phones and short landscape viewports with
 				hasTouch: true
 			})
 			const page = await context.newPage()
-			await stubExternal(page)
-			await installClsObserver(page)
+			await stubExternal(page, 'fulfill', { waitForPaint: true })
+			await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 			const response = await page.goto(`${BASE}/from/youtube.com`)
 			expect(response?.status()).toBe(200)
@@ -1213,8 +1294,23 @@ test('/from/youtube.com fits landscape phones and short landscape viewports with
 			await context.close()
 		}
 	}
+})
 
-	for (const viewport of shortLandscapeViewports) {
+const SHORT_LANDSCAPE_VIEWPORTS = [
+	{ width: 480, height: 320 },
+	{ width: 568, height: 320 },
+	{ width: 600, height: 320 },
+	{ width: 667, height: 320 },
+	{ width: 667, height: 340 },
+	{ width: 800, height: 300 },
+	{ width: 800, height: 320 },
+	{ width: 800, height: 340 }
+]
+
+for (const viewport of SHORT_LANDSCAPE_VIEWPORTS) {
+	test(`/from/youtube.com fits short landscape ${viewport.width}x${viewport.height} without overlap`, async ({
+		browser
+	}) => {
 		for (const tab of GUIDE_TABS) {
 			const context = await browser.newContext({
 				userAgent: tab.ua,
@@ -1223,8 +1319,8 @@ test('/from/youtube.com fits landscape phones and short landscape viewports with
 				hasTouch: true
 			})
 			const page = await context.newPage()
-			await stubExternal(page)
-			await installClsObserver(page)
+			await stubExternal(page, 'fulfill', { waitForPaint: true })
+			await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 			const response = await page.goto(`${BASE}/from/youtube.com`)
 			expect(response?.status()).toBe(200)
@@ -1236,23 +1332,23 @@ test('/from/youtube.com fits landscape phones and short landscape viewports with
 
 			await context.close()
 		}
-	}
-})
+	})
+}
+
+const BOUNDARY_VIEWPORTS = [
+	{ width: 600, height: 360 },
+	{ width: 768, height: 521 },
+	{ width: 1024, height: 521 },
+	{ width: 1280, height: 540 },
+	{ width: 768, height: 600 },
+	{ width: 768, height: 660 }
+]
 
 for (const domain of ['youtube.com', 'a-very-long-domain-name-for-testing.example.com']) {
-	test(`/from/${domain} fits compact-landscape and desktop boundary heights without overflow or collisions`, async ({
-		browser
-	}) => {
-		const viewports = [
-			{ width: 600, height: 360 },
-			{ width: 768, height: 521 },
-			{ width: 1024, height: 521 },
-			{ width: 1280, height: 540 },
-			{ width: 768, height: 600 },
-			{ width: 768, height: 660 }
-		]
-
-		for (const viewport of viewports) {
+	for (const viewport of BOUNDARY_VIEWPORTS) {
+		test(`/from/${domain} fits ${viewport.width}x${viewport.height} without overflow or collisions`, async ({
+			browser
+		}) => {
 			for (const tab of GUIDE_TABS) {
 				const context = await browser.newContext({
 					userAgent: tab.ua,
@@ -1261,8 +1357,8 @@ for (const domain of ['youtube.com', 'a-very-long-domain-name-for-testing.exampl
 					hasTouch: viewport.width < 768
 				})
 				const page = await context.newPage()
-				await stubExternal(page)
-				await installClsObserver(page)
+				await stubExternal(page, 'fulfill', { waitForPaint: true })
+				await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 				const response = await page.goto(`${BASE}/from/${domain}`)
 				expect(response?.status()).toBe(200)
@@ -1283,6 +1379,6 @@ for (const domain of ['youtube.com', 'a-very-long-domain-name-for-testing.exampl
 
 				await context.close()
 			}
-		}
-	})
+		})
+	}
 }

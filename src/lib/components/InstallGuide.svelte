@@ -427,4 +427,23 @@
 			min-height: 0;
 		}
 	}
+
+	/*
+	 * Short landscape guide viewports: place the Android hint inline with Step 3 so
+	 * Row 3 stays single-line across every OS, and equalize compact row height below
+	 * 600px width so hydrating from SSR Android to iOS or Desktop cannot shift rows.
+	 */
+	@media (min-width: 480px) and (max-height: 359px) {
+		.guide-steps .hint-tooltip {
+			display: inline-block;
+			margin-top: 0;
+			margin-left: 0.5rem;
+		}
+	}
+
+	@media (max-width: 599px) and (max-height: 359px) {
+		.guide-steps .step-row {
+			min-height: 2.25rem;
+		}
+	}
 </style>
