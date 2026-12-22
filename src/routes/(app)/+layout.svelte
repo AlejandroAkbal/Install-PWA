@@ -290,7 +290,7 @@
 		min-height: 100dvh;
 	}
 
-	@media (max-height: 480px) {
+	@media (max-height: 520px) {
 		.guide-header-bar {
 			padding-top: 0.125rem;
 			padding-bottom: 0.125rem;

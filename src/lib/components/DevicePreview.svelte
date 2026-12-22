@@ -4,10 +4,10 @@
 
 	/** @type {string} */
 	export let src
-	/** @type {string} */
-	export let cutout
+	/** @type {string | null} */
+	export let cutout = null
 	/** @type {number} */
-	export let cutoutMarginTop
+	export let cutoutMarginTop = 0
 	/** @type {number} */
 	export let width
 	/** @type {number} */
@@ -23,7 +23,7 @@
 	let image
 	let lastSrc = ''
 	// SSR defaults to Android (width 360). When a non-Android client hydrates,
-	// mount a fresh <figure> onMount instead of resizing the SSR node in place.
+	// mount a fresh <figure> onMount instead of resizing or shifting the SSR node in place.
 	let ready = !browser || width === 360
 
 	/**
@@ -58,7 +58,7 @@
 	$: fallbackText = `Preview unavailable\nYou can still install ${domain} using the steps shown.`
 </script>
 
-<div class="preview-stage flex h-full min-h-0 w-full items-center justify-center self-stretch">
+<div class="preview-stage flex h-full min-h-0 w-full flex-1 items-center justify-center self-stretch">
 	{#if ready}
 		{#key `${width}x${height}`}
 			<figure
@@ -93,20 +93,22 @@
 							on:error={() => (failed = true)}
 						/>
 
-						<div
-							class="pointer-events-none absolute inset-0 z-[1] bg-black/45"
-							aria-hidden="true"
-						></div>
+						{#if cutout}
+							<div
+								class="pointer-events-none absolute inset-0 z-[1] bg-black/45"
+								aria-hidden="true"
+							></div>
 
-						<img
-							src={cutout}
-							alt=""
-							aria-hidden="true"
-							{width}
-							{height}
-							decoding="async"
-							class="pointer-events-none absolute inset-0 z-[2] h-full w-full object-contain"
-						/>
+							<img
+								src={cutout}
+								alt=""
+								aria-hidden="true"
+								{width}
+								{height}
+								decoding="async"
+								class="pointer-events-none absolute inset-0 z-[2] h-full w-full object-contain"
+							/>
+						{/if}
 					</div>
 				{/if}
 			</figure>
