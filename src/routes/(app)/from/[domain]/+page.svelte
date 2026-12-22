@@ -26,8 +26,10 @@
 	let bannerFeedbackTimer
 
 	let lastDomain = ''
+	let actionGeneration = 0
 	$: if (domain !== lastDomain) {
 		lastDomain = domain
+		actionGeneration += 1
 		feedback = ''
 		bannerFeedback = ''
 		clearTimeout(feedbackTimer)
@@ -35,6 +37,7 @@
 	}
 
 	onDestroy(() => {
+		actionGeneration += 1
 		clearTimeout(feedbackTimer)
 		clearTimeout(bannerFeedbackTimer)
 	})
@@ -61,21 +64,27 @@
 	}
 
 	async function copyUrl() {
+		const generation = actionGeneration
 		const copied = await writeClipboard()
+		if (generation !== actionGeneration) return
 		showFeedback(copied ? 'URL copied to clipboard' : 'Could not copy URL. Copy it from the address bar.')
 	}
 
 	async function shareUrl() {
+		const generation = actionGeneration
 		if (typeof navigator.share === 'function') {
 			try {
 				await navigator.share({ title: `Install the ${domain} web app!`, url: window.location.href })
 				return
 			} catch (error) {
+				if (generation !== actionGeneration) return
 				if (error instanceof DOMException && error.name === 'AbortError') return
 			}
 		}
 
+		if (generation !== actionGeneration) return
 		const copied = await writeClipboard()
+		if (generation !== actionGeneration) return
 		showFeedback(
 			copied
 				? 'Sharing is unavailable here. URL copied to clipboard.'
@@ -84,7 +93,9 @@
 	}
 
 	async function copyLinkFromBanner() {
+		const generation = actionGeneration
 		const copied = await writeClipboard()
+		if (generation !== actionGeneration) return
 		bannerFeedback = copied ? 'Link copied to clipboard' : 'Could not copy the link. Copy it from the address bar.'
 		clearTimeout(bannerFeedbackTimer)
 		bannerFeedbackTimer = setTimeout(() => (bannerFeedback = ''), 3000)
@@ -114,7 +125,7 @@
 		</div>
 
 		<h2
-			class="text-xs leading-tight text-base-content/80 md:text-base"
+			class="w-full text-xs leading-tight text-base-content/80 md:text-base"
 			title={domain}
 		>
 			Learn how to install the
