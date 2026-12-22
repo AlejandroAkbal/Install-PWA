@@ -972,6 +972,57 @@ describe('createManifestInspector against real local servers', () => {
 				)
 			}
 
+			if (
+				host === 'short-open-head.example' ||
+				host === 'short-open-body.example' ||
+				host === 'short-open-meta-decoy.example'
+			) {
+				if (path === '/') {
+					res.socket?.setNoDelay(true)
+					res.writeHead(200, { 'content-type': 'text/html' })
+					if (host === 'short-open-head.example') {
+						// Under 1024 bytes, no charset, connection stays open indefinitely after </head>.
+						res.write(
+							'<!doctype html><html><head><title>Short Open Head</title><link rel="manifest" href="/manifest.json"></head>'
+						)
+					} else if (host === 'short-open-body.example') {
+						// Under 1024 bytes, no charset, no </head>, <body arrives in a second chunk without > and never closes.
+						res.write(
+							'<!doctype html><html><head><title>Short Open Body</title><link rel="manifest" href="/manifest.json">'
+						)
+						const t = setTimeout(() => {
+							if (!res.destroyed) res.write('<body class="app"')
+						}, 15)
+						t.unref()
+						res.on('close', () => clearTimeout(t))
+					} else {
+						// Decoy </head> and <body> inside comment/template/script before <meta charset="shift_jis">, never closes.
+						res.write(
+							Buffer.concat([
+								Buffer.from(
+									'<html><head><!-- </head><body> --><template><body></head></template><script>const s="</head><body>";</script><meta charset="shift_jis"><title>',
+									'ascii'
+								),
+								Buffer.from([0x89, 0xbf, 0x8a, 0x69]),
+								Buffer.from('</title><link rel="manifest" href="/manifest.json"></head>', 'ascii')
+							])
+						)
+					}
+					return
+				}
+				if (path === '/manifest.json') {
+					res.writeHead(200, { 'content-type': 'application/manifest+json' })
+					return res.end(
+						JSON.stringify({
+							name: `App for ${host}`,
+							start_url: '/',
+							display: 'standalone',
+							icons: [{ src: '/192.png', sizes: '192x192', type: 'image/png' }]
+						})
+					)
+				}
+			}
+
 			if (host === 'manifest-timeout.example') {
 				if (path === '/') {
 					res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
@@ -1195,6 +1246,25 @@ describe('createManifestInspector against real local servers', () => {
 
 		const after1024 = await inspector.inspect('meta-after-1024.example')
 		assert.equal(after1024.meta.title, 'UTF-8 After 1024 日本語')
+	})
+
+	test('decides charset once </head> or <body arrives on short never-closing responses without timing out', async () => {
+		const inspector = makeInspector({ timeoutMs: 400, domainCooldownMs: 0 })
+
+		const shortHead = await inspector.inspect('short-open-head.example')
+		assert.equal(shortHead.status, 'ok')
+		assert.equal(shortHead.manifest.name, 'App for short-open-head.example')
+		assert.equal(shortHead.meta.title, 'Short Open Head')
+
+		const shortBody = await inspector.inspect('short-open-body.example')
+		assert.equal(shortBody.status, 'ok')
+		assert.equal(shortBody.manifest.name, 'App for short-open-body.example')
+		assert.equal(shortBody.meta.title, 'Short Open Body')
+
+		const decoyMeta = await inspector.inspect('short-open-meta-decoy.example')
+		assert.equal(decoyMeta.status, 'ok')
+		assert.equal(decoyMeta.manifest.name, 'App for short-open-meta-decoy.example')
+		assert.equal(decoyMeta.meta.title, '価格')
 	})
 
 	test('preserves parsed page data when manifest fetch throws (timeout, DNS error, oversized manifest)', async () => {

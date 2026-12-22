@@ -317,16 +317,23 @@ function extractMetaContentCharset(value) {
 /**
  * Prescan up to the first 1024 bytes for <meta charset> or <meta http-equiv="Content-Type">
  * per WHATWG HTML "prescan a byte stream to determine its encoding".
+ * Also stops once </head> or a non-<head> start tag (e.g. <body>) arrives so short
+ * streaming responses without an explicit charset can decide their encoding immediately.
  * @param {Uint8Array} bytes
- * @returns {string | null}
+ * @returns {{ charset: string | null, headEnded: boolean }}
  */
 function prescanMetaCharset(bytes) {
 	const limit = Math.min(bytes.length, PRESCAN_MAX_BYTES)
-	if (limit === 0) return null
+	if (limit === 0) return { charset: null, headEnded: false }
 	const sample = Buffer.from(bytes.buffer, bytes.byteOffset, limit).toString('latin1')
 
 	/** @type {string | null} */
 	let detected = null
+	let headEnded = false
+	let templateDepth = 0
+	let inNoscript = false
+	/** @type {string | null} */
+	let textContainer = null
 	let inMeta = false
 	/** @type {Set<string> | null} */
 	let seenAttrs = null
@@ -349,7 +356,7 @@ function prescanMetaCharset(bytes) {
 	}
 
 	const finishMetaTag = () => {
-		if (inMeta && !detected && needPragma !== null && (!needPragma || gotPragma) && tagCharset) {
+		if (inMeta && !detected && !headEnded && needPragma !== null && (!needPragma || gotPragma) && tagCharset) {
 			detected = tagCharset
 			tokenizer.pause()
 		}
@@ -361,9 +368,28 @@ function prescanMetaCharset(bytes) {
 		{ decodeEntities: false },
 		{
 			onopentagname(start, end) {
-				if (detected) return
+				if (detected || headEnded) return
 				resetMeta()
-				if (end - start === 4 && sample.slice(start, end).toLowerCase() === 'meta') {
+				const name = end - start <= MAX_TAG_OR_ATTR_NAME ? sample.slice(start, end).toLowerCase() : ''
+				if (inNoscript) return
+				if (templateDepth > 0 || name === 'template') {
+					if (name === 'template') templateDepth += 1
+					return
+				}
+				if (name === 'noscript') {
+					inNoscript = true
+					return
+				}
+				if (!HEAD_ALLOWED_TAGS.has(name)) {
+					headEnded = true
+					tokenizer.pause()
+					return
+				}
+				if (HEAD_TEXT_CONTAINERS.has(name)) {
+					textContainer = name
+					return
+				}
+				if (name === 'meta') {
 					inMeta = true
 					seenAttrs = new Set()
 				}
@@ -406,7 +432,26 @@ function prescanMetaCharset(bytes) {
 			onselfclosingtag: finishMetaTag,
 			ontext: noop,
 			ontextentity: noop,
-			onclosetag: noop,
+			onclosetag(start, end) {
+				if (detected || headEnded) return
+				const name = end - start <= MAX_TAG_OR_ATTR_NAME ? sample.slice(start, end).toLowerCase() : ''
+				if (inNoscript) {
+					if (name === 'noscript') inNoscript = false
+					return
+				}
+				if (templateDepth > 0) {
+					if (name === 'template') templateDepth -= 1
+					return
+				}
+				if (textContainer !== null) {
+					if (name === textContainer) textContainer = null
+					return
+				}
+				if (name === 'head') {
+					headEnded = true
+					tokenizer.pause()
+				}
+			},
 			oncomment: noop,
 			ondeclaration: noop,
 			oncdata: noop,
@@ -416,8 +461,8 @@ function prescanMetaCharset(bytes) {
 	)
 
 	tokenizer.write(sample)
-	if (!detected) tokenizer.end()
-	return detected
+	if (!detected && !headEnded) tokenizer.end()
+	return { charset: detected, headEnded }
 }
 
 /**
@@ -723,11 +768,24 @@ function createHtmlHeadParser(pageUrl, contentType) {
 						pendingBytes = pendingBytes.length > 0 ? combined : Buffer.from(chunk)
 						return !done
 					}
-					const resolved =
-						bom ||
-						headerEncoding ||
-						(combined.length >= PRESCAN_MAX_BYTES || chunk.includes(0x3e) ? prescanMetaCharset(combined) : null)
-					if (!resolved && combined.length < PRESCAN_MAX_BYTES) {
+					let resolved = bom || headerEncoding
+					let decided = Boolean(resolved) || combined.length >= PRESCAN_MAX_BYTES
+					const canPrescan =
+						decided ||
+						(combined.includes(0x3c) &&
+							(chunk.includes(0x3e) ||
+								chunk.includes(0x20) ||
+								chunk.includes(0x09) ||
+								chunk.includes(0x0a) ||
+								chunk.includes(0x0c) ||
+								chunk.includes(0x0d) ||
+								chunk.includes(0x2f)))
+					if (!resolved && canPrescan) {
+						const prescan = prescanMetaCharset(combined)
+						resolved = prescan.charset
+						if (resolved || prescan.headEnded) decided = true
+					}
+					if (!decided) {
 						pendingBytes = pendingBytes.length > 0 ? combined : Buffer.from(chunk)
 						return !done
 					}
@@ -750,7 +808,7 @@ function createHtmlHeadParser(pageUrl, contentType) {
 				let tail = ''
 				if (!decoder && pendingBytes.length > 0) {
 					const bom = sniffBom(pendingBytes)
-					const resolved = (bom !== 'more' ? bom : null) || headerEncoding || prescanMetaCharset(pendingBytes)
+					const resolved = (bom !== 'more' ? bom : null) || headerEncoding || prescanMetaCharset(pendingBytes).charset
 					decoder = createHtmlDecoder(resolved)
 					tail = decoder.decode(pendingBytes)
 					pendingBytes = Buffer.alloc(0)
