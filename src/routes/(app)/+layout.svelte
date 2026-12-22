@@ -1,10 +1,15 @@
 <script>
 	import '../../app.css'
 
+	import { onMount } from 'svelte'
 	import { navigating, page } from '$app/stores'
 	import { SITE_ORIGIN } from '$lib/domain.js'
 
 	let mobileMenuOpen = false
+
+	onMount(() => {
+		document.documentElement.dataset.hydrated = '1'
+	})
 
 	$: if ($navigating) {
 		mobileMenuOpen = false

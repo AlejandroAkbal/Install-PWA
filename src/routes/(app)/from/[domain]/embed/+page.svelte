@@ -6,9 +6,8 @@
 	/** @type {import('./$types').PageData} */
 	export let data
 
-	const { domain } = data
-
-	export const domainUrl = new URL(`https://${domain}`).toString()
+	$: ({ domain } = data)
+	$: domainUrl = new URL(`https://${domain}`).toString()
 
 	const device = detectDevice(browser ? navigator : {})
 </script>
