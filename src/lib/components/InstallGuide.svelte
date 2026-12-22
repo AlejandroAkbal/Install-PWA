@@ -85,8 +85,8 @@
 	<div
 		bind:this={tabGroupEl}
 		class={isEmbed
-			? 'embed-tabgroup mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1'
-			: 'guide-tabgroup mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1 md:mt-2 md:gap-3'}
+			? 'embed-tabgroup mt-1 flex w-full flex-col items-center gap-1'
+			: 'guide-tabgroup mt-1 flex w-full flex-col items-center gap-1 md:mt-2 md:gap-3'}
 	>
 		{#if !hydrated}
 			<input
@@ -143,14 +143,12 @@
 		{/if}
 
 		<div
-			class={isEmbed
-				? 'embed-grid grid min-h-0 w-full max-w-4xl flex-1 gap-1'
-				: 'guide-grid grid min-h-0 w-full max-w-5xl flex-1 gap-1'}
+			class={isEmbed ? 'embed-grid grid w-full max-w-4xl gap-1' : 'guide-grid grid w-full max-w-5xl gap-1'}
 			class:has-banner={!isEmbed && device.isWebView}
 		>
-			<div class="preview-column flex h-full min-h-0 w-full flex-col items-center justify-center gap-1 self-stretch">
+			<div class="preview-column flex w-full flex-col items-center justify-start gap-1">
 				<slot name="banner" />
-				<div class="preview-stage flex h-full min-h-0 w-full flex-1 items-center justify-center self-stretch">
+				<div class="preview-stage flex w-full items-start justify-center">
 					{#each devices as item, i (item.key)}
 						{#if !hydrated || selectedTab === i}
 							<DevicePreview
@@ -372,26 +370,80 @@
 	}
 
 	/*
-	 * The preview fills whatever vertical space the surrounding flex/grid layout
-	 * leaves for it, and the frame derives its width from the container's height
-	 * and width through container query units so it never overflows.
+	 * Streaming-safe sizing: the preview height is capped directly from the viewport
+	 * height (--preview-max-h) rather than flex/grid 1fr space, so elements painted
+	 * early never shift when steps, share buttons, or the footer arrive later in HTML.
 	 */
 	.preview-stage {
-		container-type: size;
+		container-type: inline-size;
 	}
 
-	/* Shared base grid: stacked preview over steps with safe centering so steps never spill over siblings. */
+	/* Shared base grid: top-aligned stacked preview over steps (no vertical centering). */
 	.embed-grid,
 	.guide-grid {
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: minmax(0, 1fr) auto;
-		align-items: center;
-		align-items: safe center;
+		grid-template-rows: auto auto;
+		align-items: start;
 	}
 
 	.steps-pane {
-		align-self: center;
-		align-self: safe center;
+		align-self: start;
+	}
+
+	.guide-grid {
+		--guide-reserved: 386px;
+		--guide-banner-reserved: 0px;
+		--preview-max-h: min(calc(100vh - var(--guide-reserved) - var(--guide-banner-reserved)), 480px);
+		--preview-max-h: min(calc(100dvh - var(--guide-reserved) - var(--guide-banner-reserved)), 480px);
+	}
+
+	.guide-grid.has-banner,
+	:global(html[data-webview='1']:not([data-hydrated='1'])) .guide-grid {
+		--guide-banner-reserved: 106px;
+	}
+
+	@media (max-height: 720px) {
+		.guide-grid.has-banner,
+		:global(html[data-webview='1']:not([data-hydrated='1'])) .guide-grid {
+			--guide-banner-reserved: 88px;
+		}
+	}
+
+	@media (max-height: 480px), (max-width: 479px) and (max-height: 560px), (max-width: 359px) and (max-height: 600px) {
+		.guide-grid.has-banner,
+		:global(html[data-webview='1']:not([data-hydrated='1'])) .guide-grid {
+			--guide-banner-reserved: 66px;
+		}
+	}
+
+	@media (max-width: 359px) {
+		.guide-grid {
+			--guide-reserved: 418px;
+		}
+	}
+
+	@media (max-height: 520px) {
+		.guide-grid {
+			--guide-reserved: 290px;
+		}
+	}
+
+	@media (max-width: 359px) and (max-height: 520px) {
+		.guide-grid {
+			--guide-reserved: 332px;
+		}
+	}
+
+	.embed-grid {
+		--embed-reserved: 192px;
+		--preview-max-h: min(calc(100vh - var(--embed-reserved)), 520px);
+		--preview-max-h: min(calc(100dvh - var(--embed-reserved)), 520px);
+	}
+
+	@media (max-width: 359px) {
+		.embed-grid {
+			--embed-reserved: 208px;
+		}
 	}
 
 	.step-row {
@@ -432,8 +484,9 @@
 	 */
 	@media (min-width: 480px) and (min-height: 300px) {
 		.embed-grid {
+			--embed-reserved: 78px;
 			grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
-			grid-template-rows: minmax(min-content, 1fr);
+			grid-template-rows: auto;
 			gap: 0.75rem;
 		}
 
@@ -465,6 +518,7 @@
 		}
 
 		.embed-grid {
+			--embed-reserved: 112px;
 			gap: 1rem;
 		}
 
@@ -486,7 +540,7 @@
 	@media (max-height: 299px), (max-width: 479px) and (max-height: 359px) {
 		.embed-grid {
 			grid-template-columns: minmax(0, 1fr);
-			grid-template-rows: minmax(min-content, 1fr);
+			grid-template-rows: auto;
 		}
 
 		.embed-grid .preview-column,
@@ -557,9 +611,14 @@
 
 	@media (min-width: 768px) and (min-height: 660px) {
 		.guide-grid {
+			--guide-reserved: 320px;
 			grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-			grid-template-rows: minmax(min-content, 1fr);
+			grid-template-rows: auto;
 			gap: 2rem;
+		}
+
+		.guide-steps {
+			padding-top: 0.5rem;
 		}
 
 		.guide-steps .step-row {
@@ -573,8 +632,9 @@
 
 	@media (min-width: 600px) and (min-height: 360px) and (max-height: 659px) {
 		.guide-grid {
+			--guide-reserved: 266px;
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-			grid-template-rows: minmax(min-content, 1fr);
+			grid-template-rows: auto;
 			gap: 0.75rem;
 		}
 
@@ -603,15 +663,21 @@
 		}
 	}
 
+	@media (min-width: 600px) and (min-height: 360px) and (max-height: 520px) {
+		.guide-grid {
+			--guide-reserved: 162px;
+		}
+	}
+
 	@media (max-height: 359px), (max-width: 599px) and (max-height: 459px) {
 		.guide-grid {
 			grid-template-columns: minmax(0, 1fr);
-			grid-template-rows: minmax(min-content, 1fr);
+			grid-template-rows: auto;
 		}
 
 		.guide-grid.has-banner,
 		:global(html[data-webview='1']:not([data-hydrated='1'])) .guide-grid {
-			grid-template-rows: auto minmax(min-content, 1fr);
+			grid-template-rows: auto auto;
 		}
 
 		:global(html:not([data-hydrated='1']):not([data-webview='1'])) .guide-grid .preview-column,
@@ -697,6 +763,83 @@
 
 		.guide-steps .domain-code {
 			max-width: 14ch;
+		}
+	}
+
+	/*
+	 * When the available preview height is <= 420px, a portrait phone capture would
+	 * shrink into a narrow thumbnail. Fill the stage width instead and crop around
+	 * the install menu focus so the preview stays legible and undistorted.
+	 */
+	@media (max-width: 767px) and (max-height: 806px), (min-width: 768px) and (max-height: 732px) {
+		.guide-grid .preview-stage :global(.preview-frame.portrait) {
+			width: 100cqw;
+			height: min(var(--preview-max-h, 480px), calc(100cqw / var(--preview-ratio-number)));
+			aspect-ratio: auto;
+		}
+
+		.guide-grid .preview-stage :global(.preview-frame.portrait .preview-device) {
+			top: 50%;
+			transform: translateY(-64%);
+		}
+
+		.guide-grid .preview-stage :global(.preview-frame.portrait .preview-capture::before) {
+			top: 64%;
+			bottom: auto;
+			height: calc(var(--preview-max-h, 480px) + 2px);
+			transform: translateY(-50%);
+		}
+	}
+
+	@media (max-width: 767px) and (max-height: 912px), (min-width: 768px) and (max-height: 820px) {
+		.guide-grid.has-banner .preview-stage :global(.preview-frame.portrait),
+		:global(html[data-webview='1']:not([data-hydrated='1']))
+			.guide-grid
+			.preview-stage
+			:global(.preview-frame.portrait) {
+			width: 100cqw;
+			height: min(var(--preview-max-h, 480px), calc(100cqw / var(--preview-ratio-number)));
+			aspect-ratio: auto;
+		}
+
+		.guide-grid.has-banner .preview-stage :global(.preview-frame.portrait .preview-device),
+		:global(html[data-webview='1']:not([data-hydrated='1']))
+			.guide-grid
+			.preview-stage
+			:global(.preview-frame.portrait .preview-device) {
+			top: 50%;
+			transform: translateY(-64%);
+		}
+
+		.guide-grid.has-banner .preview-stage :global(.preview-frame.portrait .preview-capture::before),
+		:global(html[data-webview='1']:not([data-hydrated='1']))
+			.guide-grid
+			.preview-stage
+			:global(.preview-frame.portrait .preview-capture::before) {
+			top: 64%;
+			bottom: auto;
+			height: calc(var(--preview-max-h, 480px) + 2px);
+			transform: translateY(-50%);
+		}
+	}
+
+	@media (max-width: 479px) and (max-height: 612px), (min-width: 480px) and (max-height: 532px) {
+		.embed-grid .preview-stage :global(.preview-frame.portrait) {
+			width: 100cqw;
+			height: min(var(--preview-max-h, 520px), calc(100cqw / var(--preview-ratio-number)));
+			aspect-ratio: auto;
+		}
+
+		.embed-grid .preview-stage :global(.preview-frame.portrait .preview-device) {
+			top: 50%;
+			transform: translateY(-64%);
+		}
+
+		.embed-grid .preview-stage :global(.preview-frame.portrait .preview-capture::before) {
+			top: 64%;
+			bottom: auto;
+			height: calc(var(--preview-max-h, 520px) + 2px);
+			transform: translateY(-50%);
 		}
 	}
 </style>

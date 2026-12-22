@@ -92,7 +92,7 @@
 </script>
 
 <main
-	class="guide-main container mx-auto flex min-h-0 w-full flex-1 flex-col items-center px-3 py-0.5 sm:px-6 sm:py-1.5 md:py-2 lg:px-8"
+	class="guide-main container mx-auto flex w-full flex-col items-center px-3 py-0.5 sm:px-6 sm:py-1.5 md:py-2 lg:px-8"
 >
 	<!-- Head -->
 	<section class="guide-head flex w-full max-w-5xl shrink-0 flex-col items-center gap-0.5 text-center">
@@ -320,7 +320,7 @@
 	/* Very short or narrow compact viewports: keep the banner concise so steps and preview stay unclipped. */
 	@media (max-height: 480px), (max-width: 479px) and (max-height: 560px), (max-width: 359px) and (max-height: 600px) {
 		.webview-banner {
-			padding: 0.1875rem 0.5rem;
+			padding: 0.125rem 0.5rem;
 			border-radius: 0.5rem;
 		}
 

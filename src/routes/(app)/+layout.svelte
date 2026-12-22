@@ -201,7 +201,7 @@
 	</header>
 
 	{#if isGuidePage}
-		<div class="flex min-h-0 flex-1 flex-col justify-center">
+		<div class="flex min-h-0 flex-1 flex-col">
 			<slot />
 		</div>
 	{:else}
@@ -228,7 +228,9 @@
 				: 'mx-auto max-w-7xl overflow-hidden px-6 py-14 lg:px-8'}
 		>
 			<!-- TODO: Links -->
-			<div class={isGuidePage ? 'flex items-center space-x-4' : 'flex justify-center space-x-10'}>
+			<div
+				class={isGuidePage ? 'guide-footer-icons flex h-5 items-center space-x-4' : 'flex justify-center space-x-10'}
+			>
 				<a
 					class="link link-neutral"
 					href="https://redirect.akbal.dev/twitter"
@@ -313,6 +315,10 @@
 
 	@media (max-height: 359px) {
 		.guide-logo {
+			height: 1rem;
+		}
+
+		.guide-footer-icons {
 			height: 1rem;
 		}
 
