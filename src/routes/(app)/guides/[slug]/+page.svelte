@@ -51,7 +51,7 @@
 	{/if}
 </svelte:head>
 
-<main class="via-base-0 bg-gradient-to-b from-base-100 pb-16 pt-2 sm:pt-6">
+<main class="via-base-0 bg-gradient-to-b from-base-100 pb-16 pt-2 [overflow-wrap:anywhere] sm:pt-6">
 	<article class="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
 		<nav
 			aria-label="Breadcrumb"
@@ -105,7 +105,7 @@
 				>
 					<GuideIcon icon={guide.icon} />
 				</span>
-				<div class="min-w-0">
+				<div class="min-w-0 flex-1">
 					<h1 class="text-2xl font-bold tracking-tight text-gray-900 sm:text-4xl">
 						{guide.title}
 					</h1>
@@ -369,18 +369,18 @@
 				</a>
 			</div>
 
-			<ul class="mt-3 grid gap-2.5 sm:grid-cols-2">
+			<ul class="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 				{#each data.relatedGuides as related (related.slug)}
-					<li>
+					<li class="min-w-0">
 						<a
-							class={`flex min-h-[44px] items-center gap-2.5 rounded-xl border border-gray-200 bg-gray-50/70 px-3.5 py-2 text-sm font-medium text-gray-900 hover:border-sky-300 hover:bg-sky-50/60 ${FOCUS_RING}`}
+							class={`flex min-h-[44px] min-w-0 items-center gap-2.5 rounded-xl border border-gray-200 bg-gray-50/70 px-3.5 py-2 text-sm font-medium text-gray-900 hover:border-sky-300 hover:bg-sky-50/60 ${FOCUS_RING}`}
 							href={`/guides/${related.slug}`}
 						>
 							<GuideIcon
 								className="h-4 w-4 shrink-0 text-sky-900"
 								icon={related.icon}
 							/>
-							<span>{related.cardTitle}</span>
+							<span class="min-w-0">{related.cardTitle}</span>
 						</a>
 					</li>
 				{/each}

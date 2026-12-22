@@ -301,6 +301,15 @@ test('Windows & Mac guide gives accurate Firefox Windows 143+/150+ steps, exact 
 	const desktop = getGuideBySlug('windows-mac-chrome-edge')
 	assert.ok(desktop)
 
+	assert.match(desktop.title, /Firefox.*Windows/i)
+	assert.ok(desktop.title.length <= 65, `Title too long for search results (${desktop.title.length}): ${desktop.title}`)
+	assert.match(desktop.metaDescription, /Firefox on Windows only/i)
+	assert.ok(desktop.metaDescription.length <= 160, `Description too long (${desktop.metaDescription.length})`)
+	assert.match(desktop.cardTitle, /Windows Firefox/i)
+	assert.match(desktop.cardSummary, /Firefox on Windows only/i)
+	assert.match(desktop.shortTitle, /Windows Firefox/i)
+	assert.match(desktop.covers, /Firefox on Windows only/i)
+
 	const firefoxStepGroup = desktop.stepGroups.find((g) => /firefox/i.test(g.label))
 	assert.ok(firefoxStepGroup, 'Expected a Firefox step group for Windows visitors')
 	const stepText = firefoxStepGroup.steps.join(' ')

@@ -32,7 +32,7 @@
 	{@html `<script type="application/ld+json">${structuredData}</script>`}
 </svelte:head>
 
-<main class="via-base-0 bg-gradient-to-b from-base-100 pb-16 pt-2 sm:pt-6">
+<main class="via-base-0 bg-gradient-to-b from-base-100 pb-16 pt-2 [overflow-wrap:anywhere] sm:pt-6">
 	<div class="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
 		<nav
 			aria-label="Breadcrumb"
@@ -95,7 +95,7 @@
 						</p>
 						<a
 							aria-label={`Open guide: ${pointer.guide.shortTitle}`}
-							class={`inline-flex min-h-[44px] shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-sky-900 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-950 ${FOCUS_RING}`}
+							class={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg bg-sky-900 px-4 py-2 text-center text-sm font-semibold text-white hover:bg-sky-950 sm:whitespace-nowrap ${FOCUS_RING}`}
 							href={`/guides/${pointer.guide.slug}`}
 						>
 							Open guide
@@ -126,21 +126,21 @@
 				Device and browser guides
 			</h2>
 
-			<ul class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+			<ul class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				{#each GUIDES as guide (guide.slug)}
-					<li class="flex">
+					<li class="flex min-w-0">
 						<a
-							class={`group flex w-full flex-col justify-between rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-sky-300 hover:shadow ${FOCUS_RING}`}
+							class={`group flex w-full min-w-0 flex-col justify-between rounded-2xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-sky-300 hover:shadow ${FOCUS_RING}`}
 							href={`/guides/${guide.slug}`}
 						>
-							<div>
+							<div class="min-w-0">
 								<div class="flex items-center gap-3">
 									<span
 										class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-900"
 									>
 										<GuideIcon icon={guide.icon} />
 									</span>
-									<h3 class="text-base font-bold text-gray-900 group-hover:text-sky-900">
+									<h3 class="min-w-0 flex-1 text-base font-bold text-gray-900 group-hover:text-sky-900">
 										{guide.cardTitle}
 									</h3>
 								</div>

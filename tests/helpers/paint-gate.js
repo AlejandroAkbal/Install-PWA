@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 
-export const BASE = process.env.BASE_URL ?? 'http://localhost:4173'
+export const BASE = process.env.BASE_URL ?? `http://127.0.0.1:${process.env.PLAYWRIGHT_PORT ?? 4173}`
 export const TINY_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
 
 /**

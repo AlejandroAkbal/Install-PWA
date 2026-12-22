@@ -407,13 +407,14 @@ export const GUIDES = [
 	{
 		slug: 'windows-mac-chrome-edge',
 		icon: 'desktop',
-		shortTitle: 'Windows & Mac (Chrome & Edge)',
-		cardTitle: 'Windows & Mac (Chrome & Edge)',
-		title: 'How to install a website as an app on Windows and Mac (Chrome and Edge)',
+		shortTitle: 'Windows & Mac (Chrome, Edge & Windows Firefox)',
+		cardTitle: 'Windows & Mac (Chrome, Edge & Windows Firefox)',
+		title: 'Install web apps: Chrome & Edge (Windows/Mac), Firefox (Windows)',
 		metaDescription:
-			'Install any website as a desktop app in Google Chrome or Microsoft Edge on Windows and Mac, manage apps at chrome://apps or edge://apps, and uninstall them.',
-		cardSummary: 'Install any site as a desktop app using Chrome or Microsoft Edge on Windows and macOS.',
-		covers: 'Windows and macOS with Google Chrome or Microsoft Edge, plus Firefox on Windows (143+)',
+			'Install any website as a desktop app in Chrome or Edge on Windows and Mac, or in Firefox on Windows only (143+). Includes verification and uninstall steps.',
+		cardSummary:
+			'Install any site as a desktop app in Chrome or Edge on Windows and Mac, or in Firefox on Windows only.',
+		covers: 'Windows and macOS with Google Chrome or Microsoft Edge; Firefox on Windows only (143+)',
 		quickAction: 'Address bar Install / web apps button or browser menu → Install as app',
 		directAnswer:
 			'In Chrome, click the Install icon in the address bar or choose More > Cast, save, and share > Install page as app. In Microsoft Edge, click the App available icon in the address bar or choose Settings and more (…) > More tools > Apps > Install this site as an app. In Firefox on Windows (version 143+, or 150+ from the Microsoft Store), click the web apps button (Add tab to taskbar) in the address bar. Chrome and Edge apps can be managed at chrome://apps or edge://apps.',

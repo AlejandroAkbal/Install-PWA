@@ -234,26 +234,29 @@ test('hub device pointer appears for each device type in browser with CLS < 0.05
 	}
 })
 
-test('hub device pointer stays inside its box across small phones and landscape viewports', async ({ browser }) => {
-	const cases = [
-		{ name: 'iphone', ua: USER_AGENTS.iphone, expectedSlug: 'ios-safari', isMobile: true },
-		{ name: 'androidChrome', ua: USER_AGENTS.androidChrome, expectedSlug: 'android-chrome', isMobile: true },
-		{ name: 'samsungBrowser', ua: USER_AGENTS.samsungBrowser, expectedSlug: 'samsung-browser', isMobile: true },
-		{ name: 'instagramIos', ua: USER_AGENTS.instagramIos, expectedSlug: 'in-app-browsers', isMobile: true },
-		{ name: 'macChrome', ua: USER_AGENTS.macChrome, expectedSlug: 'windows-mac-chrome-edge', isMobile: false },
-		{ name: 'windowsFirefox', ua: USER_AGENTS.windowsFirefox, expectedSlug: 'windows-mac-chrome-edge', isMobile: false }
-	]
-	const viewports = [
-		{ width: 320, height: 568 },
-		{ width: 344, height: 667 },
-		{ width: 375, height: 667 },
-		{ width: 640, height: 375 },
-		{ width: 667, height: 375 },
-		{ width: 700, height: 375 }
-	]
+const POINTER_FIT_CASES = [
+	{ name: 'iphone', ua: USER_AGENTS.iphone, expectedSlug: 'ios-safari', isMobile: true },
+	{ name: 'androidChrome', ua: USER_AGENTS.androidChrome, expectedSlug: 'android-chrome', isMobile: true },
+	{ name: 'samsungBrowser', ua: USER_AGENTS.samsungBrowser, expectedSlug: 'samsung-browser', isMobile: true },
+	{ name: 'instagramIos', ua: USER_AGENTS.instagramIos, expectedSlug: 'in-app-browsers', isMobile: true },
+	{ name: 'macChrome', ua: USER_AGENTS.macChrome, expectedSlug: 'windows-mac-chrome-edge', isMobile: false },
+	{ name: 'windowsFirefox', ua: USER_AGENTS.windowsFirefox, expectedSlug: 'windows-mac-chrome-edge', isMobile: false }
+]
 
-	for (const c of cases) {
-		for (const viewport of viewports) {
+const POINTER_FIT_VIEWPORTS = [
+	{ width: 320, height: 568 },
+	{ width: 344, height: 667 },
+	{ width: 375, height: 667 },
+	{ width: 640, height: 375 },
+	{ width: 667, height: 375 },
+	{ width: 700, height: 375 }
+]
+
+for (const c of POINTER_FIT_CASES) {
+	test(`hub device pointer (${c.name}) stays inside its box across small phones and landscape viewports`, async ({
+		browser
+	}) => {
+		for (const viewport of POINTER_FIT_VIEWPORTS) {
 			const ctx = await browser.newContext({
 				userAgent: c.ua,
 				viewport,
@@ -320,8 +323,8 @@ test('hub device pointer stays inside its box across small phones and landscape 
 
 			await ctx.close()
 		}
-	}
-})
+	})
+}
 
 test('no horizontal overflow at 320px and automated accessibility checks pass on hub and all guides', async ({
 	browser
@@ -464,10 +467,26 @@ test('rendered guides use Samsung Browser everywhere and mention Samsung Interne
 })
 
 test('Windows & Mac guide renders accurate Firefox Windows steps, button names, macOS/Linux status, and Mozilla links', async ({
-	page
+	browser
 }) => {
+	const ctx = await browser.newContext({
+		userAgent: USER_AGENTS.windowsFirefox,
+		viewport: { width: 1280, height: 800 }
+	})
+	const page = await ctx.newPage()
 	await stubExternal(page)
+
+	await page.goto(`${BASE}/guides`)
+	const pointerButton = page.getByTestId('device-pointer').locator('a')
+	await expect(pointerButton).toHaveAttribute('aria-label', /Firefox/i)
+	await expect(pointerButton).toHaveAttribute('aria-label', /Windows Firefox/i)
+	const desktopCard = page.locator('a[href="/guides/windows-mac-chrome-edge"]').nth(1)
+	await expect(desktopCard).toContainText(/Windows Firefox/i)
+	await expect(desktopCard).toContainText(/Firefox on Windows only/i)
+
 	await page.goto(`${BASE}/guides/windows-mac-chrome-edge`)
+	await expect(page).toHaveTitle(/Firefox \(Windows\)/)
+	await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /Firefox on Windows only/i)
 
 	const main = page.locator('main')
 	await expect(main).toContainText('Firefox (Windows 143+)')
@@ -481,4 +500,26 @@ test('Windows & Mac guide renders accurate Firefox Windows steps, button names, 
 	await expect(
 		page.locator('a[href="https://firefox-source-docs.mozilla.org/browser/components/taskbartabs/docs/index.html"]')
 	).toBeVisible()
+	await ctx.close()
+})
+
+test('hub and all guides have no horizontal overflow at 320px with 200% text size', async ({ browser }) => {
+	const ctx = await browser.newContext({
+		userAgent: USER_AGENTS.iphone,
+		viewport: { width: 320, height: 568 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await ctx.newPage()
+	await stubExternal(page)
+
+	for (const path of ['/guides', ...GUIDES.map((g) => `/guides/${g.slug}`)]) {
+		await page.goto(`${BASE}${path}`)
+		if (path === '/guides') await expect(page.getByTestId('device-pointer')).toBeVisible()
+		await page.addStyleTag({ content: 'html { font-size: 200% !important; }' })
+		const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+		expect(scrollWidth, `200% text overflow at 320px on ${path}`).toBeLessThanOrEqual(320)
+	}
+
+	await ctx.close()
 })
