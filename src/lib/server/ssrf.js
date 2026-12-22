@@ -6,20 +6,22 @@ import zlib from 'node:zlib'
 import ipaddr from 'ipaddr.js'
 import { normalizeDomain } from '../domain.js'
 
-export const DEFAULT_TIMEOUT_MS = 3500
+export const DEFAULT_TIMEOUT_MS = 7500
 const MAX_REDIRECTS = 3
+const MAX_CONNECT_ATTEMPTS = 4
+const MAX_CONNECT_TIMEOUT_MS = 2000
 const DEFAULT_MAX_BYTES = 256 * 1024
-
-const USER_AGENT = 'InstallPWA-Inspect/1.0 (+https://www.installpwa.com)'
 const ZLIB_CHUNK_SIZE = 16 * 1024
+
+export const MOBILE_USER_AGENT =
+	'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 (compatible; InstallPWA-Inspect/1.0; +https://www.installpwa.com/)'
+export const BOT_USER_AGENT = 'InstallPWA-Inspect/1.0 (+https://www.installpwa.com/)'
+
 const IPV4_COMPAT_DOTTED = /^::(?=\d+\.\d+\.\d+\.\d+$)/
 const FALLBACK_CONNECT_ERROR_CODES = new Set(['ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ETIMEDOUT'])
 
 export class SsrfError extends Error {
-	/**
-	 * @param {string} code
-	 * @param {string} message
-	 */
+	/** @param {string} code @param {string} message */
 	constructor(code, message) {
 		super(message)
 		this.name = 'SsrfError'
@@ -28,20 +30,14 @@ export class SsrfError extends Error {
 }
 
 class RetryableConnectError extends Error {
-	/**
-	 * @param {SsrfError} ssrfError
-	 */
+	/** @param {SsrfError} ssrfError */
 	constructor(ssrfError) {
 		super(ssrfError.message)
 		this.ssrfError = ssrfError
 	}
 }
 
-/**
- * Extract a Node errno code from an error or AggregateError.
- * @param {unknown} err
- * @returns {string | null}
- */
+/** @param {unknown} err @returns {string | null} */
 function getErrorCode(err) {
 	if (!err || typeof err !== 'object') return null
 	const withCode = /** @type {{ code?: unknown, errors?: unknown[] }} */ (err)
@@ -56,8 +52,7 @@ function getErrorCode(err) {
 }
 
 /**
- * Returns true if the IP address is non-public, reserved, private, or unparseable.
- * Fails closed on any malformed input or scoped address.
+ * Returns true if the IP address is non-public, reserved, private, scoped, or unparseable.
  * @param {string} ip
  * @returns {boolean}
  */
@@ -66,31 +61,24 @@ export function isBlockedIp(ip) {
 	const trimmed = ip.trim()
 	if (!trimmed || trimmed.includes('%')) return true
 
-	const normalized = trimmed.replace(IPV4_COMPAT_DOTTED, '0:0:0:0:0:0:')
-
 	/** @type {import('ipaddr.js').IPv4 | import('ipaddr.js').IPv6} */
 	let parsed
 	try {
-		parsed = ipaddr.parse(normalized)
+		parsed = ipaddr.parse(trimmed.replace(IPV4_COMPAT_DOTTED, '0:0:0:0:0:0:'))
 	} catch {
 		return true
 	}
 
-	if (parsed instanceof ipaddr.IPv4) {
-		return parsed.range() !== 'unicast'
-	}
-
+	if (parsed instanceof ipaddr.IPv4) return parsed.range() !== 'unicast'
 	if (parsed instanceof ipaddr.IPv6) {
-		if (parsed.range() !== 'unicast') return true
 		// Only 2000::/3 is globally routable IPv6 unicast.
-		return (parsed.parts[0] & 0xe000) !== 0x2000
+		return parsed.range() !== 'unicast' || (parsed.parts[0] & 0xe000) !== 0x2000
 	}
-
 	return true
 }
 
 /**
- * Validate a hop URL's scheme, port, credentials, and hostname.
+ * Validate a hop URL's scheme, credentials, port, and hostname.
  * @param {string} rawUrl
  * @returns {{ url: URL, hostname: string }}
  */
@@ -106,7 +94,6 @@ export function validateHopUrl(rawUrl) {
 	if (url.protocol !== 'http:' && url.protocol !== 'https:') {
 		throw new SsrfError('DISALLOWED_PROTOCOL', `Disallowed protocol: ${url.protocol}`)
 	}
-
 	if (url.username || url.password) {
 		throw new SsrfError('INVALID_URL', 'Credentials in URL are not allowed')
 	}
@@ -124,18 +111,14 @@ export function validateHopUrl(rawUrl) {
 		.replace(/\.$/, '')
 		.toLowerCase()
 	if (net.isIP(bareHost) !== 0) {
-		if (isBlockedIp(bareHost)) {
-			throw new SsrfError('BLOCKED_IP', `Blocked IP literal: ${bareHost}`)
-		}
-		throw new SsrfError('DISALLOWED_HOST', 'IP literal hosts are not allowed')
+		throw isBlockedIp(bareHost)
+			? new SsrfError('BLOCKED_IP', `Blocked IP literal: ${bareHost}`)
+			: new SsrfError('DISALLOWED_HOST', 'IP literal hosts are not allowed')
 	}
 
-	const normalizedHost = normalizeDomain(bareHost)
-	if (!normalizedHost) {
-		throw new SsrfError('DISALLOWED_HOST', `Disallowed hostname: ${bareHost}`)
-	}
-
-	return { url, hostname: normalizedHost }
+	const hostname = normalizeDomain(bareHost)
+	if (!hostname) throw new SsrfError('DISALLOWED_HOST', `Disallowed hostname: ${bareHost}`)
+	return { url, hostname }
 }
 
 /**
@@ -145,27 +128,26 @@ export function validateHopUrl(rawUrl) {
  */
 
 /**
- * Resolve DNS once within remainingMs, validate every returned IP, and return all pinned records.
+ * Resolve DNS once within remainingMs and validate every returned IP.
  * @param {string} hostname
  * @param {LookupAllFn} lookup
  * @param {number} remainingMs
  * @returns {Promise<LookupRecord[]>}
  */
 async function resolveAndPin(hostname, lookup, remainingMs) {
-	if (remainingMs <= 0) {
-		throw new SsrfError('TIMEOUT', 'Request timed out before DNS lookup')
-	}
+	if (remainingMs <= 0) throw new SsrfError('TIMEOUT', 'Request timed out before DNS lookup')
 
 	/** @type {ReturnType<typeof setTimeout> | undefined} */
 	let timer
 	/** @type {LookupRecord[]} */
 	let records
 	try {
-		const lookupPromise = Promise.resolve(lookup(hostname, { all: true, verbatim: true }))
-		const timeoutPromise = new Promise((_, reject) => {
+		const timeout = new Promise((_, reject) => {
 			timer = setTimeout(() => reject(new SsrfError('TIMEOUT', 'DNS lookup timed out')), remainingMs)
 		})
-		records = /** @type {LookupRecord[]} */ (await Promise.race([lookupPromise, timeoutPromise]))
+		records = /** @type {LookupRecord[]} */ (
+			await Promise.race([Promise.resolve(lookup(hostname, { all: true, verbatim: true })), timeout])
+		)
 	} catch (err) {
 		if (err instanceof SsrfError) throw err
 		throw new SsrfError('DNS_LOOKUP_FAILED', `DNS lookup failed for ${hostname}`)
@@ -181,7 +163,6 @@ async function resolveAndPin(hostname, lookup, remainingMs) {
 	const validated = []
 	/** @type {Set<string>} */
 	const seen = new Set()
-
 	for (const record of records) {
 		if (!record || typeof record.address !== 'string' || isBlockedIp(record.address)) {
 			throw new SsrfError('BLOCKED_IP', `Resolved to blocked IP address for ${hostname}`)
@@ -192,7 +173,6 @@ async function resolveAndPin(hostname, lookup, remainingMs) {
 		const family = record.family === 4 || record.family === 6 ? record.family : net.isIPv6(address) ? 6 : 4
 		validated.push({ address, family })
 	}
-
 	return validated
 }
 
@@ -201,7 +181,7 @@ async function resolveAndPin(hostname, lookup, remainingMs) {
  * @param {URL} url
  * @param {string} hostname
  * @param {LookupRecord} pinned
- * @param {{ accept: string, maxBytes: number, remainingMs: number, connectTimeoutMs?: number, agent?: http.Agent | false, onChunk?: OnChunkFn }} opts
+ * @param {{ accept: string, userAgent: string, maxBytes: number, remainingMs: number, connectTimeoutMs?: number, agent?: http.Agent | false, onChunk?: OnChunkFn }} opts
  * @returns {Promise<{ status: number, headers: http.IncomingHttpHeaders, body: Buffer }>}
  */
 function requestPinned(url, hostname, pinned, opts) {
@@ -212,15 +192,10 @@ function requestPinned(url, hostname, pinned, opts) {
 		}
 
 		const isHttps = url.protocol === 'https:'
-		const transport = isHttps ? https : http
-
 		/** @type {import('node:net').LookupFunction} */
 		const pinnedLookup = (_host, lookupOpts, cb) => {
-			if (lookupOpts && lookupOpts.all) {
-				cb(null, [{ address: pinned.address, family: pinned.family }])
-				return
-			}
-			cb(null, pinned.address, pinned.family)
+			if (lookupOpts && lookupOpts.all) cb(null, [{ address: pinned.address, family: pinned.family }])
+			else cb(null, pinned.address, pinned.family)
 		}
 
 		/** @type {https.RequestOptions} */
@@ -234,15 +209,12 @@ function requestPinned(url, hostname, pinned, opts) {
 			agent: opts.agent !== undefined ? opts.agent : false,
 			headers: {
 				host: url.host,
-				'user-agent': USER_AGENT,
+				'user-agent': opts.userAgent,
 				accept: opts.accept,
 				'accept-encoding': 'gzip, deflate, br'
 			}
 		}
-
-		if (isHttps) {
-			reqOptions.servername = hostname
-		}
+		if (isHttps) reqOptions.servername = hostname
 
 		let settled = false
 		/** @type {http.IncomingMessage | null} */
@@ -260,9 +232,7 @@ function requestPinned(url, hostname, pinned, opts) {
 		}
 
 		const cleanupStreams = () => {
-			if (activeRes && activeStream && activeStream !== activeRes) {
-				activeRes.unpipe()
-			}
+			if (activeRes && activeStream && activeStream !== activeRes) activeRes.unpipe()
 			if (activeStream && activeStream !== activeRes) activeStream.destroy()
 			if (activeRes) activeRes.destroy()
 			req.destroy()
@@ -278,10 +248,7 @@ function requestPinned(url, hostname, pinned, opts) {
 			reject(err)
 		}
 
-		/**
-		 * @param {{ status: number, headers: http.IncomingHttpHeaders, body: Buffer }} result
-		 * @param {boolean} [closeEarly]
-		 */
+		/** @param {{ status: number, headers: http.IncomingHttpHeaders, body: Buffer }} result @param {boolean} [closeEarly] */
 		const succeed = (result, closeEarly = false) => {
 			if (settled) return
 			settled = true
@@ -291,59 +258,43 @@ function requestPinned(url, hostname, pinned, opts) {
 			resolve(result)
 		}
 
-		const req = transport.request(reqOptions, (res) => {
+		const req = (isHttps ? https : http).request(reqOptions, (res) => {
 			clearConnectTimer()
 			activeRes = res
 			const status = res.statusCode || 0
 
-			if (status >= 300 && status < 400) {
-				succeed({ status, headers: res.headers, body: Buffer.alloc(0) }, true)
-				return
-			}
-
-			if (opts.onChunk && (status < 200 || status >= 400)) {
+			if ((status >= 300 && status < 400) || (opts.onChunk && (status < 200 || status >= 400))) {
 				succeed({ status, headers: res.headers, body: Buffer.alloc(0) }, true)
 				return
 			}
 
 			if (!opts.onChunk) {
-				const contentLength = res.headers['content-length']
-				if (typeof contentLength === 'string') {
-					const parsedLength = Number(contentLength)
-					if (Number.isFinite(parsedLength) && parsedLength > opts.maxBytes) {
-						fail(new SsrfError('RESPONSE_TOO_LARGE', `Response exceeds ${opts.maxBytes} bytes`))
-						return
-					}
+				const parsedLength = Number(res.headers['content-length'])
+				if (
+					typeof res.headers['content-length'] === 'string' &&
+					Number.isFinite(parsedLength) &&
+					parsedLength > opts.maxBytes
+				) {
+					fail(new SsrfError('RESPONSE_TOO_LARGE', `Response exceeds ${opts.maxBytes} bytes`))
+					return
 				}
 			}
 
-			res.on('aborted', () => {
-				fail(new SsrfError('REQUEST_FAILED', 'Upstream response aborted'))
-			})
-
+			res.on('aborted', () => fail(new SsrfError('REQUEST_FAILED', 'Upstream response aborted')))
 			res.on('close', () => {
-				if (!res.complete) {
-					fail(new SsrfError('REQUEST_FAILED', 'Upstream response closed prematurely'))
-				}
+				if (!res.complete) fail(new SsrfError('REQUEST_FAILED', 'Upstream response closed prematurely'))
 			})
-
-			res.on('error', () => {
-				fail(new SsrfError('REQUEST_FAILED', 'Upstream response error'))
-			})
+			res.on('error', () => fail(new SsrfError('REQUEST_FAILED', 'Upstream response error')))
 
 			const encoding = String(res.headers['content-encoding'] || '')
 				.trim()
 				.toLowerCase()
-
 			/** @type {import('node:stream').Readable} */
 			let stream = res
-			if (encoding === 'gzip' || encoding === 'x-gzip') {
+			if (encoding === 'gzip' || encoding === 'x-gzip')
 				stream = res.pipe(zlib.createGunzip({ chunkSize: ZLIB_CHUNK_SIZE }))
-			} else if (encoding === 'deflate') {
-				stream = res.pipe(zlib.createInflate({ chunkSize: ZLIB_CHUNK_SIZE }))
-			} else if (encoding === 'br') {
-				stream = res.pipe(zlib.createBrotliDecompress({ chunkSize: ZLIB_CHUNK_SIZE }))
-			}
+			else if (encoding === 'deflate') stream = res.pipe(zlib.createInflate({ chunkSize: ZLIB_CHUNK_SIZE }))
+			else if (encoding === 'br') stream = res.pipe(zlib.createBrotliDecompress({ chunkSize: ZLIB_CHUNK_SIZE }))
 			activeStream = stream
 
 			if (stream !== res) {
@@ -351,9 +302,8 @@ function requestPinned(url, hostname, pinned, opts) {
 				res.on('data', (chunk) => {
 					if (settled) return
 					rawBytes += chunk.length
-					if (rawBytes > opts.maxBytes) {
+					if (rawBytes > opts.maxBytes)
 						fail(new SsrfError('RESPONSE_TOO_LARGE', `Response exceeds ${opts.maxBytes} bytes`))
-					}
 				})
 			}
 
@@ -370,20 +320,18 @@ function requestPinned(url, hostname, pinned, opts) {
 					const exceeded = decodedBytes > opts.maxBytes
 					const slice = exceeded ? buf.subarray(0, Math.max(0, opts.maxBytes - prevDecoded)) : buf
 					try {
-						if (slice.length > 0) {
-							const keepReading = opts.onChunk(slice, { status, headers: res.headers, finalUrl: url.href })
-							if (keepReading === false) {
-								succeed({ status, headers: res.headers, body: Buffer.alloc(0) }, true)
-								return
-							}
+						if (
+							slice.length > 0 &&
+							opts.onChunk(slice, { status, headers: res.headers, finalUrl: url.href }) === false
+						) {
+							succeed({ status, headers: res.headers, body: Buffer.alloc(0) }, true)
+							return
 						}
 					} catch {
 						fail(new SsrfError('REQUEST_FAILED', 'Failed to process upstream response'))
 						return
 					}
-					if (exceeded) {
-						fail(new SsrfError('RESPONSE_TOO_LARGE', `Decoded response exceeds ${opts.maxBytes} bytes`))
-					}
+					if (exceeded) fail(new SsrfError('RESPONSE_TOO_LARGE', `Decoded response exceeds ${opts.maxBytes} bytes`))
 					return
 				}
 				if (decodedBytes > opts.maxBytes) {
@@ -393,40 +341,32 @@ function requestPinned(url, hostname, pinned, opts) {
 				chunks.push(buf)
 			})
 
-			stream.on('error', () => {
-				fail(new SsrfError('REQUEST_FAILED', 'Failed to read upstream response'))
-			})
-
-			stream.on('end', () => {
+			stream.on('error', () => fail(new SsrfError('REQUEST_FAILED', 'Failed to read upstream response')))
+			stream.on('end', () =>
 				succeed({ status, headers: res.headers, body: opts.onChunk ? Buffer.alloc(0) : Buffer.concat(chunks) })
-			})
+			)
 		})
 
-		const timer = setTimeout(() => {
-			fail(new SsrfError('TIMEOUT', 'Upstream request timed out'))
-		}, opts.remainingMs)
+		const timer = setTimeout(() => fail(new SsrfError('TIMEOUT', 'Upstream request timed out')), opts.remainingMs)
 
 		if (opts.connectTimeoutMs !== undefined && opts.connectTimeoutMs < opts.remainingMs) {
 			connectTimer = setTimeout(() => {
-				if (!activeRes) {
-					fail(new RetryableConnectError(new SsrfError('TIMEOUT', 'Upstream connection timed out')))
-				}
+				if (!activeRes) fail(new RetryableConnectError(new SsrfError('TIMEOUT', 'Upstream connection timed out')))
 			}, opts.connectTimeoutMs)
-
 			req.on('socket', (socket) => {
-				if (!socket.connecting) {
-					clearConnectTimer()
-				} else {
-					socket.once('connect', clearConnectTimer)
-				}
+				if (!socket.connecting) clearConnectTimer()
+				else socket.once('connect', clearConnectTimer)
 			})
 		}
 
 		req.on('error', (err) => {
 			const code = getErrorCode(err)
 			if (!activeRes && code && FALLBACK_CONNECT_ERROR_CODES.has(code)) {
-				const ssrfCode = code === 'ETIMEDOUT' ? 'TIMEOUT' : 'REQUEST_FAILED'
-				fail(new RetryableConnectError(new SsrfError(ssrfCode, 'Upstream connection failed')))
+				fail(
+					new RetryableConnectError(
+						new SsrfError(code === 'ETIMEDOUT' ? 'TIMEOUT' : 'REQUEST_FAILED', 'Upstream connection failed')
+					)
+				)
 				return
 			}
 			fail(new SsrfError('REQUEST_FAILED', 'Upstream connection failed'))
@@ -436,30 +376,44 @@ function requestPinned(url, hostname, pinned, opts) {
 	})
 }
 
+/** @param {LookupRecord[]} records @returns {LookupRecord[]} */
+function selectConnectCandidates(records) {
+	if (records.length <= MAX_CONNECT_ATTEMPTS) return records
+	const selected = records.slice(0, MAX_CONNECT_ATTEMPTS)
+	const firstFamily = selected[0].family
+	if (!selected.some((r) => r.family !== firstFamily)) {
+		const alt = records.find((r) => r.family !== firstFamily)
+		if (alt) selected[selected.length - 1] = alt
+	}
+	return selected
+}
+
 /**
- * Try each validated DNS record in order on connection-level failures within deadline.
+ * Try up to MAX_CONNECT_ATTEMPTS validated DNS records in order on connection-level failures within deadline.
  * @param {URL} url
  * @param {string} hostname
  * @param {LookupRecord[]} pinnedRecords
- * @param {{ accept: string, maxBytes: number, deadline: number, agent?: http.Agent | false, onChunk?: OnChunkFn }} opts
- * @returns {Promise<{ status: number, headers: http.IncomingHttpHeaders, body: Buffer }>}
+ * @param {{ accept: string, userAgent: string, maxBytes: number, deadline: number, agent?: http.Agent | false, onChunk?: OnChunkFn }} opts
  */
 async function requestWithFallback(url, hostname, pinnedRecords, opts) {
+	const candidates = selectConnectCandidates(pinnedRecords)
 	/** @type {SsrfError | null} */
 	let lastError = null
 
-	for (let i = 0; i < pinnedRecords.length; i++) {
+	for (let i = 0; i < candidates.length; i++) {
 		const remainingMs = opts.deadline - Date.now()
-		if (remainingMs <= 0) {
-			throw new SsrfError('TIMEOUT', 'Upstream request timed out')
-		}
+		if (remainingMs <= 0) throw new SsrfError('TIMEOUT', 'Upstream request timed out')
 
-		const remainingCount = pinnedRecords.length - i
-		const connectTimeoutMs = remainingCount > 1 ? Math.max(1, Math.floor(remainingMs / remainingCount)) : undefined
+		const remainingCount = candidates.length - i
+		const connectTimeoutMs =
+			remainingCount > 1
+				? Math.max(1, Math.min(MAX_CONNECT_TIMEOUT_MS, Math.floor(remainingMs / remainingCount)))
+				: undefined
 
 		try {
-			return await requestPinned(url, hostname, pinnedRecords[i], {
+			return await requestPinned(url, hostname, candidates[i], {
 				accept: opts.accept,
+				userAgent: opts.userAgent,
 				maxBytes: opts.maxBytes,
 				remainingMs,
 				connectTimeoutMs,
@@ -479,20 +433,13 @@ async function requestWithFallback(url, hostname, pinnedRecords, opts) {
 }
 
 /**
- * Default Node DNS lookup returning all records verbatim.
- * @type {LookupAllFn}
- */
-function defaultLookup(hostname, options) {
-	return dns.lookup(hostname, options)
-}
-
-/**
  * SSRF-safe GET with DNS pinning, per-hop redirect validation, size cap, and total timeout.
  * @param {string} rawUrl
  * @param {{
  *   maxBytes?: number,
  *   timeoutMs?: number,
  *   accept?: string,
+ *   userAgent?: string,
  *   lookup?: LookupAllFn,
  *   agent?: http.Agent | false,
  *   onChunk?: OnChunkFn
@@ -500,10 +447,11 @@ function defaultLookup(hostname, options) {
  * @returns {Promise<{ status: number, headers: http.IncomingHttpHeaders, body: Buffer, finalUrl: string }>}
  */
 export async function safeFetch(rawUrl, options = {}) {
-	const maxBytes = options.maxBytes !== undefined ? options.maxBytes : DEFAULT_MAX_BYTES
-	const timeoutMs = options.timeoutMs !== undefined ? options.timeoutMs : DEFAULT_TIMEOUT_MS
+	const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES
+	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
 	const accept = options.accept || '*/*'
-	const lookup = options.lookup || defaultLookup
+	const userAgent = options.userAgent || MOBILE_USER_AGENT
+	const lookup = options.lookup || ((host, opts) => dns.lookup(host, opts))
 	const deadline = Date.now() + timeoutMs
 
 	/** @type {Set<string>} */
@@ -512,15 +460,13 @@ export async function safeFetch(rawUrl, options = {}) {
 
 	for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
 		const { url, hostname } = validateHopUrl(currentUrl)
-
-		if (visited.has(url.href)) {
-			throw new SsrfError('REDIRECT_LOOP', 'Redirect loop detected')
-		}
+		if (visited.has(url.href)) throw new SsrfError('REDIRECT_LOOP', 'Redirect loop detected')
 		visited.add(url.href)
 
 		const pinnedRecords = await resolveAndPin(hostname, lookup, deadline - Date.now())
 		const res = await requestWithFallback(url, hostname, pinnedRecords, {
 			accept,
+			userAgent,
 			maxBytes,
 			deadline,
 			agent: options.agent,
@@ -528,14 +474,9 @@ export async function safeFetch(rawUrl, options = {}) {
 		})
 
 		if (res.status >= 300 && res.status < 400) {
-			const rawLocation = res.headers.location
-			const location = Array.isArray(rawLocation) ? rawLocation[0] : rawLocation
-			if (!location) {
-				return { status: res.status, headers: res.headers, body: res.body, finalUrl: url.href }
-			}
-			if (hop === MAX_REDIRECTS) {
-				throw new SsrfError('TOO_MANY_REDIRECTS', `Exceeded ${MAX_REDIRECTS} redirects`)
-			}
+			const location = Array.isArray(res.headers.location) ? res.headers.location[0] : res.headers.location
+			if (!location) return { status: res.status, headers: res.headers, body: res.body, finalUrl: url.href }
+			if (hop === MAX_REDIRECTS) throw new SsrfError('TOO_MANY_REDIRECTS', `Exceeded ${MAX_REDIRECTS} redirects`)
 			try {
 				currentUrl = new URL(location, url).href
 			} catch {

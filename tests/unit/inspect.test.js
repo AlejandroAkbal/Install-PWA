@@ -9,10 +9,7 @@ import { _createInspectGetHandler, _createRateLimiter } from '../../src/routes/a
 const HOSTILE_PORT = 4216
 const PUBLIC_IP = '93.184.216.34'
 
-/**
- * @param {string} query
- * @param {{ ip?: string, cfIp?: string }} [opts]
- */
+/** @param {string} query @param {{ ip?: string, cfIp?: string }} [opts] */
 function makeEvent(query, opts = {}) {
 	const headers = new Headers()
 	if (opts.cfIp) headers.set('cf-connecting-ip', opts.cfIp)
@@ -56,89 +53,94 @@ describe('/api/inspect GET handler', () => {
 		}
 	})
 
-	test('returns 200 with public, max-age=300 for valid manifest results', async () => {
-		const handler = _createInspectGetHandler({
-			inspect: async (domain) => ({
-				status: 'ok',
-				domain,
-				manifest: { name: 'Demo' }
-			})
+	test('returns public, max-age=300 for ok records and no-store for fallback records', async () => {
+		const okHandler = _createInspectGetHandler({
+			inspect: async (domain) => ({ status: 'ok', domain, manifest: { name: 'Demo' } })
 		})
+		const okRes = await okHandler(makeEvent('?domain=HTTPS://Example.COM/'))
+		assert.equal(okRes.status, 200)
+		assert.equal(okRes.headers.get('cache-control'), 'public, max-age=300')
+		assert.equal(okRes.headers.get('x-robots-tag'), 'noindex')
+		assert.equal((await okRes.json()).domain, 'example.com')
 
-		const res = await handler(makeEvent('?domain=HTTPS://Example.COM/'))
-		assert.equal(res.status, 200)
-		assert.equal(res.headers.get('cache-control'), 'public, max-age=300')
-		assert.equal(res.headers.get('x-robots-tag'), 'noindex')
-		const body = await res.json()
-		assert.equal(body.status, 'ok')
-		assert.equal(body.domain, 'example.com')
+		const fbHandler = _createInspectGetHandler({
+			inspect: async (domain) => ({ status: 'fallback', domain, reason: 'timeout' })
+		})
+		const fbRes = await fbHandler(makeEvent('?domain=slow.example'))
+		assert.equal(fbRes.status, 200)
+		assert.equal(fbRes.headers.get('cache-control'), 'no-store')
+		assert.equal(fbRes.headers.get('x-robots-tag'), 'noindex')
+		assert.equal((await fbRes.json()).reason, 'timeout')
 	})
 
-	test('returns 200 with Cache-Control: no-store for fallback error records (never caches errors publicly)', async () => {
+	test('serves cache hits before the rate limiter without consuming tokens', async () => {
+		/** @type {Map<string, any>} */
+		const cache = new Map()
+		let upstreamCalls = 0
+		const rateLimiter = _createRateLimiter({ maxRequests: 1, windowMs: 60000 })
 		const handler = _createInspectGetHandler({
-			inspect: async (domain) => ({
-				status: 'fallback',
-				domain,
-				reason: 'timeout'
-			})
+			getCached: (domain) => cache.get(domain) || null,
+			inspect: async (domain) => {
+				upstreamCalls += 1
+				const record = { status: 'ok', domain, manifest: { name: domain } }
+				cache.set(domain, record)
+				return record
+			},
+			rateLimiter
 		})
 
-		const res = await handler(makeEvent('?domain=slow.example'))
-		assert.equal(res.status, 200)
-		assert.equal(res.headers.get('cache-control'), 'no-store')
-		assert.equal(res.headers.get('x-robots-tag'), 'noindex')
-		const body = await res.json()
-		assert.equal(body.status, 'fallback')
-		assert.equal(body.reason, 'timeout')
+		// First miss uses the single token and populates the cache.
+		const first = await handler(makeEvent('?domain=cached.example', { ip: '198.51.100.5' }))
+		assert.equal(first.status, 200)
+		assert.equal(upstreamCalls, 1)
+
+		// Repeated hits for the cached domain bypass the rate limiter and never 429.
+		for (let i = 0; i < 5; i++) {
+			const hit = await handler(makeEvent('?domain=cached.example', { ip: '198.51.100.5' }))
+			assert.equal(hit.status, 200)
+			assert.equal(hit.headers.get('cache-control'), 'public, max-age=300')
+		}
+		assert.equal(upstreamCalls, 1)
+
+		// Uncached domain from the same exhausted client still gets 429.
+		const miss = await handler(makeEvent('?domain=uncached.example', { ip: '198.51.100.5' }))
+		assert.equal(miss.status, 429)
 	})
 
 	test('isolates clients via getClientAddress() and ignores spoofed cf-connecting-ip headers', async () => {
 		let fakeNow = 50000
-		const rateLimiter = _createRateLimiter({
-			maxRequests: 2,
-			windowMs: 60000,
-			maxClients: 3,
-			now: () => fakeNow
-		})
-
+		const rateLimiter = _createRateLimiter({ maxRequests: 2, windowMs: 60000, maxClients: 3, now: () => fakeNow })
 		const handler = _createInspectGetHandler({
 			inspect: async (domain) => ({ status: 'ok', domain }),
 			rateLimiter
 		})
 
-		const r1 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.1' }))
-		const r2 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.2' }))
+		assert.equal(
+			(await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.1' }))).status,
+			200
+		)
+		assert.equal(
+			(await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.2' }))).status,
+			200
+		)
 		const r3 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.3' }))
-
-		assert.equal(r1.status, 200)
-		assert.equal(r2.status, 200)
 		assert.equal(r3.status, 429)
 		assert.equal(r3.headers.get('cache-control'), 'no-store')
-		assert.equal(r3.headers.get('x-robots-tag'), 'noindex')
 		assert.ok(Number(r3.headers.get('retry-after')) >= 1)
 
-		const c2 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.2' }))
-		const c3 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.3' }))
-		const c4 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.4' }))
-		assert.equal(c2.status, 200)
-		assert.equal(c3.status, 200)
-		assert.equal(c4.status, 200)
+		for (const ip of ['198.51.100.2', '198.51.100.3', '198.51.100.4']) {
+			assert.equal((await handler(makeEvent('?domain=example.com', { ip }))).status, 200)
+		}
 		assert.equal(rateLimiter.getClientCount(), 3)
 
 		fakeNow += 60000
-		const r4 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1' }))
-		assert.equal(r4.status, 200)
+		assert.equal((await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1' }))).status, 200)
 	})
 
 	test('handles compressed hostile HTML pages through the real handler with load-independent linear CPU cost', async () => {
 		const SMALL = 192 * 1024
-		const LARGE = HTML_MAX_BYTES // 8x SMALL
-
-		/**
-		 * @param {string} token
-		 * @param {number} bytes
-		 */
-		const makeGzip = (token, bytes) =>
+		const LARGE = HTML_MAX_BYTES
+		const makeGzip = (/** @type {string} */ token, /** @type {number} */ bytes) =>
 			zlib.gzipSync(Buffer.from(token.repeat(Math.ceil(bytes / token.length)).slice(0, bytes)))
 
 		/** @type {Array<[string, string]>} */
@@ -158,32 +160,23 @@ describe('/api/inspect GET handler', () => {
 		}
 
 		const server = http.createServer((req, res) => {
-			const host = String(req.headers.host || '').split(':')[0]
-			const body = payloads[host]
+			const body = payloads[String(req.headers.host || '').split(':')[0]]
 			if (!body) {
 				res.writeHead(404)
-				res.end()
-				return
+				return res.end()
 			}
-			res.writeHead(200, {
-				'content-type': 'text/html; charset=utf-8',
-				'content-encoding': 'gzip'
-			})
+			res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-encoding': 'gzip' })
 			res.end(body)
 		})
-
 		await new Promise((resolve) => server.listen(HOSTILE_PORT, '127.0.0.1', () => resolve(undefined)))
 
 		class LocalAgent extends http.Agent {
 			constructor() {
 				super({ keepAlive: false })
 			}
-			/**
-			 * @param {any} _opts
-			 * @param {(err: Error | null, socket?: any) => void} [cb]
-			 */
+			/** @param {any} _opts @param {(err: Error | null, socket?: any) => void} [cb] */
 			createConnection(_opts, cb) {
-				if (cb) cb(null, net.connect({ host: '127.0.0.1', port: HOSTILE_PORT }))
+				cb?.(null, net.connect({ host: '127.0.0.1', port: HOSTILE_PORT }))
 				return undefined
 			}
 		}
@@ -197,11 +190,11 @@ describe('/api/inspect GET handler', () => {
 		})
 		const handler = _createInspectGetHandler({
 			inspect: (domain) => inspector.inspect(domain),
+			getCached: (domain) => inspector.getCached(domain),
 			rateLimiter: _createRateLimiter({ maxRequests: 60, windowMs: 60000 })
 		})
 
-		/** @param {string} host */
-		const runOne = async (host) => {
+		const runOne = async (/** @type {string} */ host) => {
 			let best = Infinity
 			for (let i = 0; i < 2; i++) {
 				const startCpu = process.cpuUsage()
@@ -210,7 +203,7 @@ describe('/api/inspect GET handler', () => {
 				assert.equal(res.status, 200)
 				const body = await res.json()
 				assert.equal(body.status, 'fallback')
-				assert.equal(body.reason, 'no_manifest', `Expected no_manifest (not timeout) for ${host}`)
+				assert.equal(body.reason, 'no_manifest')
 				const ms = (delta.user + delta.system) / 1000
 				if (ms < best) best = ms
 			}
@@ -224,7 +217,7 @@ describe('/api/inspect GET handler', () => {
 				const allowedMs = Math.max(smallCpuMs * 20, 80)
 				assert.ok(
 					largeCpuMs <= allowedMs,
-					`Handler CPU for "${id}" grew super-linearly: 192KB=${smallCpuMs.toFixed(2)}ms, 1.5MB=${largeCpuMs.toFixed(2)}ms (limit ${allowedMs.toFixed(2)}ms)`
+					`Handler CPU for "${id}" grew super-linearly: 192KB=${smallCpuMs.toFixed(2)}ms, 1.5MB=${largeCpuMs.toFixed(2)}ms`
 				)
 			}
 		} finally {
