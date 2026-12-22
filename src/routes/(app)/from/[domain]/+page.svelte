@@ -73,17 +73,22 @@
 
 <main
 	class="guide-main container mx-auto flex min-h-0 w-full flex-1 flex-col items-center px-3 py-0.5 sm:px-6 sm:py-1.5 md:py-2 lg:px-8"
+	class:has-webview={device.isWebView}
 >
 	{#if device.isWebView}
 		<div
-			class="alert alert-warning mb-1.5 flex w-full max-w-5xl flex-row items-center justify-between gap-2 py-1.5 text-left"
+			class="webview-banner alert alert-warning mb-1 flex w-full max-w-5xl flex-row items-center justify-between gap-2 px-3 py-1.5 text-left"
 			role="status"
 		>
 			<div class="min-w-0">
-				<p class="text-[13px] font-semibold leading-snug sm:text-sm">
-					Open this page in your browser to install {domain}
+				<p class="webview-banner-title text-[13px] font-semibold leading-snug sm:text-sm">
+					Open this page in your browser to install
+					<output
+						class="inline-block max-w-full truncate align-bottom"
+						title={domain}>{domain}</output
+					>
 				</p>
-				<p class="text-xs leading-snug sm:text-sm">
+				<p class="webview-banner-body text-xs leading-snug sm:text-sm">
 					You are in an in-app browser. Open the link in Safari or Chrome, or copy it and paste it there.
 					{#if bannerFeedback}
 						<span class="font-medium">{bannerFeedback}</span>
@@ -140,7 +145,7 @@
 		class="guide-footer mt-1 flex w-full max-w-5xl shrink-0 flex-col items-center gap-0.5 border-t border-base-200 pt-1 md:mt-3 md:pt-2.5"
 	>
 		<div class="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 md:gap-x-3">
-			<h2 class="sr-only text-xs font-semibold min-[340px]:not-sr-only md:text-base">Found this useful?</h2>
+			<h2 class="sr-only text-xs font-semibold min-[360px]:not-sr-only md:text-base">Found this useful?</h2>
 
 			<div class="flex gap-1.5 md:gap-2">
 				<!-- Copy button -->
@@ -208,6 +213,36 @@
 </main>
 
 <style>
+	/* In-app WebView banner occupies vertical chrome: keep it compact below 720px height. */
+	@media (max-height: 720px) {
+		.has-webview .webview-banner {
+			margin-bottom: 0.25rem;
+			padding: 0.25rem 0.625rem;
+			gap: 0.375rem;
+		}
+
+		.has-webview .webview-banner-title,
+		.has-webview .webview-banner-body {
+			font-size: 0.75rem;
+			line-height: 1.2;
+		}
+
+		.has-webview .guide-footer {
+			margin-top: 0.25rem;
+			padding-top: 0.25rem;
+		}
+
+		.has-webview .guide-footer-feedback {
+			min-height: 0;
+		}
+	}
+
+	@media (min-height: 660px) and (max-height: 720px) {
+		.has-webview :global(.guide-list > li + li) {
+			margin-top: 0.5rem;
+		}
+	}
+
 	/* Short viewports: trade outer padding and chrome height for content fit without overlap. */
 	@media (max-height: 480px) {
 		.guide-main {
@@ -259,6 +294,73 @@
 			overflow: hidden;
 			text-overflow: ellipsis;
 			white-space: nowrap;
+		}
+	}
+
+	/* Very short in-app WebView viewports: inline banner text and 12px steps so nothing overflows. */
+	@media (max-height: 400px) {
+		.has-webview .webview-banner {
+			margin-bottom: 0.125rem;
+			padding: 0.125rem 0.5rem;
+			border-radius: 0.5rem;
+			font-size: 0.75rem;
+			line-height: 1.15;
+		}
+
+		.has-webview .webview-banner button {
+			height: 1.5rem;
+			padding-left: 0.375rem;
+			padding-right: 0.375rem;
+		}
+
+		.has-webview .webview-banner-title,
+		.has-webview .webview-banner-body {
+			display: inline;
+			font-size: 0.75rem;
+			line-height: 1.15;
+		}
+
+		.has-webview .webview-banner-title {
+			margin-right: 0.25rem;
+		}
+
+		.has-webview .webview-banner-title output {
+			max-width: 14ch;
+		}
+
+		.has-webview .guide-head {
+			gap: 0;
+		}
+
+		.has-webview .guide-head h1 {
+			font-size: 0.875rem;
+			line-height: 1.125rem;
+		}
+
+		.has-webview :global(.guide-tabgroup) {
+			margin-top: 0;
+			gap: 0.125rem;
+		}
+
+		.has-webview :global(.tab) {
+			height: 1.375rem;
+		}
+
+		.has-webview :global(.guide-list),
+		.has-webview :global(.guide-list h3),
+		.has-webview :global(.guide-list button) {
+			font-size: 0.75rem;
+			line-height: 1.15;
+		}
+
+		.has-webview :global(.guide-list kbd) {
+			height: 1.125rem;
+			min-height: 0;
+			font-size: 0.75rem;
+		}
+
+		.has-webview :global(.domain-code) {
+			max-width: 14ch;
 		}
 	}
 

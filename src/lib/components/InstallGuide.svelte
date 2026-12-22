@@ -1,4 +1,6 @@
 <script>
+	import { onMount } from 'svelte'
+	import { browser } from '$app/environment'
 	import { Tab, TabGroup, TabList } from '@rgossiaux/svelte-headlessui'
 	import DevicePreview from '$lib/components/DevicePreview.svelte'
 	import { previewDevices } from '$lib/device.js'
@@ -20,6 +22,13 @@
 	 * 2 - Desktop
 	 */
 	let selectedTab = device.tab
+	// SSR defaults to Android (tab 0). When a non-Android client hydrates, mount a fresh
+	// steps section onMount (matching DevicePreview) instead of shrinking the SSR node in place.
+	let stepsReady = !browser || device.tab === 0
+
+	onMount(() => {
+		if (!stepsReady) stepsReady = true
+	})
 
 	const devices = previewDevices(domainUrl)
 
@@ -28,16 +37,14 @@
 	$: isEmbed = mode === 'embed'
 	$: stepOffset = isEmbed ? 0 : 1
 	$: stepHeadingClass = isEmbed
-		? 'whitespace-nowrap text-[13px] font-semibold sm:text-sm'
+		? 'whitespace-nowrap text-[13px] font-semibold'
 		: 'whitespace-nowrap text-[13px] font-semibold leading-5 md:text-base'
 
 	/**
 	 * @param {{ selected: boolean }} state
 	 */
 	function tabClass({ selected }) {
-		return selected
-			? 'tab tab-active h-7 min-h-0 px-2.5 text-xs sm:h-8 sm:px-3 sm:text-sm'
-			: 'tab h-7 min-h-0 px-2.5 text-xs sm:h-8 sm:px-3 sm:text-sm'
+		return selected ? 'tab tab-active h-7 min-h-0 px-2.5 text-xs' : 'tab h-7 min-h-0 px-2.5 text-xs'
 	}
 </script>
 
@@ -48,12 +55,12 @@
 >
 	<TabGroup
 		class={isEmbed
-			? 'embed-tabgroup mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1 sm:mt-2 sm:gap-2.5'
+			? 'embed-tabgroup mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1'
 			: 'guide-tabgroup mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1 md:mt-2 md:gap-3'}
 		defaultIndex={selectedTab}
 		on:change={(e) => (selectedTab = e.detail)}
 	>
-		<TabList class="tabs-boxed tabs max-w-fit shrink-0 p-0 sm:p-0.5 md:p-1">
+		<TabList class="tabs-boxed tabs max-w-fit shrink-0 p-0">
 			{#each TAB_LABELS as label}
 				<Tab class={tabClass}>{label}</Tab>
 			{/each}
@@ -74,120 +81,122 @@
 				{domain}
 			/>
 
-			<section
-				aria-label="Installation steps"
-				class="steps-pane min-w-0"
-				class:guide-steps={!isEmbed}
-				class:embed-steps={isEmbed}
-			>
-				<ol
-					class={isEmbed
-						? 'guide-list space-y-1 text-[13px] leading-[1.3] sm:space-y-2.5 sm:text-sm sm:leading-snug'
-						: 'guide-list space-y-1 text-sm leading-[1.3] md:space-y-4 md:text-base md:leading-snug'}
+			{#if stepsReady}
+				<section
+					aria-label="Installation steps"
+					class="steps-pane min-w-0"
+					class:guide-steps={!isEmbed}
+					class:embed-steps={isEmbed}
 				>
-					{#if !isEmbed}
+					<ol
+						class={isEmbed
+							? 'guide-list space-y-1 text-[13px] leading-[1.3]'
+							: 'guide-list space-y-1 text-sm leading-[1.3] md:space-y-4 md:text-base md:leading-snug'}
+					>
+						{#if !isEmbed}
+							<li class="step-row">
+								<h3 class={stepHeadingClass}>Step 1</h3>
+
+								<div>
+									{#if selectedTab === 0}
+										Connect to a WiFi network and
+									{/if}
+
+									<a
+										class="link link-info whitespace-nowrap"
+										href={domainUrl}
+										rel="noopener noreferrer"
+										target="_blank"
+									>
+										Open the website
+									</a>
+
+									{#if selectedTab === 0}
+										in Google Chrome
+									{:else if selectedTab === 2 && isMacSafari}
+										in Safari
+									{:else if selectedTab === 2}
+										in Chrome, Edge, or Brave
+									{/if}
+								</div>
+							</li>
+						{/if}
+
 						<li class="step-row">
-							<h3 class={stepHeadingClass}>Step 1</h3>
+							<h3 class={stepHeadingClass}>
+								Step {1 + stepOffset}
+							</h3>
 
 							<div>
 								{#if selectedTab === 0}
-									Connect to a WiFi network and
-								{/if}
-
-								<a
-									class="link link-info whitespace-nowrap"
-									href={domainUrl}
-									rel="noopener noreferrer"
-									target="_blank"
-								>
-									Open the website
-								</a>
-
-								{#if selectedTab === 0}
-									in Google Chrome
-								{:else if selectedTab === 2 && isMacSafari}
-									in Safari
-								{:else if selectedTab === 2}
-									in Chrome, Edge, or Brave
+									Click the <kbd class="kbd kbd-sm">More</kbd> button
+								{:else if selectedTab === 1}
+									Click the <kbd class="kbd kbd-sm">Share</kbd> button
+								{:else if isMacSafari}
+									Click the <kbd class="kbd kbd-sm">Share</kbd> button in the toolbar
+								{:else}
+									Find the <kbd class="kbd kbd-sm">Install</kbd> button
 								{/if}
 							</div>
 						</li>
-					{/if}
 
-					<li class="step-row">
-						<h3 class={stepHeadingClass}>
-							Step {1 + stepOffset}
-						</h3>
+						<li class="step-row">
+							<h3 class={stepHeadingClass}>
+								Step {2 + stepOffset}
+							</h3>
 
-						<div>
-							{#if selectedTab === 0}
-								Click the <kbd class="kbd kbd-sm">More</kbd> button
-							{:else if selectedTab === 1}
-								Click the <kbd class="kbd kbd-sm">Share</kbd> button
-							{:else if isMacSafari}
-								Click the <kbd class="kbd kbd-sm">Share</kbd> button in the toolbar
-							{:else}
-								Find the <kbd class="kbd kbd-sm">Install</kbd> button
-							{/if}
-						</div>
-					</li>
+							<div>
+								{#if selectedTab === 0}
+									Click <kbd class="kbd kbd-sm">Install App</kbd>
 
-					<li class="step-row">
-						<h3 class={stepHeadingClass}>
-							Step {2 + stepOffset}
-						</h3>
-
-						<div>
-							{#if selectedTab === 0}
-								Click <kbd class="kbd kbd-sm">Install App</kbd>
-
-								<div
-									class="hint-tooltip tooltip tooltip-top tooltip-primary mt-0.5 block w-fit text-left"
-									data-tip="Try again later! Or just continue, it will still work"
-								>
-									<button
-										class={isEmbed
-											? 'link-hover link text-left text-[13px] font-normal text-base-content/75 sm:text-sm'
-											: 'link-hover link text-left text-sm font-normal text-base-content/75'}
-										type="button"
+									<div
+										class="hint-tooltip tooltip tooltip-top tooltip-primary mt-0.5 block w-fit text-left"
+										data-tip="Try again later! Or just continue, it will still work"
 									>
-										Only see "Add to Home Screen"?
-									</button>
-								</div>
-							{:else if selectedTab === 1}
-								Click <kbd class="kbd kbd-sm">Add to Home Screen</kbd>
-							{:else if isMacSafari}
-								Choose <kbd class="kbd kbd-sm">Add to Dock</kbd>
-							{:else}
-								Click <kbd class="kbd kbd-sm">Install</kbd>
-							{/if}
-						</div>
-					</li>
+										<button
+											class={isEmbed
+												? 'link-hover link text-left text-[13px] font-normal text-base-content/75'
+												: 'link-hover link text-left text-sm font-normal text-base-content/75'}
+											type="button"
+										>
+											Only see "Add to Home Screen"?
+										</button>
+									</div>
+								{:else if selectedTab === 1}
+									Click <kbd class="kbd kbd-sm">Add to Home Screen</kbd>
+								{:else if isMacSafari}
+									Choose <kbd class="kbd kbd-sm">Add to Dock</kbd>
+								{:else}
+									Click <kbd class="kbd kbd-sm">Install</kbd>
+								{/if}
+							</div>
+						</li>
 
-					<li class="step-row">
-						<h3 class={stepHeadingClass}>Done! ✨</h3>
+						<li class="step-row">
+							<h3 class={stepHeadingClass}>Done! ✨</h3>
 
-						<div>
-							{#if selectedTab === 0 || selectedTab === 1}
-								Open the <code
-									class="domain-code"
-									title={domain}>{domain}</code
-								> app from your Home Screen
-							{:else if isMacSafari}
-								Open the <code
-									class="domain-code"
-									title={domain}>{domain}</code
-								> app from Launchpad or your Applications folder
-							{:else}
-								Open the <code
-									class="domain-code"
-									title={domain}>{domain}</code
-								> app from your Desktop
-							{/if}
-						</div>
-					</li>
-				</ol>
-			</section>
+							<div>
+								{#if selectedTab === 0 || selectedTab === 1}
+									Open the <code
+										class="domain-code"
+										title={domain}>{domain}</code
+									> app from your Home Screen
+								{:else if isMacSafari}
+									Open the <code
+										class="domain-code"
+										title={domain}>{domain}</code
+									> app from Launchpad or your Applications folder
+								{:else}
+									Open the <code
+										class="domain-code"
+										title={domain}>{domain}</code
+									> app from your Desktop
+								{/if}
+							</div>
+						</li>
+					</ol>
+				</section>
+			{/if}
 		</div>
 	</TabGroup>
 </div>
@@ -229,17 +238,12 @@
 		vertical-align: bottom;
 	}
 
-	/* Keep the hint's tooltip inside narrow mobile viewports without changing the button. */
+	/* Keep the hint's tooltip inside the viewport without overflowing right edges. */
 	.hint-tooltip:before {
 		max-width: min(14rem, calc(100vw - 5.5rem));
-	}
-
-	@media (max-width: 639px) {
-		.hint-tooltip:before {
-			right: 0;
-			left: auto;
-			transform: none;
-		}
+		right: 0;
+		left: auto;
+		transform: none;
 	}
 
 	/*
@@ -264,9 +268,40 @@
 		}
 	}
 
-	@media (min-width: 640px) and (min-height: 300px) {
+	/* Spacious embed typography and spacing require both width and height headroom. */
+	@media (min-width: 640px) and (min-height: 360px) {
+		.is-embed :global(.embed-tabgroup) {
+			margin-top: 0.5rem;
+			gap: 0.625rem;
+		}
+
+		.is-embed :global(.tabs) {
+			padding: 0.125rem;
+		}
+
+		.is-embed :global(.tab) {
+			height: 2rem;
+			padding-left: 0.75rem;
+			padding-right: 0.75rem;
+			font-size: 0.875rem;
+		}
+
 		.embed-grid {
 			gap: 1rem;
+		}
+
+		.embed-steps .guide-list {
+			font-size: 0.875rem;
+			line-height: 1.375;
+		}
+
+		.embed-steps .guide-list > li + li {
+			margin-top: 0.625rem;
+		}
+
+		.embed-steps .guide-list h3,
+		.embed-steps .guide-list button {
+			font-size: 0.875rem;
 		}
 	}
 
@@ -328,6 +363,19 @@
 	 * - (width <= 599px and height >= 521px) OR (600px <= width <= 767px and height >= 660px):
 	 *   stacked preview over steps (base)
 	 */
+	@media (min-width: 640px) and (min-height: 660px) {
+		.is-full :global(.tabs) {
+			padding: 0.25rem;
+		}
+
+		.is-full :global(.tab) {
+			height: 2rem;
+			padding-left: 0.75rem;
+			padding-right: 0.75rem;
+			font-size: 0.875rem;
+		}
+	}
+
 	@media (min-width: 768px) and (min-height: 660px) {
 		.guide-grid {
 			grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
@@ -358,11 +406,6 @@
 
 		.is-full :global(.tabs) {
 			padding: 0.125rem;
-		}
-
-		.is-full :global(.tab) {
-			height: 1.75rem;
-			font-size: 0.75rem;
 		}
 
 		.guide-steps .guide-list {
@@ -430,8 +473,7 @@
 
 	/*
 	 * Short landscape guide viewports: place the Android hint inline with Step 3 so
-	 * Row 3 stays single-line across every OS, and equalize compact row height below
-	 * 600px width so hydrating from SSR Android to iOS or Desktop cannot shift rows.
+	 * Row 3 stays single-line across every OS.
 	 */
 	@media (min-width: 480px) and (max-height: 359px) {
 		.guide-steps .hint-tooltip {
@@ -441,9 +483,17 @@
 		}
 	}
 
-	@media (max-width: 599px) and (max-height: 359px) {
-		.guide-steps .step-row {
-			min-height: 2.25rem;
+	/* Very narrow + short guide viewports: tighten step copy to >=12px so all 4 steps fit. */
+	@media (max-width: 479px) and (max-height: 359px) {
+		.guide-steps .guide-list,
+		.guide-steps .guide-list h3,
+		.guide-steps .guide-list button {
+			font-size: 0.75rem;
+			line-height: 1.2;
+		}
+
+		.guide-steps .domain-code {
+			max-width: 14ch;
 		}
 	}
 </style>
