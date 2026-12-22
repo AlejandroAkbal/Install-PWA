@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { detectDevice } from '../src/lib/device.js'
+import { detectDevice, previewDevices } from '../src/lib/device.js'
 import { domainFromUrlInput, normalizeDomain, SITE_ORIGIN } from '../src/lib/domain.js'
 
 const BASE = process.env.BASE_URL ?? 'http://localhost:4173'
@@ -647,6 +647,48 @@ test('macOS Safari gets Add to Dock instructions and low CLS', async ({ browser 
 	expect(cls).toBeLessThan(0.05)
 
 	await context.close()
+})
+
+test('macOS Safari omits Chrome install dialog cutout on full guide and embed previews', async ({ browser }) => {
+	const chromeDesktop = previewDevices('https://youtube.com/', detectDevice({ userAgent: CHROME_WINDOWS }))[2]
+	expect(chromeDesktop.cutout).toBe('/media/img/desktop-1920x1080.png')
+	expect(chromeDesktop.cutoutMarginTop).toBe(83)
+
+	const safariDesktop = previewDevices('https://youtube.com/', detectDevice({ userAgent: MAC_SAFARI }))[2]
+	expect(safariDesktop.cutout).toBeNull()
+	expect(safariDesktop.cutoutMarginTop).toBe(0)
+
+	for (const { url, viewport } of [
+		{ url: `${BASE}/from/youtube.com`, viewport: { width: 1280, height: 800 } },
+		{ url: `${BASE}/from/r34.app/embed`, viewport: { width: 800, height: 500 } }
+	]) {
+		const context = await browser.newContext({ userAgent: MAC_SAFARI, viewport })
+		const page = await context.newPage()
+		await stubExternal(page, 'fulfill', { waitForPaint: true })
+		await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+		const response = await page.goto(url)
+		expect(response?.status()).toBe(200)
+		await expect(page.getByRole('tab', { name: 'Desktop' })).toHaveAttribute('aria-selected', 'true')
+		await expect(page.locator('ol')).toContainText('Add to Dock')
+		await assertPreviewImageVisible(page)
+		expect(await page.locator('figure img').count()).toBe(1)
+		expect(await page.locator('figure img[src*="desktop-1920x1080.png"]').count()).toBe(0)
+		expect(await page.locator('figure img.preview-capture').evaluate((el) => getComputedStyle(el).marginTop)).toBe(
+			'0px'
+		)
+
+		await page.getByRole('tab', { name: 'Android' }).click()
+		await expect(page.locator('figure img[src*="android-360x780.png"]')).toHaveCount(1)
+		await page.getByRole('tab', { name: 'Desktop' }).click()
+		await expect(page.locator('figure img')).toHaveCount(1)
+		expect(await page.locator('figure img[src*="desktop-1920x1080.png"]').count()).toBe(0)
+
+		const cls = await readSettledCls(page)
+		expect(cls).toBeLessThan(0.05)
+
+		await context.close()
+	}
 })
 
 test('/from/r34.app/embed keeps its compact steps with low CLS and no canvas', async ({ browser }) => {

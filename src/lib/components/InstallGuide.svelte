@@ -22,9 +22,9 @@
 	 * 2 - Desktop
 	 */
 	let selectedTab = device.tab
-	// SSR defaults to Android (tab 0). When a non-Android or WebView client hydrates, mount
+	// SSR defaults to Android (tab 0). When a non-Android client hydrates, mount
 	// a fresh steps section onMount (matching DevicePreview) instead of shifting the SSR node.
-	let stepsReady = !browser || (device.tab === 0 && !device.isWebView)
+	let stepsReady = !browser || device.tab === 0
 	/** @type {HTMLElement | undefined} */
 	let stepsPaneEl
 	/** @type {HTMLAnchorElement | undefined} */
@@ -56,7 +56,7 @@
 		}
 	})
 
-	const devices = previewDevices(domainUrl)
+	$: devices = previewDevices(domainUrl, device)
 
 	$: selectedDevice = devices[selectedTab]
 	$: isMacSafari = selectedTab === 2 && device.os === 'macos' && device.browser === 'safari'
@@ -108,7 +108,6 @@
 					height={selectedDevice.height}
 					alt={`Capture of ${domain} on ${selectedDevice.name}`}
 					{domain}
-					deferHydration={!isEmbed && device.isWebView}
 				/>
 			</div>
 

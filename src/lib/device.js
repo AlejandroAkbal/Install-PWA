@@ -67,9 +67,12 @@ export function detectDevice(input = {}) {
 
 /**
  * Screenshot and device-cutout assets for the Android, iOS, and Desktop tabs.
+ * macOS Safari uses the plain website capture instead of Chrome's install dialog cutout.
  * @param {string} domainUrl
+ * @param {DeviceInfo} [device]
  */
-export function previewDevices(domainUrl) {
+export function previewDevices(domainUrl, device) {
+	const isMacSafari = device?.os === 'macos' && device?.browser === 'safari'
 	return [
 		{
 			name: 'Android',
@@ -90,8 +93,8 @@ export function previewDevices(domainUrl) {
 		{
 			name: 'Desktop',
 			capture: `https://screenshot.akbal.dev/v1/capture?width=1920&height=1080&url=${domainUrl}`,
-			cutout: '/media/img/desktop-1920x1080.png',
-			cutoutMarginTop: 83,
+			cutout: isMacSafari ? null : '/media/img/desktop-1920x1080.png',
+			cutoutMarginTop: isMacSafari ? 0 : 83,
 			width: 1920,
 			height: 1080
 		}
