@@ -296,3 +296,49 @@ test('old Samsung Internet name appears only in the single "formerly" mention ne
 		oldNamePattern.lastIndex = 0
 	}
 })
+
+test('Windows & Mac guide gives accurate Firefox Windows 143+/150+ steps, exact button names, and macOS/Linux status', () => {
+	const desktop = getGuideBySlug('windows-mac-chrome-edge')
+	assert.ok(desktop)
+
+	const firefoxStepGroup = desktop.stepGroups.find((g) => /firefox/i.test(g.label))
+	assert.ok(firefoxStepGroup, 'Expected a Firefox step group for Windows visitors')
+	const stepText = firefoxStepGroup.steps.join(' ')
+	assert.match(stepText, /143/)
+	assert.match(stepText, /150/)
+	assert.match(stepText, /Microsoft Store/)
+	assert.match(stepText, /Add tab to taskbar/)
+
+	const firefoxRemoveGroup = desktop.removeGroups.find((g) => /firefox/i.test(g.label))
+	assert.ok(firefoxRemoveGroup, 'Expected a Firefox uninstall group for Windows visitors')
+	assert.match(firefoxRemoveGroup.steps.join(' '), /Remove tab from taskbar/)
+
+	const firefoxProblem = desktop.problems.find((p) => /firefox/i.test(p.title))
+	assert.ok(firefoxProblem)
+	assert.doesNotMatch(firefoxProblem.answer, /desktop Firefox requires a third-party extension/i)
+	assert.match(firefoxProblem.answer, /143/)
+	assert.match(firefoxProblem.answer, /150/)
+	assert.match(firefoxProblem.answer, /Add tab to taskbar/)
+	assert.match(firefoxProblem.answer, /Remove tab from taskbar/)
+	assert.match(firefoxProblem.answer, /macOS/)
+	assert.match(firefoxProblem.answer, /Linux/)
+	assert.match(firefoxProblem.answer, /browser\.taskbarTabs\.enabled/)
+
+	const sourceUrls = desktop.sources.map((s) => s.url)
+	assert.ok(sourceUrls.includes('https://support.mozilla.org/en-US/kb/web-apps-firefox-windows'))
+	assert.ok(
+		sourceUrls.includes('https://firefox-source-docs.mozilla.org/browser/components/taskbartabs/docs/index.html')
+	)
+	assert.ok(sourceUrls.includes('https://www.firefox.com/en-US/firefox/143.0/releasenotes/'))
+
+	// Mac Firefox pointer uses "On Mac?" rather than "Using Chrome or Edge on Mac?"
+	const macFirefox = matchGuideForDevice(
+		detectDevice({
+			userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:143.0) Gecko/20100101 Firefox/143.0',
+			maxTouchPoints: 0
+		})
+	)
+	assert.ok(macFirefox)
+	assert.equal(macFirefox.guide.slug, 'windows-mac-chrome-edge')
+	assert.equal(macFirefox.label, 'On Mac?')
+})

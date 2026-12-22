@@ -413,10 +413,10 @@ export const GUIDES = [
 		metaDescription:
 			'Install any website as a desktop app in Google Chrome or Microsoft Edge on Windows and Mac, manage apps at chrome://apps or edge://apps, and uninstall them.',
 		cardSummary: 'Install any site as a desktop app using Chrome or Microsoft Edge on Windows and macOS.',
-		covers: 'Windows and macOS with Google Chrome or Microsoft Edge',
-		quickAction: 'Address bar Install icon or browser menu → Install as app',
+		covers: 'Windows and macOS with Google Chrome or Microsoft Edge, plus Firefox on Windows (143+)',
+		quickAction: 'Address bar Install / web apps button or browser menu → Install as app',
 		directAnswer:
-			'In Chrome, click the Install icon in the address bar or choose More > Cast, save, and share > Install page as app. In Microsoft Edge, click the App available icon in the address bar or choose Settings and more (…) > More tools > Apps > Install this site as an app. Both browsers open the website in its own window and let you manage installed apps at chrome://apps or edge://apps.',
+			'In Chrome, click the Install icon in the address bar or choose More > Cast, save, and share > Install page as app. In Microsoft Edge, click the App available icon in the address bar or choose Settings and more (…) > More tools > Apps > Install this site as an app. In Firefox on Windows (version 143+, or 150+ from the Microsoft Store), click the web apps button (Add tab to taskbar) in the address bar. Chrome and Edge apps can be managed at chrome://apps or edge://apps.',
 		stepGroups: [
 			{
 				label: 'Google Chrome (Windows and Mac)',
@@ -434,13 +434,22 @@ export const GUIDES = [
 					'If the site is an installable PWA, click the **App available** icon in the address bar, then click **Install**.',
 					'To install any other website, select **Settings and more (…)** in the top-right corner, then choose **More tools > Apps > Install this site as an app**.'
 				]
+			},
+			{
+				label: 'Firefox (Windows 143+)',
+				steps: [
+					'Open **Firefox** on Windows (version 143 or later, or 150 or later for Microsoft Store installs) and go to the website in a regular (non-private) window.',
+					'Click the **web apps** button (**Add tab to taskbar**) in the address bar.',
+					'Firefox installs the site, adds it to your Windows taskbar and **Start** menu, and may prompt you to pin it—click **Yes** to keep it pinned.'
+				]
 			}
 		],
 		verifyPoints: [
 			'The website opens in its own standalone app window.',
 			'In **Chrome**, open `chrome://apps` in the address bar to view, launch, or configure **Launch at startup** for your installed web apps.',
 			'In **Microsoft Edge**, open `edge://apps` to see your installed apps, pin them (**Pin to taskbar**, **Pin to Start**, **Create Desktop shortcut**), or turn on **Auto-start on device login**.',
-			'On Windows, installed Edge PWAs appear in the **Start** menu, **Taskbar**, and **Alt+Tab** switcher.'
+			'On Windows, installed Edge PWAs appear in the **Start** menu, **Taskbar**, and **Alt+Tab** switcher.',
+			'In **Firefox on Windows**, the web app opens in its own simplified window and appears on your Windows **taskbar** and in the **Start** menu (typically in the **Firefox Web Apps** folder).'
 		],
 		removeGroups: [
 			{
@@ -459,9 +468,18 @@ export const GUIDES = [
 					'Select **Details** on the app card.',
 					'Select **Uninstall**, choose whether to delete app history and data, then select **Uninstall** to confirm.'
 				]
+			},
+			{
+				label: 'Uninstall from Firefox (Windows)',
+				steps: [
+					'Open the web app window in Firefox.',
+					'Click the **web apps** button (**Remove tab from taskbar**) in the web app’s address bar to move the tab back into Firefox.',
+					'Moving the last open window for that site uninstalls the web app and unpins it from the taskbar.'
+				]
 			}
 		],
-		removeNote: 'On Windows, Microsoft Edge PWAs can also be uninstalled from Settings > Add or remove programs.',
+		removeNote:
+			'On Windows, Microsoft Edge PWAs can also be uninstalled from Settings > Add or remove programs. In Firefox on Windows, unpinning a web app from the taskbar does not remove its Start menu shortcut; use the web apps button (Remove tab from taskbar) to uninstall it.',
 		problems: [
 			{
 				title: 'There is no Install or App available icon in the address bar',
@@ -479,9 +497,9 @@ export const GUIDES = [
 					'In Chrome, select **More > Cast, save, and share > Create shortcut…**, edit the name if needed, and select **Create**.'
 			},
 			{
-				title: 'Using Firefox on Windows or Mac',
+				title: 'Using Firefox on Windows, Mac, or Linux',
 				answer:
-					'MDN notes desktop Firefox requires a third-party extension for PWA installation. Use Chrome, Microsoft Edge, or Safari (on Mac) for built-in installation.'
+					'On **Windows**, Firefox 143+ (150+ for Microsoft Store installs) lets you pin any site to your taskbar as a web app in regular (non-private) windows: click the **web apps** button (**Add tab to taskbar**) in the address bar, click **Yes** if prompted to pin it, and click **Remove tab from taskbar** in the web app’s address bar to move it back and uninstall it. On **macOS**, Firefox does not currently support web apps—use Safari, Chrome, or Microsoft Edge for built-in installation (or a third-party extension if staying in Firefox). On **Linux**, Firefox Help states web apps are Windows-only; Firefox Source Docs note Linux support exists behind `browser.taskbarTabs.enabled` and is disabled by default, so use Chrome or Microsoft Edge for built-in installation.'
 			}
 		],
 		sources: [
@@ -506,9 +524,24 @@ export const GUIDES = [
 				note: 'App available address bar icon, Windows Start/Taskbar/Alt+Tab integration, and Add or remove programs.'
 			},
 			{
+				title: 'Use web apps in Firefox for Windows — Firefox Help',
+				url: 'https://support.mozilla.org/en-US/kb/web-apps-firefox-windows',
+				note: 'Firefox 143+ (150+ Microsoft Store) on Windows, address bar web apps button, taskbar pin prompt, Start menu shortcut, uninstall, and no macOS/Linux support.'
+			},
+			{
+				title: 'Web Apps in Firefox — Firefox Source Docs',
+				url: 'https://firefox-source-docs.mozilla.org/browser/components/taskbartabs/docs/index.html',
+				note: 'Exact button labels (Add tab to taskbar / Remove tab from taskbar), Windows enabled by default, Linux disabled by default (browser.taskbarTabs.enabled), and macOS unsupported.'
+			},
+			{
+				title: 'Firefox 143.0 Release Notes — Mozilla',
+				url: 'https://www.firefox.com/en-US/firefox/143.0/releasenotes/',
+				note: 'Introduced Windows taskbar web apps in Firefox 143.'
+			},
+			{
 				title: 'Browser web app installation concepts — MDN',
 				url: 'https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Installing',
-				note: 'Per-browser app isolation and desktop Firefox extension note.'
+				note: 'Per-browser app isolation (separate browser installs do not share cookies or data).'
 			}
 		]
 	},
@@ -670,7 +703,13 @@ export function matchGuideForDevice(device) {
 	if (device.os === 'macos' || device.os === 'windows' || device.os === 'linux') {
 		const guide = getGuideBySlug('windows-mac-chrome-edge')
 		const label =
-			device.os === 'windows' ? 'On Windows?' : device.os === 'macos' ? 'Using Chrome or Edge on Mac?' : 'On desktop?'
+			device.os === 'windows'
+				? 'On Windows?'
+				: device.os === 'macos'
+					? device.browser === 'chrome' || device.browser === 'edge'
+						? 'Using Chrome or Edge on Mac?'
+						: 'On Mac?'
+					: 'On desktop?'
 		return guide ? { guide, label } : null
 	}
 

@@ -1,9 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { GUIDES, GUIDES_LAST_VERIFIED } from '../src/lib/data/guides.js'
 import { SITE_ORIGIN } from '../src/lib/domain.js'
-
-const BASE = process.env.BASE_URL ?? 'http://localhost:4173'
-const TINY_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+import { BASE, installClsObserver, readSettledCls, stubExternal } from './helpers/paint-gate.js'
 
 const USER_AGENTS = {
 	iphone:
@@ -14,129 +12,15 @@ const USER_AGENTS = {
 		'Mozilla/5.0 (Linux; Android 15; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/28.0 Chrome/130.0.0.0 Mobile Safari/537.36',
 	macSafari:
 		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+	macChrome:
+		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36',
 	windowsChrome:
 		'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36',
 	windowsEdge:
 		'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0',
+	windowsFirefox: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:143.0) Gecko/20100101 Firefox/143.0',
 	instagramIos:
 		'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0.0'
-}
-
-/** @type {WeakMap<import('@playwright/test').Page, { paintObserved: boolean, jsRequestCount: number, painted: Promise<void> }>} */
-const paintGates = new WeakMap()
-
-/**
- * Block external network calls and optionally gate hydration JS until SSR first-contentful-paint
- * finishes so layout shifts caused by hydration are guaranteed to be measured.
- * @param {import('@playwright/test').Page} page
- * @param {{ waitForPaint?: boolean }} [options]
- */
-async function stubExternal(page, { waitForPaint = false } = {}) {
-	const state = {
-		paintObserved: false,
-		jsRequestCount: 0,
-		painted: Promise.resolve()
-	}
-	paintGates.set(page, state)
-
-	/** @type {() => void} */
-	let resolvePainted = () => {}
-
-	function armGate() {
-		state.paintObserved = false
-		state.jsRequestCount = 0
-		state.painted = new Promise((resolve) => {
-			resolvePainted = resolve
-		})
-	}
-
-	if (waitForPaint) {
-		armGate()
-		page.once('close', () => resolvePainted())
-		await page.exposeFunction('__guidesOnSsrPainted', () => {
-			state.paintObserved = true
-			resolvePainted()
-		})
-		await page.addInitScript(() => {
-			new PerformanceObserver((list) => {
-				if (list.getEntriesByName('first-contentful-paint').length > 0) {
-					requestAnimationFrame(() => requestAnimationFrame(() => /** @type {any} */ (window).__guidesOnSsrPainted?.()))
-				}
-			}).observe({ type: 'paint', buffered: true })
-		})
-	}
-
-	await page.route('**/*', async (route) => {
-		const url = route.request().url()
-		if (url.startsWith(BASE)) {
-			if (waitForPaint && route.request().resourceType() === 'document') {
-				armGate()
-			} else if (waitForPaint && new URL(url).pathname.endsWith('.js')) {
-				state.jsRequestCount += 1
-				await state.painted
-				if (page.isClosed()) return
-			}
-			return route.continue()
-		}
-		if (url.startsWith('https://screenshot.akbal.dev/') || url.startsWith('https://www.google.com/s2/favicons')) {
-			return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
-		}
-		return route.abort()
-	})
-}
-
-/** @param {import('@playwright/test').Page} page */
-async function installClsObserver(page) {
-	await page.addInitScript(() => {
-		const w = /** @type {any} */ (window)
-		w.__cls = 0
-		let lastInput = -Infinity
-		for (const type of ['pointerdown', 'keydown', 'mousedown', 'touchstart']) {
-			window.addEventListener(
-				type,
-				(event) => {
-					lastInput = event.timeStamp
-				},
-				{ capture: true, passive: true }
-			)
-		}
-		new PerformanceObserver((list) => {
-			for (const entry of list.getEntries()) {
-				const shift = /** @type {any} */ (entry)
-				if (shift.startTime - lastInput > 500) w.__cls += shift.value
-			}
-		}).observe({ type: 'layout-shift', buffered: true })
-	})
-}
-
-/** @param {import('@playwright/test').Page} page */
-async function readSettledCls(page) {
-	const gate = paintGates.get(page)
-	if (gate) {
-		await gate.painted
-		expect(gate.paintObserved).toBe(true)
-		expect(gate.jsRequestCount).toBeGreaterThan(0)
-	}
-	return page.evaluate(
-		() =>
-			new Promise((resolve) => {
-				const w = /** @type {any} */ (window)
-				let prev = -1
-				let stable = 0
-				let frames = 0
-				const tick = () => {
-					frames += 1
-					if (document.readyState === 'complete' && w.__cls === prev) stable += 1
-					else {
-						stable = 0
-						prev = w.__cls
-					}
-					if (stable >= 5 || frames >= 120) return resolve(w.__cls)
-					requestAnimationFrame(tick)
-				}
-				requestAnimationFrame(tick)
-			})
-	)
 }
 
 test('/guides and all six guide pages return 200 with title, canonical, social tags, structured data, and sitemap entries', async ({
@@ -335,8 +219,8 @@ test('hub device pointer appears for each device type in browser with CLS < 0.05
 			hasTouch: c.isMobile
 		})
 		const page = await ctx.newPage()
-		await stubExternal(page, { waitForPaint: true })
-		await installClsObserver(page)
+		await stubExternal(page, 'fulfill', { waitForPaint: true })
+		await installClsObserver(page, { ignoreSyntheticMobileInput: true })
 
 		await page.goto(`${BASE}/guides`)
 		const pointer = page.getByTestId('device-pointer')
@@ -347,6 +231,95 @@ test('hub device pointer appears for each device type in browser with CLS < 0.05
 		const cls = await readSettledCls(page)
 		expect(cls, `CLS too high for ${c.expectedSlug}`).toBeLessThan(0.05)
 		await ctx.close()
+	}
+})
+
+test('hub device pointer stays inside its box across small phones and landscape viewports', async ({ browser }) => {
+	const cases = [
+		{ name: 'iphone', ua: USER_AGENTS.iphone, expectedSlug: 'ios-safari', isMobile: true },
+		{ name: 'androidChrome', ua: USER_AGENTS.androidChrome, expectedSlug: 'android-chrome', isMobile: true },
+		{ name: 'samsungBrowser', ua: USER_AGENTS.samsungBrowser, expectedSlug: 'samsung-browser', isMobile: true },
+		{ name: 'instagramIos', ua: USER_AGENTS.instagramIos, expectedSlug: 'in-app-browsers', isMobile: true },
+		{ name: 'macChrome', ua: USER_AGENTS.macChrome, expectedSlug: 'windows-mac-chrome-edge', isMobile: false },
+		{ name: 'windowsFirefox', ua: USER_AGENTS.windowsFirefox, expectedSlug: 'windows-mac-chrome-edge', isMobile: false }
+	]
+	const viewports = [
+		{ width: 320, height: 568 },
+		{ width: 344, height: 667 },
+		{ width: 375, height: 667 },
+		{ width: 640, height: 375 },
+		{ width: 667, height: 375 },
+		{ width: 700, height: 375 }
+	]
+
+	for (const c of cases) {
+		for (const viewport of viewports) {
+			const ctx = await browser.newContext({
+				userAgent: c.ua,
+				viewport,
+				isMobile: c.isMobile,
+				hasTouch: c.isMobile
+			})
+			const page = await ctx.newPage()
+			await stubExternal(page, 'fulfill', { waitForPaint: true })
+			await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+			await page.goto(`${BASE}/guides`)
+			const pointer = page.getByTestId('device-pointer')
+			await expect(pointer).toBeVisible()
+			await expect(pointer).toHaveAttribute('data-guide-slug', c.expectedSlug)
+
+			const layout = await pointer.evaluate((box) => {
+				const br = box.getBoundingClientRect()
+				const cs = getComputedStyle(box)
+				const innerTop = br.top + (parseFloat(cs.borderTopWidth) || 0)
+				const innerBottom = br.bottom - (parseFloat(cs.borderBottomWidth) || 0)
+				const innerLeft = br.left + (parseFloat(cs.borderLeftWidth) || 0)
+				const innerRight = br.right - (parseFloat(cs.borderRightWidth) || 0)
+
+				/** @type {string[]} */
+				const issues = []
+				if (box.scrollHeight > box.clientHeight + 1) {
+					issues.push(`scrollHeight(${box.scrollHeight}) > clientHeight(${box.clientHeight})`)
+				}
+				if (box.scrollWidth > box.clientWidth + 1) {
+					issues.push(`scrollWidth(${box.scrollWidth}) > clientWidth(${box.clientWidth})`)
+				}
+				for (const child of box.querySelectorAll('div, p, a')) {
+					const r = child.getBoundingClientRect()
+					if (
+						r.top < innerTop - 1 ||
+						r.bottom > innerBottom + 1 ||
+						r.left < innerLeft - 1 ||
+						r.right > innerRight + 1
+					) {
+						issues.push(`${child.tagName} overflows pointer box`)
+					}
+					if (child.scrollHeight > child.clientHeight + 1 || child.scrollWidth > child.clientWidth + 1) {
+						issues.push(`${child.tagName} text is clipped`)
+					}
+				}
+				const button = box.querySelector('a')
+				const buttonHeight = button ? button.getBoundingClientRect().height : 0
+				return {
+					issues,
+					buttonHeight,
+					docOverflow: document.documentElement.scrollWidth > window.innerWidth
+				}
+			})
+
+			expect(layout.issues, `${c.name} at ${viewport.width}x${viewport.height}`).toEqual([])
+			expect(
+				layout.buttonHeight,
+				`${c.name} button tap target at ${viewport.width}x${viewport.height}`
+			).toBeGreaterThanOrEqual(44)
+			expect(layout.docOverflow, `document horizontal overflow for ${c.name} at ${viewport.width}`).toBe(false)
+
+			const cls = await readSettledCls(page)
+			expect(cls, `CLS too high for ${c.name} at ${viewport.width}x${viewport.height}`).toBeLessThan(0.05)
+
+			await ctx.close()
+		}
 	}
 })
 
@@ -488,4 +461,24 @@ test('rendered guides use Samsung Browser everywhere and mention Samsung Interne
 			expect(bodyText, `Unexpected "Samsung Internet" on ${path}`).not.toMatch(/samsung\s+internet/i)
 		}
 	}
+})
+
+test('Windows & Mac guide renders accurate Firefox Windows steps, button names, macOS/Linux status, and Mozilla links', async ({
+	page
+}) => {
+	await stubExternal(page)
+	await page.goto(`${BASE}/guides/windows-mac-chrome-edge`)
+
+	const main = page.locator('main')
+	await expect(main).toContainText('Firefox (Windows 143+)')
+	await expect(main).toContainText('Add tab to taskbar')
+	await expect(main).toContainText('Remove tab from taskbar')
+	await expect(main).toContainText('150')
+	await expect(main).toContainText('Microsoft Store')
+	await expect(main).toContainText('browser.taskbarTabs.enabled')
+	await expect(main).not.toContainText('desktop Firefox requires a third-party extension')
+	await expect(page.locator('a[href="https://support.mozilla.org/en-US/kb/web-apps-firefox-windows"]')).toBeVisible()
+	await expect(
+		page.locator('a[href="https://firefox-source-docs.mozilla.org/browser/components/taskbartabs/docs/index.html"]')
+	).toBeVisible()
 })

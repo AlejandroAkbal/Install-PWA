@@ -1,12 +1,14 @@
 import { expect, test } from '@playwright/test'
 import { detectDevice, previewDevices } from '../src/lib/device.js'
 import { domainFromUrlInput, normalizeDomain, SITE_ORIGIN } from '../src/lib/domain.js'
-
-const BASE = process.env.BASE_URL ?? 'http://localhost:4173'
-const TINY_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
-
-/** @type {WeakMap<import('@playwright/test').Page, { waitForPaint: boolean, paintObserved: boolean, jsReleasedBeforePaint: boolean, jsRequestCount: number, painted: Promise<void> }>} */
-const paintGateStates = new WeakMap()
+import {
+	BASE,
+	installClsObserver,
+	paintGateStates,
+	readSettledCls,
+	stubExternal,
+	TINY_SVG
+} from './helpers/paint-gate.js'
 
 const ANDROID_CHROME =
 	'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
@@ -18,143 +20,6 @@ const MAC_SAFARI =
 	'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
 const INSTAGRAM_IOS =
 	'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0.0'
-
-/**
- * Keep tests deterministic: fulfill screenshot requests and block other third parties.
- * When `waitForPaint` is set, hold local script responses until the browser paints
- * the server-rendered HTML (FCP + two animation frames), so hydration-driven
- * layout shifts are always recorded instead of racing first paint.
- * @param {import('@playwright/test').Page} page
- * @param {'fulfill' | 'abort'} [screenshot]
- * @param {{ waitForPaint?: boolean, documentDelayMs?: number }} [options]
- */
-async function stubExternal(page, screenshot = 'fulfill', { waitForPaint = false, documentDelayMs = 0 } = {}) {
-	const state = {
-		waitForPaint,
-		paintObserved: false,
-		jsReleasedBeforePaint: false,
-		jsRequestCount: 0,
-		painted: Promise.resolve()
-	}
-	paintGateStates.set(page, state)
-
-	/** @type {() => void} */
-	let resolvePainted = () => {}
-
-	function armPaintGate() {
-		state.paintObserved = false
-		state.jsReleasedBeforePaint = false
-		state.jsRequestCount = 0
-		state.painted = new Promise((resolve) => {
-			resolvePainted = resolve
-		})
-	}
-
-	if (waitForPaint) {
-		armPaintGate()
-		page.once('close', () => resolvePainted())
-		await page.exposeFunction('__onSsrPainted', () => {
-			state.paintObserved = true
-			resolvePainted()
-		})
-		await page.addInitScript(() => {
-			new PerformanceObserver((list) => {
-				if (list.getEntriesByName('first-contentful-paint').length > 0) {
-					requestAnimationFrame(() => requestAnimationFrame(() => /** @type {any} */ (window).__onSsrPainted?.()))
-				}
-			}).observe({ type: 'paint', buffered: true })
-		})
-	}
-
-	await page.route('**/*', async (route) => {
-		const url = route.request().url()
-		if (url.startsWith(BASE)) {
-			if (waitForPaint && route.request().resourceType() === 'document') {
-				armPaintGate()
-				if (documentDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, documentDelayMs))
-			} else if (waitForPaint && new URL(url).pathname.endsWith('.js')) {
-				state.jsRequestCount += 1
-				await state.painted
-				if (page.isClosed()) return
-				if (!state.paintObserved) state.jsReleasedBeforePaint = true
-			}
-			return route.continue()
-		}
-		if (url.startsWith('https://screenshot.akbal.dev/')) {
-			if (screenshot === 'abort') return route.abort()
-			return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
-		}
-		return route.abort()
-	})
-}
-
-/**
- * Record layout shifts. When `ignoreSyntheticMobileInput` is set, exclude only
- * shifts within 500ms of real DOM user input so Playwright's `isMobile`
- * emulation (which sets a synthetic `lastInputTime` during navigation) cannot
- * hide hydration-driven layout shifts within the first 500ms.
- * @param {import('@playwright/test').Page} page
- * @param {{ ignoreSyntheticMobileInput?: boolean }} [options]
- */
-async function installClsObserver(page, { ignoreSyntheticMobileInput = false } = {}) {
-	await page.addInitScript((useRealInputWindow) => {
-		const w = /** @type {any} */ (window)
-		w.__cls = 0
-		let lastUserInputAt = -Infinity
-		if (useRealInputWindow) {
-			for (const type of ['pointerdown', 'keydown', 'mousedown', 'touchstart']) {
-				window.addEventListener(
-					type,
-					(event) => {
-						lastUserInputAt = event.timeStamp
-					},
-					{ capture: true, passive: true }
-				)
-			}
-		}
-		new PerformanceObserver((list) => {
-			for (const entry of list.getEntries()) {
-				const shift = /** @type {any} */ (entry)
-				const excluded = useRealInputWindow ? shift.startTime - lastUserInputAt <= 500 : shift.hadRecentInput
-				if (!excluded) w.__cls += shift.value
-			}
-		}).observe({ type: 'layout-shift', buffered: true })
-	}, ignoreSyntheticMobileInput)
-}
-
-/**
- * Wait until hydration-triggered layout shifts have been recorded, then return
- * the accumulated CLS. Five equal frames after load prove the observer drained.
- * @param {import('@playwright/test').Page} page
- */
-async function readSettledCls(page) {
-	const gate = paintGateStates.get(page)
-	expect(gate?.waitForPaint, 'CLS tests must enable waitForPaint in stubExternal').toBe(true)
-	if (gate) await gate.painted
-	expect(gate?.paintObserved, 'SSR first-contentful-paint must complete before releasing hydration scripts').toBe(true)
-	expect(gate?.jsReleasedBeforePaint, 'hydration scripts must not be released before SSR paint').toBe(false)
-	expect(gate?.jsRequestCount ?? 0, 'hydration scripts must be gated on SSR paint').toBeGreaterThan(0)
-	return page.evaluate(
-		() =>
-			new Promise((resolve) => {
-				const w = /** @type {any} */ (window)
-				let previous = -1
-				let stable = 0
-				let frames = 0
-				const tick = () => {
-					frames += 1
-					if (document.readyState === 'complete' && w.__cls === previous) stable += 1
-					else {
-						stable = 0
-						previous = w.__cls
-					}
-					if (stable >= 5 || frames >= 120) return resolve(w.__cls)
-					requestAnimationFrame(tick)
-				}
-				requestAnimationFrame(tick)
-			})
-	)
-}
 
 /**
  * Assert the SSR/client preview capture is visible and opaque, with no loading

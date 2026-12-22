@@ -83,21 +83,22 @@
 			</p>
 
 			<div
-				class="mt-5 flex h-[112px] items-center rounded-xl border border-sky-200 bg-sky-50 px-4 sm:h-[68px]"
+				class="mt-5 flex min-h-[124px] items-center rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 sm:min-h-[72px]"
 				data-guide-slug={pointer ? pointer.guide.slug : undefined}
 				data-testid={pointer ? 'device-pointer' : 'device-pointer-slot'}
 			>
 				{#if pointer}
-					<div class="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-						<p class="text-sm font-semibold text-sky-950">
+					<div class="flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+						<p class="min-w-0 text-sm font-semibold text-sky-950">
 							{pointer.label}
 							<span class="font-normal text-sky-900">Start with the guide for this device.</span>
 						</p>
 						<a
-							class={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg bg-sky-900 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-950 ${FOCUS_RING}`}
+							aria-label={`Open guide: ${pointer.guide.shortTitle}`}
+							class={`inline-flex min-h-[44px] shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-sky-900 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-950 ${FOCUS_RING}`}
 							href={`/guides/${pointer.guide.slug}`}
 						>
-							Open {pointer.guide.shortTitle} guide
+							Open guide
 						</a>
 					</div>
 				{:else}
