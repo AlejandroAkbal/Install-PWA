@@ -1,9 +1,9 @@
 <script>
-	import { onMount, tick } from 'svelte'
+	import { onMount } from 'svelte'
 	import { browser } from '$app/environment'
 	import { Tab, TabGroup, TabList } from '@rgossiaux/svelte-headlessui'
 	import DevicePreview from '$lib/components/DevicePreview.svelte'
-	import { previewDevices } from '$lib/device.js'
+	import { DEVICE_INIT_SCRIPT, previewDevices } from '$lib/device.js'
 
 	const TAB_LABELS = ['Android', 'iOS / iPadOS', 'Desktop']
 
@@ -22,44 +22,23 @@
 	 * 2 - Desktop
 	 */
 	let selectedTab = device.tab
-	// SSR defaults to Android (tab 0). When a non-Android client hydrates, mount
-	// a fresh steps section onMount (matching DevicePreview) instead of shifting the SSR node.
-	let stepsReady = !browser || device.tab === 0
-	/** @type {HTMLElement | undefined} */
-	let stepsPaneEl
-	/** @type {HTMLAnchorElement | undefined} */
-	let openWebsiteLink
-	/** @type {HTMLButtonElement | undefined} */
-	let hintButton
+	let hydrated =
+		browser && (!document.documentElement.dataset.device || document.documentElement.dataset.hydrated === '1')
 
-	const initialActive = browser ? document.activeElement : null
-	const focusedStepsControl =
-		browser && initialActive instanceof HTMLElement && initialActive.closest('.steps-pane') != null
-			? initialActive.tagName === 'BUTTON'
-				? 'hint'
-				: initialActive.tagName === 'A'
-					? 'link'
-					: 'any'
-			: null
-
-	onMount(async () => {
-		if (!stepsReady) {
-			stepsReady = true
-			await tick()
-			if (focusedStepsControl && (!document.activeElement || document.activeElement === document.body)) {
-				const target =
-					(focusedStepsControl === 'hint' ? hintButton : null) ||
-					(focusedStepsControl === 'link' ? openWebsiteLink : null) ||
-					stepsPaneEl?.querySelector('a, button')
-				if (target instanceof HTMLElement) target.focus({ preventScroll: true })
+	onMount(() => {
+		if (!hydrated) {
+			const checked = document.querySelector('input.guide-radio:checked')
+			if (checked instanceof HTMLInputElement && checked.value !== 'android') {
+				selectedTab = checked.value === 'ios' ? 1 : 2
 			}
+			hydrated = true
+			document.documentElement.dataset.hydrated = '1'
 		}
 	})
 
 	$: devices = previewDevices(domainUrl, device)
-
-	$: selectedDevice = devices[selectedTab]
 	$: isMacSafari = selectedTab === 2 && device.os === 'macos' && device.browser === 'safari'
+	$: selectedKey = selectedTab === 0 ? 'android' : selectedTab === 1 ? 'ios' : isMacSafari ? 'mac-safari' : 'desktop'
 	$: isEmbed = mode === 'embed'
 	$: stepOffset = isEmbed ? 0 : 1
 	$: stepHeadingClass = isEmbed
@@ -74,23 +53,73 @@
 	}
 </script>
 
+<svelte:head>
+	{@html `<script>${DEVICE_INIT_SCRIPT}</script>`}
+</svelte:head>
+
 <div
-	class="contents"
+	class="guide-root contents"
 	class:is-embed={isEmbed}
 	class:is-full={!isEmbed}
 >
-	<TabGroup
+	<div
 		class={isEmbed
 			? 'embed-tabgroup mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1'
 			: 'guide-tabgroup mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1 md:mt-2 md:gap-3'}
-		defaultIndex={selectedTab}
-		on:change={(e) => (selectedTab = e.detail)}
 	>
-		<TabList class="tabs-boxed tabs max-w-fit shrink-0 p-0">
-			{#each TAB_LABELS as label}
-				<Tab class={tabClass}>{label}</Tab>
-			{/each}
-		</TabList>
+		{#if !hydrated}
+			<input
+				checked
+				class="guide-radio sr-only"
+				id="guide-tab-android"
+				name="guide-device-tab"
+				type="radio"
+				value="android"
+			/>
+			<input
+				class="guide-radio sr-only"
+				id="guide-tab-ios"
+				name="guide-device-tab"
+				type="radio"
+				value="ios"
+			/>
+			<input
+				class="guide-radio sr-only"
+				id="guide-tab-desktop"
+				name="guide-device-tab"
+				type="radio"
+				value="desktop"
+			/>
+			<div class="guide-nojs-tablist tabs-boxed tabs max-w-fit shrink-0 p-0">
+				<label
+					class="tab h-7 min-h-0 px-2.5 text-xs"
+					data-tab="android"
+					for="guide-tab-android">Android</label
+				>
+				<label
+					class="tab h-7 min-h-0 px-2.5 text-xs"
+					data-tab="ios"
+					for="guide-tab-ios">iOS / iPadOS</label
+				>
+				<label
+					class="tab h-7 min-h-0 px-2.5 text-xs"
+					data-tab="desktop"
+					for="guide-tab-desktop">Desktop</label
+				>
+			</div>
+		{:else}
+			<TabGroup
+				class="contents"
+				defaultIndex={selectedTab}
+				on:change={(e) => (selectedTab = e.detail)}
+			>
+				<TabList class="tabs-boxed tabs max-w-fit shrink-0 p-0">
+					{#each TAB_LABELS as label}
+						<Tab class={tabClass}>{label}</Tab>
+					{/each}
+				</TabList>
+			</TabGroup>
+		{/if}
 
 		<div
 			class={isEmbed
@@ -100,141 +129,236 @@
 		>
 			<div class="preview-column flex h-full min-h-0 w-full flex-col items-center justify-center gap-1 self-stretch">
 				<slot name="banner" />
-				<DevicePreview
-					src={selectedDevice.capture}
-					cutout={selectedDevice.cutout}
-					cutoutMarginTop={selectedDevice.cutoutMarginTop}
-					width={selectedDevice.width}
-					height={selectedDevice.height}
-					alt={`Capture of ${domain} on ${selectedDevice.name}`}
-					{domain}
-				/>
+				<div class="preview-stage flex h-full min-h-0 w-full flex-1 items-center justify-center self-stretch">
+					{#each devices as item, i (item.key)}
+						{#if !hydrated || selectedTab === i}
+							<DevicePreview
+								alt={`Capture of ${domain} on ${item.name}`}
+								cutout={item.cutout}
+								cutoutMarginTop={item.cutoutMarginTop}
+								deviceFor={item.forDevices}
+								{domain}
+								height={item.height}
+								isDesktop={i === 2}
+								lazy={!hydrated}
+								src={item.capture}
+								width={item.width}
+							/>
+						{/if}
+					{/each}
+				</div>
 			</div>
 
-			{#if stepsReady}
-				<section
-					bind:this={stepsPaneEl}
-					aria-label="Installation steps"
-					class="steps-pane min-w-0"
-					class:guide-steps={!isEmbed}
-					class:embed-steps={isEmbed}
+			<section
+				aria-label="Installation steps"
+				class="steps-pane min-w-0"
+				class:embed-steps={isEmbed}
+				class:guide-steps={!isEmbed}
+			>
+				<ol
+					class={isEmbed
+						? 'guide-list space-y-1 text-[13px] leading-[1.3]'
+						: 'guide-list space-y-1 text-sm leading-[1.3] md:space-y-4 md:text-base md:leading-snug'}
 				>
-					<ol
-						class={isEmbed
-							? 'guide-list space-y-1 text-[13px] leading-[1.3]'
-							: 'guide-list space-y-1 text-sm leading-[1.3] md:space-y-4 md:text-base md:leading-snug'}
-					>
-						{#if !isEmbed}
-							<li class="step-row">
-								<h3 class={stepHeadingClass}>Step 1</h3>
+					{#if !isEmbed}
+						<li class="step-row">
+							<h3 class={stepHeadingClass}>Step 1</h3>
 
-								<div>
-									{#if selectedTab === 0}
-										Connect to a WiFi network and
-									{/if}
+							<div>
+								{#if !hydrated || selectedKey === 'android'}
+									<span data-for="android">Connect to a WiFi network and</span>
+								{/if}
 
-									<a
-										bind:this={openWebsiteLink}
-										class="link link-info whitespace-nowrap"
-										href={domainUrl}
-										rel="noopener noreferrer"
-										target="_blank"
+								<a
+									class="link link-info whitespace-nowrap"
+									href={domainUrl}
+									rel="noopener noreferrer"
+									target="_blank"
+								>
+									Open the website
+								</a>
+
+								{#if !hydrated || selectedKey === 'android'}
+									<span data-for="android">in Google Chrome</span>
+								{/if}
+								{#if !hydrated || selectedKey === 'mac-safari'}
+									<span data-for="mac-safari">in Safari</span>
+								{/if}
+								{#if !hydrated || selectedKey === 'desktop'}
+									<span data-for="desktop">in Chrome, Edge, or Brave</span>
+								{/if}
+							</div>
+						</li>
+					{/if}
+
+					<li class="step-row">
+						<h3 class={stepHeadingClass}>
+							Step {1 + stepOffset}
+						</h3>
+
+						<div>
+							{#if !hydrated || selectedKey === 'android'}
+								<span data-for="android">Click the <kbd class="kbd kbd-sm">More</kbd> button</span>
+							{/if}
+							{#if !hydrated || selectedKey === 'ios'}
+								<span data-for="ios">Click the <kbd class="kbd kbd-sm">Share</kbd> button</span>
+							{/if}
+							{#if !hydrated || selectedKey === 'mac-safari'}
+								<span data-for="mac-safari">Click the <kbd class="kbd kbd-sm">Share</kbd> button in the toolbar</span>
+							{/if}
+							{#if !hydrated || selectedKey === 'desktop'}
+								<span data-for="desktop">Find the <kbd class="kbd kbd-sm">Install</kbd> button</span>
+							{/if}
+						</div>
+					</li>
+
+					<li class="step-row">
+						<h3 class={stepHeadingClass}>
+							Step {2 + stepOffset}
+						</h3>
+
+						<div>
+							{#if !hydrated || selectedKey === 'android'}
+								<span data-for="android">Click <kbd class="kbd kbd-sm">Install App</kbd></span>
+
+								<div
+									class="hint-tooltip tooltip tooltip-top tooltip-primary mt-0.5 block w-fit text-left"
+									data-for="android"
+									data-tip="Try again later! Or just continue, it will still work"
+								>
+									<button
+										class={isEmbed
+											? 'link-hover link text-left text-[13px] font-normal text-base-content/75'
+											: 'link-hover link text-left text-sm font-normal text-base-content/75'}
+										type="button"
 									>
-										Open the website
-									</a>
-
-									{#if selectedTab === 0}
-										in Google Chrome
-									{:else if selectedTab === 2 && isMacSafari}
-										in Safari
-									{:else if selectedTab === 2}
-										in Chrome, Edge, or Brave
-									{/if}
+										Only see "Add to Home Screen"?
+									</button>
 								</div>
-							</li>
-						{/if}
+							{/if}
+							{#if !hydrated || selectedKey === 'ios'}
+								<span data-for="ios">Click <kbd class="kbd kbd-sm">Add to Home Screen</kbd></span>
+							{/if}
+							{#if !hydrated || selectedKey === 'mac-safari'}
+								<span data-for="mac-safari">Choose <kbd class="kbd kbd-sm">Add to Dock</kbd></span>
+							{/if}
+							{#if !hydrated || selectedKey === 'desktop'}
+								<span data-for="desktop">Click <kbd class="kbd kbd-sm">Install</kbd></span>
+							{/if}
+						</div>
+					</li>
 
-						<li class="step-row">
-							<h3 class={stepHeadingClass}>
-								Step {1 + stepOffset}
-							</h3>
+					<li class="step-row">
+						<h3 class={stepHeadingClass}>Done! ✨</h3>
 
-							<div>
-								{#if selectedTab === 0}
-									Click the <kbd class="kbd kbd-sm">More</kbd> button
-								{:else if selectedTab === 1}
-									Click the <kbd class="kbd kbd-sm">Share</kbd> button
-								{:else if isMacSafari}
-									Click the <kbd class="kbd kbd-sm">Share</kbd> button in the toolbar
-								{:else}
-									Find the <kbd class="kbd kbd-sm">Install</kbd> button
-								{/if}
-							</div>
-						</li>
-
-						<li class="step-row">
-							<h3 class={stepHeadingClass}>
-								Step {2 + stepOffset}
-							</h3>
-
-							<div>
-								{#if selectedTab === 0}
-									Click <kbd class="kbd kbd-sm">Install App</kbd>
-
-									<div
-										class="hint-tooltip tooltip tooltip-top tooltip-primary mt-0.5 block w-fit text-left"
-										data-tip="Try again later! Or just continue, it will still work"
-									>
-										<button
-											bind:this={hintButton}
-											class={isEmbed
-												? 'link-hover link text-left text-[13px] font-normal text-base-content/75'
-												: 'link-hover link text-left text-sm font-normal text-base-content/75'}
-											type="button"
-										>
-											Only see "Add to Home Screen"?
-										</button>
-									</div>
-								{:else if selectedTab === 1}
-									Click <kbd class="kbd kbd-sm">Add to Home Screen</kbd>
-								{:else if isMacSafari}
-									Choose <kbd class="kbd kbd-sm">Add to Dock</kbd>
-								{:else}
-									Click <kbd class="kbd kbd-sm">Install</kbd>
-								{/if}
-							</div>
-						</li>
-
-						<li class="step-row">
-							<h3 class={stepHeadingClass}>Done! ✨</h3>
-
-							<div>
-								{#if selectedTab === 0 || selectedTab === 1}
-									Open the <code
-										class="domain-code"
-										title={domain}>{domain}</code
-									> app from your Home Screen
-								{:else if isMacSafari}
-									Open the <code
-										class="domain-code"
-										title={domain}>{domain}</code
-									> app from Launchpad or your Applications folder
-								{:else}
-									Open the <code
-										class="domain-code"
-										title={domain}>{domain}</code
-									> app from your Desktop
-								{/if}
-							</div>
-						</li>
-					</ol>
-				</section>
-			{/if}
+						<div>
+							Open the <code
+								class="domain-code"
+								title={domain}>{domain}</code
+							>
+							app
+							{#if !hydrated || selectedKey === 'android' || selectedKey === 'ios'}
+								<span data-for="android ios">from your Home Screen</span>
+							{/if}
+							{#if !hydrated || selectedKey === 'mac-safari'}
+								<span data-for="mac-safari">from Launchpad or your Applications folder</span>
+							{/if}
+							{#if !hydrated || selectedKey === 'desktop'}
+								<span data-for="desktop">from your Desktop</span>
+							{/if}
+						</div>
+					</li>
+				</ol>
+			</section>
 		</div>
-	</TabGroup>
+	</div>
 </div>
 
 <style>
+	/*
+	 * Pre-hydration (JS boot script in <head>) and no-JS (CSS radio inputs) device filtering.
+	 * Once Svelte hydrates and sets data-hydrated="1", Svelte owns active tab/preview/steps.
+	 */
+	:global(html[data-device='android']:not([data-hydrated='1']))
+		.guide-root
+		:global([data-for]:not([data-for~='android'])),
+	:global(html[data-device='ios']:not([data-hydrated='1'])) .guide-root :global([data-for]:not([data-for~='ios'])),
+	:global(html[data-device='desktop']:not([data-hydrated='1']))
+		.guide-root
+		:global([data-for]:not([data-for~='desktop'])),
+	:global(html[data-device='mac-safari']:not([data-hydrated='1']))
+		.guide-root
+		:global([data-for]:not([data-for~='mac-safari'])),
+	:global(html:not([data-device]))
+		.guide-radio[value='android']:checked
+		~ .guide-grid
+		:global([data-for]:not([data-for~='android'])),
+	:global(html:not([data-device]))
+		.guide-radio[value='android']:checked
+		~ .embed-grid
+		:global([data-for]:not([data-for~='android'])),
+	:global(html:not([data-device]))
+		.guide-radio[value='ios']:checked
+		~ .guide-grid
+		:global([data-for]:not([data-for~='ios'])),
+	:global(html:not([data-device]))
+		.guide-radio[value='ios']:checked
+		~ .embed-grid
+		:global([data-for]:not([data-for~='ios'])),
+	:global(html:not([data-device]))
+		.guide-radio[value='desktop']:checked
+		~ .guide-grid
+		:global([data-for]:not([data-for~='desktop'])),
+	:global(html:not([data-device]))
+		.guide-radio[value='desktop']:checked
+		~ .embed-grid
+		:global([data-for]:not([data-for~='desktop'])) {
+		display: none !important;
+	}
+
+	:global(html[data-device='mac-safari']:not([data-hydrated='1'])) .guide-root :global(.preview-desktop-cutout) {
+		display: none !important;
+	}
+
+	:global(html[data-device='mac-safari']:not([data-hydrated='1'])) .guide-root :global(.preview-desktop-capture) {
+		margin-top: 0 !important;
+	}
+
+	:global(html[data-device='android']:not([data-hydrated='1'])) .guide-nojs-tablist [data-tab='android'],
+	:global(html[data-device='ios']:not([data-hydrated='1'])) .guide-nojs-tablist [data-tab='ios'],
+	:global(html[data-device='desktop']:not([data-hydrated='1'])) .guide-nojs-tablist [data-tab='desktop'],
+	:global(html[data-device='mac-safari']:not([data-hydrated='1'])) .guide-nojs-tablist [data-tab='desktop'],
+	:global(html:not([data-device])) .guide-radio[value='android']:checked ~ .guide-nojs-tablist [data-tab='android'],
+	:global(html:not([data-device])) .guide-radio[value='ios']:checked ~ .guide-nojs-tablist [data-tab='ios'],
+	:global(html:not([data-device])) .guide-radio[value='desktop']:checked ~ .guide-nojs-tablist [data-tab='desktop'] {
+		--tw-bg-opacity: 1;
+		background-color: var(--fallback-p, oklch(var(--p) / var(--tw-bg-opacity)));
+		--tw-text-opacity: 1;
+		color: var(--fallback-pc, oklch(var(--pc) / var(--tw-text-opacity)));
+	}
+
+	:global(html:not([data-device]))
+		.guide-radio[value='android']:focus-visible
+		~ .guide-nojs-tablist
+		[data-tab='android'],
+	:global(html:not([data-device])) .guide-radio[value='ios']:focus-visible ~ .guide-nojs-tablist [data-tab='ios'],
+	:global(html:not([data-device]))
+		.guide-radio[value='desktop']:focus-visible
+		~ .guide-nojs-tablist
+		[data-tab='desktop'] {
+		outline: 2px solid currentColor;
+		outline-offset: -5px;
+	}
+
+	/*
+	 * The preview fills whatever vertical space the surrounding flex/grid layout
+	 * leaves for it, and the frame derives its width from the container's height
+	 * and width through container query units so it never overflows.
+	 */
+	.preview-stage {
+		container-type: size;
+	}
+
 	/* Shared base grid: stacked preview over steps with safe centering so steps never spill over siblings. */
 	.embed-grid,
 	.guide-grid {
@@ -345,7 +469,7 @@
 		}
 
 		.embed-grid .preview-column,
-		.embed-grid :global(.preview-stage) {
+		.embed-grid .preview-stage {
 			display: none;
 		}
 	}
@@ -464,20 +588,23 @@
 			grid-template-rows: minmax(min-content, 1fr);
 		}
 
-		.guide-grid.has-banner {
+		.guide-grid.has-banner,
+		:global(html[data-webview='1']:not([data-hydrated='1'])) .guide-grid {
 			grid-template-rows: auto minmax(min-content, 1fr);
 		}
 
-		.guide-grid:not(.has-banner) .preview-column {
+		:global(html:not([data-webview='1'])) .guide-grid:not(.has-banner) .preview-column,
+		:global(html[data-hydrated='1']) .guide-grid:not(.has-banner) .preview-column {
 			display: none;
 		}
 
-		.guide-grid.has-banner .preview-column {
+		.guide-grid.has-banner .preview-column,
+		:global(html[data-webview='1']:not([data-hydrated='1'])) .guide-grid .preview-column {
 			height: auto;
 			justify-content: flex-start;
 		}
 
-		.guide-grid :global(.preview-stage) {
+		.guide-grid .preview-stage {
 			display: none;
 		}
 

@@ -8,17 +8,18 @@
  * @property {0 | 1 | 2} tab 0 = Android, 1 = iOS / iPadOS, 2 = Desktop
  */
 
-const WEBVIEW_MARKERS =
-	/Android.*; wv\)|FBAN|FBAV|FB_IAB|Instagram|Messenger|Line\/|MicroMessenger|TikTok|musical_ly|BytedanceWebview|Twitter|Telegram|Snapchat|Pinterest|LinkedInApp|GSA\//
-
 /**
  * Pure OS, browser, and in-app WebView detector.
  * Defaults to Android (tab 0) when no user agent is available (SSR) so
  * edge-cached HTML stays device-safe for the mobile majority.
+ * Kept self-contained (no outer references) so DEVICE_INIT_SCRIPT can
+ * serialize it directly into <head> for pre-first-paint detection.
  * @param {{ userAgent?: string, maxTouchPoints?: number, platform?: string }} [input]
  * @returns {DeviceInfo}
  */
 export function detectDevice(input = {}) {
+	const webviewMarkers =
+		/Android.*; wv\)|FBAN|FBAV|FB_IAB|Instagram|Messenger|Line\/|MicroMessenger|TikTok|musical_ly|BytedanceWebview|Twitter|Telegram|Snapchat|Pinterest|LinkedInApp|GSA\//
 	const userAgent = typeof input.userAgent === 'string' ? input.userAgent : ''
 	const maxTouchPoints = Number(input.maxTouchPoints) || 0
 	const platform = typeof input.platform === 'string' ? input.platform : ''
@@ -56,7 +57,7 @@ export function detectDevice(input = {}) {
 	}
 
 	const isWebView =
-		WEBVIEW_MARKERS.test(userAgent) ||
+		webviewMarkers.test(userAgent) ||
 		(/iPhone|iPad|iPod/i.test(userAgent) && !/Safari\//i.test(userAgent) && /AppleWebKit/i.test(userAgent))
 
 	/** @type {0 | 1 | 2} */
@@ -64,6 +65,12 @@ export function detectDevice(input = {}) {
 
 	return { os, browser, isWebView, tab }
 }
+
+/**
+ * Inline <head> boot script derived directly from detectDevice so CSS displays
+ * the visitor's own guide, preview, and WebView banner from the first paint.
+ */
+export const DEVICE_INIT_SCRIPT = `(function(){var d=(${detectDevice.toString()})(navigator),r=document.documentElement;r.dataset.device=d.os==='macos'&&d.browser==='safari'?'mac-safari':d.tab===1?'ios':d.tab===2?'desktop':'android';if(d.isWebView)r.dataset.webview='1'})()`
 
 /**
  * Screenshot and device-cutout assets for the Android, iOS, and Desktop tabs.
@@ -75,6 +82,8 @@ export function previewDevices(domainUrl, device) {
 	const isMacSafari = device?.os === 'macos' && device?.browser === 'safari'
 	return [
 		{
+			key: 'android',
+			forDevices: 'android',
 			name: 'Android',
 			capture: `https://screenshot.akbal.dev/v1/capture?width=360&height=780&url=${domainUrl}`,
 			cutout: '/media/img/android-360x780.png',
@@ -83,6 +92,8 @@ export function previewDevices(domainUrl, device) {
 			height: 780
 		},
 		{
+			key: 'ios',
+			forDevices: 'ios',
 			name: 'iOS',
 			capture: `https://screenshot.akbal.dev/v1/capture?width=1024&height=715&url=${domainUrl}`,
 			cutout: '/media/img/ios-1024x715.png',
@@ -91,6 +102,8 @@ export function previewDevices(domainUrl, device) {
 			height: 715
 		},
 		{
+			key: 'desktop',
+			forDevices: 'desktop mac-safari',
 			name: 'Desktop',
 			capture: `https://screenshot.akbal.dev/v1/capture?width=1920&height=1080&url=${domainUrl}`,
 			cutout: isMacSafari ? null : '/media/img/desktop-1920x1080.png',

@@ -415,10 +415,16 @@ test('SSR HTML defaults to Android guidance and normalized canonical metadata', 
 	expect(guideHtml).toContain('Install App')
 	expect(guideHtml).toContain('android-360x780.png')
 	expect(guideHtml).toContain('Home Screen')
-	expect(guideHtml).not.toContain('1920x1080')
-	expect(guideHtml).not.toContain('from your Desktop')
+	expect(guideHtml).toContain('id="guide-tab-android"')
+	expect(guideHtml).toContain('dataset.device')
 	expect(guideHtml).toContain(`href="${SITE_ORIGIN}/from/youtube.com" rel="canonical"`)
 	expect(guideHtml).toContain(`content="${SITE_ORIGIN}/from/youtube.com" property="og:url"`)
+
+	const iphoneGuideResponse = await request.get(`${BASE}/from/youtube.com`, {
+		headers: { 'user-agent': IPHONE_SAFARI_26 }
+	})
+	expect(iphoneGuideResponse.status()).toBe(200)
+	expect(await iphoneGuideResponse.text()).toBe(guideHtml)
 
 	const embedResponse = await request.get(`${BASE}/from/r34.app/embed`, {
 		headers: { 'user-agent': ANDROID_CHROME }
@@ -429,8 +435,8 @@ test('SSR HTML defaults to Android guidance and normalized canonical metadata', 
 	expect(embedHtml).toContain('Install App')
 	expect(embedHtml).toContain('android-360x780.png')
 	expect(embedHtml).toContain('Home Screen')
-	expect(embedHtml).not.toContain('1920x1080')
-	expect(embedHtml).not.toContain('from your Desktop')
+	expect(embedHtml).toContain('id="guide-tab-android"')
+	expect(embedHtml).toContain('dataset.device')
 })
 
 test('non-canonical domain URLs redirect 301 to normalized lowercase paths', async ({ request }) => {
@@ -471,7 +477,8 @@ test('Android Chrome without JS still renders Android guidance and preview', asy
 	await expect(page.locator('figure img').first()).toHaveAttribute('width', '360')
 	await expect(page.locator('figure img').first()).toHaveAttribute('height', '780')
 	await assertPreviewImageVisible(page)
-	expect(await page.content()).not.toContain('from your Desktop')
+	await expect(page.getByText('from your Desktop')).toBeHidden()
+	expect(await page.locator('.steps-pane').innerText()).not.toContain('from your Desktop')
 
 	const embedResponse = await page.goto(`${BASE}/from/youtube.com/embed`)
 	expect(embedResponse?.status()).toBe(200)
@@ -771,10 +778,10 @@ test('in-app WebView shows copy-link banner and fits one viewport', async ({ bro
 
 		await page.goto(`${BASE}/from/youtube.com`)
 		await expect(page.getByText('Open this page in your browser to install youtube.com')).toBeVisible()
+		await expect(page.getByRole('tab', { name: 'iOS / iPadOS' })).toHaveAttribute('aria-selected', 'true')
 		await page.getByRole('button', { name: 'Copy link' }).click()
 		await expect(page.getByText('Link copied to clipboard')).toBeVisible()
 		expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
-		await expect(page.getByRole('tab', { name: 'iOS / iPadOS' })).toHaveAttribute('aria-selected', 'true')
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 		await assertSingleViewportFit(page, {
 			minStepFontPx: 14,

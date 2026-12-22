@@ -1,5 +1,5 @@
 <script>
-	import { onDestroy } from 'svelte'
+	import { onDestroy, onMount } from 'svelte'
 	import { browser } from '$app/environment'
 	import InstallGuide from '$lib/components/InstallGuide.svelte'
 	import { detectDevice } from '$lib/device.js'
@@ -12,6 +12,12 @@
 	export const domainUrl = new URL(`https://${domain}`).toString()
 
 	const device = detectDevice(browser ? navigator : {})
+	let hydrated =
+		browser && (!document.documentElement.dataset.device || document.documentElement.dataset.hydrated === '1')
+
+	onMount(() => {
+		hydrated = true
+	})
 
 	let feedback = ''
 	/** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -110,7 +116,7 @@
 		mode="full"
 	>
 		<svelte:fragment slot="banner">
-			{#if device.isWebView}
+			{#if !hydrated || device.isWebView}
 				<div
 					class="webview-banner alert alert-warning flex w-full max-w-5xl shrink-0 flex-row items-center justify-between gap-2 px-3 py-1.5 text-left"
 					role="status"
@@ -131,7 +137,7 @@
 						{/if}
 					</div>
 					<button
-						class="btn btn-sm h-7 min-h-0 shrink-0 px-2.5 text-xs"
+						class="btn no-animation btn-sm h-7 min-h-0 shrink-0 px-2.5 text-xs"
 						type="button"
 						on:click={copyLinkFromBanner}
 					>
@@ -151,7 +157,7 @@
 			<div class="flex gap-1.5 md:gap-2">
 				<!-- Copy button -->
 				<button
-					class="btn btn-ghost btn-outline btn-sm h-7 min-h-0 gap-1 px-2.5 text-xs md:h-8 md:gap-1.5 md:text-sm"
+					class="btn btn-ghost btn-outline no-animation btn-sm h-7 min-h-0 gap-1 px-2.5 text-xs md:h-8 md:gap-1.5 md:text-sm"
 					type="button"
 					on:click={copyUrl}
 				>
@@ -177,7 +183,7 @@
 
 				<!-- Share button -->
 				<button
-					class="btn btn-ghost btn-outline btn-sm h-7 min-h-0 gap-1 px-2.5 text-xs md:h-8 md:gap-1.5 md:text-sm"
+					class="btn btn-ghost btn-outline no-animation btn-sm h-7 min-h-0 gap-1 px-2.5 text-xs md:h-8 md:gap-1.5 md:text-sm"
 					type="button"
 					on:click={shareUrl}
 				>
@@ -214,6 +220,10 @@
 </main>
 
 <style>
+	:global(html:not([data-webview='1'])) .webview-banner {
+		display: none !important;
+	}
+
 	/* In-app WebView banner: compact below 720px height without shifting surrounding guide chrome. */
 	@media (max-height: 720px) {
 		.webview-banner {
