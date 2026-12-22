@@ -237,7 +237,7 @@ describe('extractHtmlMeta & parseManifest', () => {
 			false
 		)
 
-		// Missing or cross-origin start_url fails; same-origin on CDN manifest passes.
+		// Missing or cross-origin start_url fails; empty and same-origin start_url pass per Chromium ManifestParser.
 		assert.equal(
 			evalManifest({ name: 'A', display: 'standalone', icons: VALID_MANIFEST.icons }).checks.installable,
 			false
@@ -255,6 +255,38 @@ describe('extractHtmlMeta & parseManifest', () => {
 			).checks.installable,
 			true
 		)
+		const emptyStart = evalManifest(
+			{ ...VALID_MANIFEST, start_url: '' },
+			'https://sample.example/sub/manifest.json',
+			'https://sample.example/'
+		)
+		assert.equal(emptyStart.checks.hasValidStartUrl, true)
+		assert.equal(emptyStart.checks.installable, true)
+		assert.equal(emptyStart.manifest.startUrl, 'https://sample.example/sub/manifest.json')
+		assert.equal(emptyStart.manifest.scope, 'https://sample.example/sub/')
+
+		const whitespaceStart = evalManifest(
+			{ ...VALID_MANIFEST, start_url: '   ' },
+			'https://sample.example/sub/manifest.json',
+			'https://sample.example/'
+		)
+		assert.equal(whitespaceStart.checks.hasValidStartUrl, true)
+		assert.equal(whitespaceStart.checks.installable, true)
+		assert.equal(whitespaceStart.manifest.startUrl, 'https://sample.example/sub/manifest.json')
+
+		const crossOriginEmptyStart = evalManifest(
+			{ ...VALID_MANIFEST, start_url: '' },
+			'https://cdn.other.example/m.json',
+			'https://sample.example/'
+		)
+		assert.equal(crossOriginEmptyStart.checks.hasValidStartUrl, false)
+		assert.equal(crossOriginEmptyStart.checks.installable, false)
+		assert.equal(crossOriginEmptyStart.manifest.startUrl, 'https://sample.example/')
+
+		// Empty id is still ignored (Chromium ParseId passes ignore_empty_string=true).
+		const emptyId = evalManifest({ ...VALID_MANIFEST, id: '', start_url: '/app' })
+		assert.equal(emptyId.checks.hasExplicitId, false)
+		assert.equal(emptyId.manifest.id, 'https://sample.example/app')
 
 		// Name / short_name rules.
 		assert.equal(evalManifest({ ...VALID_MANIFEST, name: ' \t\r\n ' }).checks.installable, false)
@@ -407,6 +439,71 @@ describe('extractHtmlMeta & parseManifest', () => {
 		const fromLongStart = evalManifest({ ...VALID_MANIFEST, start_url: longStartUrl })
 		assert.equal(fromLongStart.checks.hasValidStartUrl, true)
 		assert.equal(fromLongStart.manifest.startUrl, longStartUrl)
+	})
+
+	test('decodes non-UTF-8 HTML using Content-Type charset and BOM, falling back to UTF-8 on unknown labels', () => {
+		// "価格.com" in Shift_JIS: 価 = 0x89 0xBF, 格 = 0x8A 0x69
+		const sjisBytes = Buffer.concat([
+			Buffer.from('<!doctype html><html><head><title>', 'ascii'),
+			Buffer.from([0x89, 0xbf, 0x8a, 0x69]),
+			Buffer.from('.com</title><meta name="description" content="', 'ascii'),
+			Buffer.from([0x89, 0xbf, 0x8a, 0x69]),
+			Buffer.from('"></head></html>', 'ascii')
+		])
+		const sjisMeta = extractHtmlMeta(sjisBytes, 'https://kakaku.example/', undefined, 'text/html; Charset=shift_jis')
+		assert.equal(sjisMeta.title, '価格.com')
+		assert.equal(sjisMeta.description, '価格')
+
+		// Quoted parameter decoy before real charset parameter.
+		const quotedDecoy = extractHtmlMeta(
+			sjisBytes,
+			'https://kakaku.example/',
+			undefined,
+			'text/html; foo="a; charset=windows-1252"; charset="shift_jis"'
+		)
+		assert.equal(quotedDecoy.title, '価格.com')
+
+		// "Café — €10" in Windows-1252: é=0xE9, —=0x97, €=0x80
+		const win1252Bytes = Buffer.concat([
+			Buffer.from('<html><head><title>', 'ascii'),
+			Buffer.from([0x43, 0x61, 0x66, 0xe9, 0x20, 0x97, 0x20, 0x80, 0x31, 0x30]),
+			Buffer.from('</title></head></html>', 'ascii')
+		])
+		const win1252Meta = extractHtmlMeta(
+			win1252Bytes,
+			'https://cafe.example/',
+			undefined,
+			'text/html; charset="windows-1252"'
+		)
+		assert.equal(win1252Meta.title, 'Café — €10')
+
+		// Unknown or unsupported charset labels fall back to UTF-8 without throwing.
+		const utf8Bytes = Buffer.from('<html><head><title>UTF-8 — 日本語</title></head></html>', 'utf8')
+		for (const ct of [
+			'text/html; charset=nonexistent-encoding-xyz',
+			'text/html; charset=replacement',
+			'text/html; mycharset=shift_jis'
+		]) {
+			const fallbackMeta = extractHtmlMeta(utf8Bytes, 'https://fallback.example/', undefined, ct)
+			assert.equal(fallbackMeta.title, 'UTF-8 — 日本語', `Failed fallback for ${ct}`)
+		}
+
+		// BOM overrides Content-Type per WHATWG HTML spec (UTF-8 BOM and UTF-16LE BOM).
+		const utf8BomBytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), utf8Bytes])
+		const utf8BomMeta = extractHtmlMeta(
+			utf8BomBytes,
+			'https://bom.example/',
+			undefined,
+			'text/html; charset=windows-1252'
+		)
+		assert.equal(utf8BomMeta.title, 'UTF-8 — 日本語')
+
+		const utf16LeBytes = Buffer.concat([
+			Buffer.from([0xff, 0xfe]),
+			Buffer.from('<html><head><title>UTF-16 日本語</title></head></html>', 'utf16le')
+		])
+		const utf16LeMeta = extractHtmlMeta(utf16LeBytes, 'https://bom16.example/', undefined, 'text/html')
+		assert.equal(utf16LeMeta.title, 'UTF-16 日本語')
 	})
 
 	test('parses hostile HTML shapes with linear CPU growth and stops early on 1.5 MB repeated manifest links (< 150 ms)', () => {
@@ -632,6 +729,47 @@ describe('createManifestInspector against real local servers', () => {
 				)
 			}
 
+			if (host === 'shift-jis-split.example') {
+				res.socket?.setNoDelay(true)
+				res.writeHead(200, { 'content-type': 'text/html; Charset=shift_jis' })
+				// Split Shift_JIS character 価 (0x89 0xBF) across two chunks.
+				const part1 = Buffer.concat([Buffer.from('<!doctype html><html><head><title>', 'ascii'), Buffer.from([0x89])])
+				const part2 = Buffer.concat([
+					Buffer.from([0xbf, 0x8a, 0x69]),
+					Buffer.from('.com</title><meta name="description" content="', 'ascii'),
+					Buffer.from([0x89, 0xbf, 0x8a, 0x69]),
+					Buffer.from('"></head></html>', 'ascii')
+				])
+				res.write(part1)
+				setTimeout(() => res.end(part2), 15)
+				return
+			}
+
+			if (host === 'windows-1252.example') {
+				res.writeHead(200, { 'content-type': 'text/html; charset=windows-1252' })
+				return res.end(
+					Buffer.concat([
+						Buffer.from('<html><head><title>', 'ascii'),
+						Buffer.from([0x43, 0x61, 0x66, 0xe9, 0x20, 0x97, 0x20, 0x80, 0x31, 0x30]),
+						Buffer.from('</title></head></html>', 'ascii')
+					])
+				)
+			}
+
+			if (host === 'unknown-charset.example') {
+				res.writeHead(200, { 'content-type': 'text/html; charset=totally-invalid-charset' })
+				return res.end(Buffer.from('<html><head><title>Fallback — 日本語</title></head></html>', 'utf8'))
+			}
+
+			if (host === 'utf16-bom-split.example') {
+				res.socket?.setNoDelay(true)
+				res.writeHead(200, { 'content-type': 'text/html; charset=windows-1252' })
+				const body = Buffer.from('<html><head><title>Split BOM 日本語</title></head></html>', 'utf16le')
+				res.write(Buffer.from([0xff]))
+				setTimeout(() => res.end(Buffer.concat([Buffer.from([0xfe]), body])), 15)
+				return
+			}
+
 			if (host === 'nomanifest.example') {
 				res.writeHead(200, { 'content-type': 'text/html' })
 				return res.end('<html><head><title>Plain Site</title></head><body>Hello</body></html>')
@@ -787,6 +925,25 @@ describe('createManifestInspector against real local servers', () => {
 		const oversized = await inspector.inspect('oversized-head.example')
 		assert.equal(oversized.status, 'fallback')
 		assert.equal(oversized.reason, 'response_too_large')
+	})
+
+	test('decodes Shift_JIS (split multi-byte chunks), Windows-1252, UTF-16 BOM, and unknown charset over HTTP', async () => {
+		const inspector = makeInspector({ domainCooldownMs: 0 })
+
+		const sjis = await inspector.inspect('shift-jis-split.example')
+		assert.equal(sjis.status, 'fallback')
+		assert.equal(sjis.reason, 'no_manifest')
+		assert.equal(sjis.meta.title, '価格.com')
+		assert.equal(sjis.meta.description, '価格')
+
+		const win1252 = await inspector.inspect('windows-1252.example')
+		assert.equal(win1252.meta.title, 'Café — €10')
+
+		const unknown = await inspector.inspect('unknown-charset.example')
+		assert.equal(unknown.meta.title, 'Fallback — 日本語')
+
+		const bomSplit = await inspector.inspect('utf16-bom-split.example')
+		assert.equal(bomSplit.meta.title, 'Split BOM 日本語')
 	})
 
 	test('reports null (unknown) for installable, checks, and recommendations on all fallback records', async () => {

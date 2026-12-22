@@ -1,4 +1,4 @@
-import { StringDecoder } from 'node:string_decoder'
+import { MIMEType } from 'node:util'
 import { Tokenizer } from 'htmlparser2'
 import { normalizeDomain } from '../domain.js'
 import { BOT_USER_AGENT, DEFAULT_TIMEOUT_MS, MOBILE_USER_AGENT, safeFetch, SsrfError } from './ssrf.js'
@@ -98,11 +98,11 @@ const UNKNOWN_CHECKS = Object.freeze({
 	installable: null
 })
 
-/** @param {string | undefined} raw @param {string} baseUrl @returns {string | null} */
-function resolveHttpUrl(raw, baseUrl) {
+/** @param {string | undefined} raw @param {string} baseUrl @param {boolean} [allowEmpty] @returns {string | null} */
+function resolveHttpUrl(raw, baseUrl, allowEmpty = false) {
 	if (typeof raw !== 'string') return null
 	const trimmed = raw.trim()
-	if (!trimmed) return null
+	if (!trimmed && !allowEmpty) return null
 	try {
 		const resolved = new URL(trimmed, baseUrl)
 		return resolved.protocol === 'http:' || resolved.protocol === 'https:' ? resolved.href : null
@@ -230,13 +230,71 @@ function matchesLightScreenMedia(media) {
 }
 
 /**
+ * Extract the charset parameter from a Content-Type header value using WHATWG MIMEType.
+ * @param {string | string[] | undefined} headerValue
+ * @returns {string | null}
+ */
+function parseContentTypeCharset(headerValue) {
+	const raw = Array.isArray(headerValue) ? headerValue[0] : headerValue
+	if (typeof raw !== 'string') return null
+	try {
+		const charset = new MIMEType(raw).params.get('charset')
+		return charset ? charset.replace(/^'(.*)'$/, '$1').trim() || null : null
+	} catch {
+		return null
+	}
+}
+
+/**
+ * Create a streaming WHATWG TextDecoder for a charset label, falling back to UTF-8.
+ * @param {string | null | undefined} label
+ * @returns {TextDecoder}
+ */
+function createHtmlDecoder(label) {
+	if (label) {
+		try {
+			return new TextDecoder(label)
+		} catch {
+			// Unknown or invalid charset labels fall back to UTF-8.
+		}
+	}
+	return new TextDecoder('utf-8')
+}
+
+/**
+ * Detect a UTF-8 or UTF-16 BOM prefix, or return 'more' when the buffer may still complete one.
+ * @param {Uint8Array} bytes
+ * @returns {'utf-8' | 'utf-16le' | 'utf-16be' | 'more' | null}
+ */
+function sniffBom(bytes) {
+	if (bytes.length === 0) return 'more'
+	const b0 = bytes[0]
+	if (b0 === 0xef) {
+		if (bytes.length === 1) return 'more'
+		if (bytes[1] !== 0xbb) return null
+		if (bytes.length === 2) return 'more'
+		return bytes[2] === 0xbf ? 'utf-8' : null
+	}
+	if (b0 === 0xff) {
+		if (bytes.length === 1) return 'more'
+		return bytes[1] === 0xfe ? 'utf-16le' : null
+	}
+	if (b0 === 0xfe) {
+		if (bytes.length === 1) return 'more'
+		return bytes[1] === 0xff ? 'utf-16be' : null
+	}
+	return null
+}
+
+/**
  * Linear-time streaming HTML <head> parser backed directly by htmlparser2's Tokenizer.
  * Stops on </head>, non-<head> tags, direct text in <head>, or bounded tag limits once a
  * valid manifest link is found; ignores <template>/<noscript> subtrees; respects media on
  * theme-color; and resolves HTML links against the first <base href>.
  * @param {string} pageUrl
+ * @param {string | string[] | undefined} [contentType]
  */
-function createHtmlHeadParser(pageUrl) {
+function createHtmlHeadParser(pageUrl, contentType) {
 	/** @type {string[]} */
 	let chunks = []
 	let chunkHead = 0
@@ -272,7 +330,11 @@ function createHtmlHeadParser(pageUrl) {
 	let currentAttrName = ''
 	let currentAttrVal = ''
 	let capturingAttr = false
-	const decoder = new StringDecoder('utf8')
+	const headerCharset = parseContentTypeCharset(contentType)
+	/** @type {TextDecoder | null} */
+	let decoder = null
+	/** @type {Buffer} */
+	let bomPending = Buffer.alloc(0)
 
 	function stopParsing() {
 		done = true
@@ -487,10 +549,27 @@ function createHtmlHeadParser(pageUrl) {
 		/** @param {Buffer | string} chunk */
 		write(chunk) {
 			if (done) return false
-			let str = typeof chunk === 'string' ? chunk : decoder.write(chunk)
-			if (str && !sawFirstNonEmpty) {
-				sawFirstNonEmpty = true
-				if (str.startsWith('\uFEFF')) str = str.slice(1)
+			let str = ''
+			if (typeof chunk === 'string') {
+				str = chunk
+				if (str && !sawFirstNonEmpty) {
+					sawFirstNonEmpty = true
+					if (str.startsWith('\uFEFF')) str = str.slice(1)
+				}
+			} else if (chunk.length > 0) {
+				if (!decoder) {
+					const combined = bomPending.length > 0 ? Buffer.concat([bomPending, chunk]) : chunk
+					const bom = sniffBom(combined)
+					if (bom === 'more') {
+						bomPending = Buffer.from(combined)
+						return !done
+					}
+					bomPending = Buffer.alloc(0)
+					decoder = createHtmlDecoder(bom || headerCharset)
+					str = decoder.decode(combined, { stream: true })
+				} else {
+					str = decoder.decode(chunk, { stream: true })
+				}
 			}
 			if (str) {
 				chunks.push(str)
@@ -501,12 +580,19 @@ function createHtmlHeadParser(pageUrl) {
 		/** @param {string | string[] | undefined} [linkHeader] */
 		finish(linkHeader) {
 			if (!done) {
-				const tail = decoder.end()
+				let tail = ''
+				if (!decoder && bomPending.length > 0) {
+					decoder = createHtmlDecoder(headerCharset)
+					tail = decoder.decode(bomPending)
+					bomPending = Buffer.alloc(0)
+				} else if (decoder) {
+					tail = decoder.decode()
+				}
 				if (tail) {
 					chunks.push(tail)
 					tokenizer.write(tail)
 				}
-				tokenizer.end()
+				if (!done) tokenizer.end()
 			}
 
 			// Per RFC 8288, HTTP Link headers resolve against the request URI, not HTML <base href>.
@@ -541,12 +627,13 @@ function createHtmlHeadParser(pageUrl) {
 
 /**
  * Extract manifest link, apple-touch-icon, theme-color, title, and description from HTML <head>.
- * @param {string} html
+ * @param {string | Buffer} html
  * @param {string} pageUrl
  * @param {string | string[] | undefined} [linkHeader]
+ * @param {string | string[] | undefined} [contentType]
  */
-export function extractHtmlMeta(html, pageUrl, linkHeader) {
-	const headParser = createHtmlHeadParser(pageUrl)
+export function extractHtmlMeta(html, pageUrl, linkHeader, contentType) {
+	const headParser = createHtmlHeadParser(pageUrl, contentType)
 	headParser.write(html)
 	return headParser.finish(linkHeader)
 }
@@ -638,7 +725,7 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 	const themeColor = readStr('theme_color', 64) || htmlMeta.themeColor
 	const backgroundColor = readStr('background_color', 64)
 
-	const resolvedStart = resolveHttpUrl(readFull('start_url') || undefined, manifestUrl)
+	const resolvedStart = typeof obj.start_url === 'string' ? resolveHttpUrl(obj.start_url, manifestUrl, true) : null
 	const hasValidStartUrl = Boolean(resolvedStart && new URL(resolvedStart).origin === pageOrigin)
 	const startUrl = hasValidStartUrl && resolvedStart ? resolvedStart : pageUrl
 
@@ -887,8 +974,8 @@ export function createManifestInspector(options = {}) {
 			userAgent,
 			lookup: options.lookup,
 			agent: options.agent,
-			onChunk: (chunk, { finalUrl }) => {
-				if (!headParser) headParser = createHtmlHeadParser(finalUrl)
+			onChunk: (chunk, { finalUrl, headers }) => {
+				if (!headParser) headParser = createHtmlHeadParser(finalUrl, headers['content-type'])
 				return headParser.write(chunk)
 			}
 		})
@@ -897,7 +984,7 @@ export function createManifestInspector(options = {}) {
 			return { ok: /** @type {const} */ (false), htmlRes, htmlMeta: null, meta: null }
 		}
 
-		if (!headParser) headParser = createHtmlHeadParser(htmlRes.finalUrl)
+		if (!headParser) headParser = createHtmlHeadParser(htmlRes.finalUrl, htmlRes.headers['content-type'])
 		const htmlMeta = headParser.finish(htmlRes.headers.link)
 		const meta = {
 			title: htmlMeta.title,
