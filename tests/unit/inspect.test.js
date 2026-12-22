@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import net from 'node:net'
-import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { describe, test } from 'node:test'
 import zlib from 'node:zlib'
 import { createManifestInspector, HTML_MAX_BYTES } from '../../src/lib/server/manifest.js'
@@ -107,7 +106,6 @@ describe('/api/inspect GET handler', () => {
 			rateLimiter
 		})
 
-		// Varying cf-connecting-ip from the same getClientAddress() must not bypass rate limiting.
 		const r1 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.1' }))
 		const r2 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.2' }))
 		const r3 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.3' }))
@@ -119,7 +117,6 @@ describe('/api/inspect GET handler', () => {
 		assert.equal(r3.headers.get('x-robots-tag'), 'noindex')
 		assert.ok(Number(r3.headers.get('retry-after')) >= 1)
 
-		// Distinct getClientAddress() clients get independent buckets and respect maxClients bound.
 		const c2 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.2' }))
 		const c3 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.3' }))
 		const c4 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.4' }))
@@ -128,23 +125,36 @@ describe('/api/inspect GET handler', () => {
 		assert.equal(c4.status, 200)
 		assert.equal(rateLimiter.getClientCount(), 3)
 
-		// Advancing time refills tokens.
 		fakeNow += 60000
 		const r4 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1' }))
 		assert.equal(r4.status, 200)
 	})
 
-	test('handles compressed hostile HTML pages through the real handler without stalling the event loop', async () => {
-		const makeRepeated = (/** @type {string} */ token) =>
-			zlib.gzipSync(Buffer.from(token.repeat(Math.ceil(HTML_MAX_BYTES / token.length)).slice(0, HTML_MAX_BYTES)))
+	test('handles compressed hostile HTML pages through the real handler with load-independent linear CPU cost', async () => {
+		const SMALL = 192 * 1024
+		const LARGE = HTML_MAX_BYTES // 8x SMALL
+
+		/**
+		 * @param {string} token
+		 * @param {number} bytes
+		 */
+		const makeGzip = (token, bytes) =>
+			zlib.gzipSync(Buffer.from(token.repeat(Math.ceil(bytes / token.length)).slice(0, bytes)))
+
+		/** @type {Array<[string, string]>} */
+		const cases = [
+			['comment', '<!--'],
+			['template', '<template>'],
+			['diva', '<div a>'],
+			['link', '<link '],
+			['title', '<title ']
+		]
 
 		/** @type {Record<string, Buffer>} */
-		const payloads = {
-			'comment-1.example': makeRepeated('<!--'),
-			'comment-2.example': makeRepeated('<!--'),
-			'link-1.example': makeRepeated('<link '),
-			'title-1.example': makeRepeated('<title '),
-			'comment-3.example': makeRepeated('<!--')
+		const payloads = {}
+		for (const [id, token] of cases) {
+			payloads[`${id}-small.example`] = makeGzip(token, SMALL)
+			payloads[`${id}-large.example`] = makeGzip(token, LARGE)
 		}
 
 		const server = http.createServer((req, res) => {
@@ -181,31 +191,44 @@ describe('/api/inspect GET handler', () => {
 		const inspector = createManifestInspector({
 			protocol: 'http:',
 			lookup: async () => [{ address: PUBLIC_IP, family: 4 }],
-			agent: new LocalAgent()
+			agent: new LocalAgent(),
+			maxEntries: 0,
+			domainCooldownMs: 0
 		})
 		const handler = _createInspectGetHandler({
 			inspect: (domain) => inspector.inspect(domain),
-			rateLimiter: _createRateLimiter({ maxRequests: 30, windowMs: 60000 })
+			rateLimiter: _createRateLimiter({ maxRequests: 60, windowMs: 60000 })
 		})
 
-		const monitor = monitorEventLoopDelay({ resolution: 10 })
-		monitor.enable()
-		try {
-			const responses = await Promise.all(
-				Object.keys(payloads).map((host) => handler(makeEvent(`?domain=${host}`, { ip: '198.51.100.99' })))
-			)
-			for (const res of responses) {
+		/** @param {string} host */
+		const runOne = async (host) => {
+			let best = Infinity
+			for (let i = 0; i < 2; i++) {
+				const startCpu = process.cpuUsage()
+				const res = await handler(makeEvent(`?domain=${host}`, { ip: '198.51.100.99' }))
+				const delta = process.cpuUsage(startCpu)
 				assert.equal(res.status, 200)
 				const body = await res.json()
 				assert.equal(body.status, 'fallback')
-				assert.equal(body.reason, 'no_manifest')
+				assert.equal(body.reason, 'no_manifest', `Expected no_manifest (not timeout) for ${host}`)
+				const ms = (delta.user + delta.system) / 1000
+				if (ms < best) best = ms
 			}
-		} finally {
-			monitor.disable()
-			await new Promise((resolve) => server.close(() => resolve(undefined)))
+			return best
 		}
 
-		const maxStallMs = monitor.max / 1e6
-		assert.ok(maxStallMs < 100, `Expected event-loop stall < 100 ms, got ${maxStallMs.toFixed(2)} ms`)
+		try {
+			for (const [id] of cases) {
+				const smallCpuMs = await runOne(`${id}-small.example`)
+				const largeCpuMs = await runOne(`${id}-large.example`)
+				const allowedMs = Math.max(smallCpuMs * 20, 80)
+				assert.ok(
+					largeCpuMs <= allowedMs,
+					`Handler CPU for "${id}" grew super-linearly: 192KB=${smallCpuMs.toFixed(2)}ms, 1.5MB=${largeCpuMs.toFixed(2)}ms (limit ${allowedMs.toFixed(2)}ms)`
+				)
+			}
+		} finally {
+			await new Promise((resolve) => server.close(() => resolve(undefined)))
+		}
 	})
 })

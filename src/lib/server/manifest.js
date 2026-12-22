@@ -1,11 +1,10 @@
 import { StringDecoder } from 'node:string_decoder'
-import { Parser } from 'htmlparser2'
+import { Tokenizer } from 'htmlparser2'
 import { normalizeDomain } from '../domain.js'
 import { DEFAULT_TIMEOUT_MS, safeFetch, SsrfError } from './ssrf.js'
 
 export const HTML_MAX_BYTES = 1536 * 1024
 const MANIFEST_MAX_BYTES = 128 * 1024
-
 const DEFAULT_MAX_ENTRIES = 1000
 const DEFAULT_HIT_TTL_MS = 6 * 60 * 60 * 1000
 const MISS_TTL_MS = 5 * 60 * 1000
@@ -14,11 +13,37 @@ const DEFAULT_MAX_CONCURRENT_FETCHES = 20
 
 const MAX_ICONS = 32
 const MAX_SCREENSHOTS = 16
+const MIN_INSTALLABLE_ICON_PX = 144
 const MIN_SCREENSHOT_EDGE = 320
 const MAX_SCREENSHOT_EDGE = 3840
 const MAX_SCREENSHOT_ASPECT_RATIO = 2.3
+const MAX_TAG_OR_ATTR_NAME = 32
+const MAX_HREF_BUFFER = 4096
+const MAX_ATTR_BUFFER = 512
 const MAX_TITLE_BUFFER = 512
+const MAX_CANDIDATE_LINKS = 32
 
+const HEAD_ALLOWED_TAGS = new Set([
+	'html',
+	'head',
+	'base',
+	'basefont',
+	'bgsound',
+	'link',
+	'meta',
+	'title',
+	'style',
+	'script',
+	'noscript',
+	'noframes',
+	'template'
+])
+/** @type {Record<string, Set<string>>} */
+const CAPTURED_TAG_ATTRS = {
+	base: new Set(['href']),
+	link: new Set(['rel', 'href', 'sizes']),
+	meta: new Set(['name', 'content'])
+}
 const DISPLAY_MODES = new Set(['fullscreen', 'standalone', 'minimal-ui', 'browser'])
 const INSTALLABLE_DISPLAY_MODES = new Set([
 	'fullscreen',
@@ -28,6 +53,25 @@ const INSTALLABLE_DISPLAY_MODES = new Set([
 	'tabbed'
 ])
 const SUPPORTED_DISPLAY_MODES = new Set([...DISPLAY_MODES, ...INSTALLABLE_DISPLAY_MODES])
+const INSTALLABLE_ICON_MIME_TYPES = new Set(['image/png', 'image/svg+xml', 'image/webp'])
+const INSTALLABLE_ICON_EXT_MIME = new Map([
+	['.png', 'image/png'],
+	['.svg', 'image/svg+xml'],
+	['.svgz', 'image/svg+xml'],
+	['.webp', 'image/webp']
+])
+/** @type {Record<string, string>} */
+const ERROR_REASON_MAP = {
+	BLOCKED_IP: 'blocked',
+	DISALLOWED_HOST: 'blocked',
+	DISALLOWED_PROTOCOL: 'blocked',
+	DISALLOWED_PORT: 'blocked',
+	TIMEOUT: 'timeout',
+	RESPONSE_TOO_LARGE: 'response_too_large',
+	TOO_MANY_REDIRECTS: 'too_many_redirects',
+	REDIRECT_LOOP: 'too_many_redirects',
+	DNS_LOOKUP_FAILED: 'dns_error'
+}
 
 /**
  * Resolve a URL relative to baseUrl, allowing only http: and https:.
@@ -41,23 +85,23 @@ function resolveHttpUrl(raw, baseUrl) {
 	if (!trimmed) return null
 	try {
 		const resolved = new URL(trimmed, baseUrl)
-		if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null
-		return resolved.href
+		return resolved.protocol === 'http:' || resolved.protocol === 'https:' ? resolved.href : null
 	} catch {
 		return null
 	}
 }
 
 /**
- * Parse the maximum square edge dimension from a sizes attribute (e.g. "192x192 512x512" or "any").
+ * Parse WxH and "any" tokens from an icon/screenshot sizes attribute.
  * @param {string | undefined} sizes
- * @returns {{ maxEdge: number, any: boolean, dimensions: Array<{ width: number, height: number }> }}
+ * @returns {{ maxEdge: number, maxSquareEdge: number, any: boolean, dimensions: Array<{ width: number, height: number }> }}
  */
 function parseIconSizes(sizes) {
 	if (typeof sizes !== 'string' || !sizes.trim()) {
-		return { maxEdge: 0, any: false, dimensions: [] }
+		return { maxEdge: 0, maxSquareEdge: 0, any: false, dimensions: [] }
 	}
 	let maxEdge = 0
+	let maxSquareEdge = 0
 	let any = false
 	/** @type {Array<{ width: number, height: number }>} */
 	const dimensions = []
@@ -74,147 +118,116 @@ function parseIconSizes(sizes) {
 		dimensions.push({ width, height })
 		const edge = Math.min(width, height)
 		if (edge > maxEdge) maxEdge = edge
+		if (width === height && width > maxSquareEdge) maxSquareEdge = width
 	}
-
-	return { maxEdge, any, dimensions }
+	return { maxEdge, maxSquareEdge, any, dimensions }
 }
 
 /**
- * Parse RFC 8288 HTTP Link headers for rel="manifest",
- * preserving commas inside <...> URIs and "..." quoted parameter values.
+ * Parse RFC 8288 HTTP Link headers for rel="manifest", preserving commas inside <...> and "...".
  * @param {string | string[] | undefined} headerValue
  * @param {string} baseUrl
  * @returns {string | null}
  */
 function parseLinkHeaderManifest(headerValue, baseUrl) {
 	if (!headerValue) return null
-
-	const headers = Array.isArray(headerValue) ? headerValue : [headerValue]
-
-	for (const header of headers) {
+	for (const header of Array.isArray(headerValue) ? headerValue : [headerValue]) {
 		if (typeof header !== 'string') continue
 		let i = 0
 		const len = header.length
+		const skipWs = () => {
+			while (i < len && (header[i] === ' ' || header[i] === '\t')) i++
+		}
 
 		while (i < len) {
 			while (i < len && (header[i] === ' ' || header[i] === '\t' || header[i] === ',')) i++
 			if (i >= len) break
-
 			if (header[i] !== '<') {
 				let inQuotes = false
 				while (i < len) {
-					const ch = header[i]
+					const ch = header[i++]
 					if (inQuotes) {
-						if (ch === '\\' && i + 1 < len) {
-							i += 2
-							continue
-						}
-						if (ch === '"') inQuotes = false
-					} else if (ch === '"') {
-						inQuotes = true
-					} else if (ch === ',') {
-						i++
-						break
-					}
-					i++
+						if (ch === '\\' && i < len) i++
+						else if (ch === '"') inQuotes = false
+					} else if (ch === '"') inQuotes = true
+					else if (ch === ',') break
 				}
 				continue
 			}
 
-			i++
-			const uriEnd = header.indexOf('>', i)
+			const uriEnd = header.indexOf('>', ++i)
 			if (uriEnd === -1) break
 			const targetUri = header.slice(i, uriEnd).trim()
 			i = uriEnd + 1
 
 			/** @type {string | null} */
 			let relValue = null
-
 			while (i < len) {
-				while (i < len && (header[i] === ' ' || header[i] === '\t')) i++
+				skipWs()
 				if (i >= len) break
 				if (header[i] === ',') {
 					i++
 					break
 				}
-				if (header[i] !== ';') {
-					i++
-					continue
-				}
-				i++
-
-				while (i < len && (header[i] === ' ' || header[i] === '\t')) i++
+				if (header[i++] !== ';') continue
+				skipWs()
 				const nameStart = i
-				while (
-					i < len &&
-					header[i] !== '=' &&
-					header[i] !== ';' &&
-					header[i] !== ',' &&
-					header[i] !== ' ' &&
-					header[i] !== '\t'
-				) {
-					i++
-				}
+				while (i < len && !'=,; \t'.includes(header[i])) i++
 				const paramName = header.slice(nameStart, i).toLowerCase()
-
-				while (i < len && (header[i] === ' ' || header[i] === '\t')) i++
+				skipWs()
 				let paramVal = ''
 				if (i < len && header[i] === '=') {
 					i++
-					while (i < len && (header[i] === ' ' || header[i] === '\t')) i++
+					skipWs()
 					if (i < len && header[i] === '"') {
 						i++
 						while (i < len) {
 							if (header[i] === '\\' && i + 1 < len) {
 								paramVal += header[i + 1]
 								i += 2
-								continue
-							}
-							if (header[i] === '"') {
+							} else if (header[i] === '"') {
 								i++
 								break
+							} else {
+								paramVal += header[i++]
 							}
-							paramVal += header[i]
-							i++
 						}
 					} else {
 						const valStart = i
-						while (i < len && header[i] !== ';' && header[i] !== ',' && header[i] !== ' ' && header[i] !== '\t') {
-							i++
-						}
+						while (i < len && !';, \t'.includes(header[i])) i++
 						paramVal = header.slice(valStart, i)
 					}
 				}
-
-				if (paramName === 'rel' && relValue === null) {
-					relValue = paramVal
-				}
+				if (paramName === 'rel' && relValue === null) relValue = paramVal
 			}
 
-			if (relValue) {
-				const rels = relValue.toLowerCase().split(/\s+/).filter(Boolean)
-				if (rels.includes('manifest')) {
-					const resolved = resolveHttpUrl(targetUri, baseUrl)
-					if (resolved) return resolved
-				}
+			if (relValue && relValue.toLowerCase().split(/\s+/).includes('manifest')) {
+				const resolved = resolveHttpUrl(targetUri, baseUrl)
+				if (resolved) return resolved
 			}
 		}
 	}
-
 	return null
 }
 
 /**
- * Create a streaming HTML <head> parser backed by htmlparser2.
- * Stops tokenizing as soon as </head> or <body> is reached.
+ * Linear-time streaming HTML <head> parser backed directly by htmlparser2's Tokenizer
+ * (no open-tag nesting stack). Stops on </head> or the first non-<head> tag, ignores
+ * <template>/<noscript> subtrees, and resolves HTML links against the first <base href>.
  * @param {string} pageUrl
  */
 function createHtmlHeadParser(pageUrl) {
-	/** @type {string | null} */
-	let manifestUrl = null
-	/** @type {string | null} */
-	let appleTouchIcon = null
-	let bestAppleIconEdge = -1
+	/** @type {string[]} */
+	let chunks = []
+	let chunkHead = 0
+	let bufferOffset = 0
+
+	/** @type {string[]} */
+	const manifestHrefs = []
+	/** @type {Array<{ href: string, sizes: string | undefined }>} */
+	const appleIconCandidates = []
+	let seenBaseHref = false
+	let documentBaseUrl = pageUrl
 	/** @type {string | null} */
 	let themeColor = null
 	/** @type {string | null} */
@@ -224,129 +237,260 @@ function createHtmlHeadParser(pageUrl) {
 	let hasTitle = false
 	let titleText = ''
 	let templateDepth = 0
+	let inNoscript = false
 	let done = false
 
+	let currentTag = ''
+	/** @type {Set<string> | null} */
+	let wantedAttrs = null
+	/** @type {Record<string, string> | null} */
+	let currentAttrs = null
+	let currentAttrName = ''
+	let currentAttrVal = ''
+	let capturingAttr = false
 	const decoder = new StringDecoder('utf8')
 
-	const parser = new Parser(
+	/** @param {number} absIndex */
+	function discardBefore(absIndex) {
+		while (chunkHead < chunks.length && absIndex - bufferOffset >= chunks[chunkHead].length) {
+			bufferOffset += chunks[chunkHead].length
+			chunks[chunkHead++] = ''
+		}
+		if (chunkHead >= 64 && chunkHead * 2 >= chunks.length) {
+			chunks = chunks.slice(chunkHead)
+			chunkHead = 0
+		}
+	}
+
+	/** @param {number} start @param {number} end */
+	function getSlice(start, end) {
+		if (end <= start) return ''
+		discardBefore(start)
+		if (chunkHead >= chunks.length) return ''
+		let idx = chunkHead
+		let offset = bufferOffset
+		let slice = chunks[idx].slice(start - offset, end - offset)
+		while (end - offset > chunks[idx].length) {
+			offset += chunks[idx++].length
+			if (idx >= chunks.length) break
+			slice += chunks[idx].slice(0, end - offset)
+		}
+		return slice
+	}
+
+	/** @param {number} start @param {number} end */
+	function readShortLower(start, end) {
+		const name = end - start <= MAX_TAG_OR_ATTR_NAME ? getSlice(start, end).toLowerCase() : ''
+		discardBefore(end)
+		return name
+	}
+
+	function resetTag() {
+		currentTag = ''
+		wantedAttrs = null
+		currentAttrs = null
+		currentAttrName = ''
+		currentAttrVal = ''
+		capturingAttr = false
+	}
+
+	/** @param {number} end */
+	function finishOpenTag(end) {
+		discardBefore(end)
+		if (!done && currentAttrs) {
+			if (currentTag === 'base') {
+				if (!seenBaseHref && Object.hasOwn(currentAttrs, 'href')) {
+					seenBaseHref = true
+					const resolved = resolveHttpUrl(currentAttrs.href, pageUrl)
+					if (resolved) documentBaseUrl = resolved
+				}
+			} else if (currentTag === 'link' && currentAttrs.href) {
+				const rels = (currentAttrs.rel || '').toLowerCase().split(/\s+/).filter(Boolean)
+				if (rels.includes('manifest') && manifestHrefs.length < MAX_CANDIDATE_LINKS) {
+					manifestHrefs.push(currentAttrs.href)
+				}
+				if (
+					(rels.includes('apple-touch-icon') || rels.includes('apple-touch-icon-precomposed')) &&
+					appleIconCandidates.length < MAX_CANDIDATE_LINKS
+				) {
+					appleIconCandidates.push({ href: currentAttrs.href, sizes: currentAttrs.sizes })
+				}
+			} else if (currentTag === 'meta') {
+				const metaName = (currentAttrs.name || '').trim().toLowerCase()
+				const content = (currentAttrs.content || '').trim()
+				if (metaName === 'theme-color' && !themeColor && content) themeColor = content.slice(0, 64)
+				else if (metaName === 'description' && !description && content) description = content.slice(0, 300)
+			}
+		}
+		resetTag()
+	}
+
+	/** @param {number} _s @param {number} end */
+	const drop = (_s, end) => discardBefore(end)
+
+	const tokenizer = new Tokenizer(
+		{ decodeEntities: true },
 		{
-			onopentag(name, attrs) {
-				if (done) return
+			onopentagname(start, end) {
+				if (done) return discardBefore(end)
+				const name = readShortLower(start, end)
+				resetTag()
+				if (inNoscript) return
+				if (templateDepth > 0) {
+					if (name === 'template') templateDepth += 1
+					return
+				}
 				if (name === 'template') {
 					templateDepth += 1
 					return
 				}
-				if (templateDepth > 0) return
-
-				if (name === 'body') {
+				if (name === 'noscript') {
+					inNoscript = true
+					return
+				}
+				if (!HEAD_ALLOWED_TAGS.has(name)) {
 					done = true
-					parser.pause()
+					tokenizer.pause()
 					return
 				}
-
-				if (name === 'link') {
-					const rels = (attrs.rel || '').toLowerCase().split(/\s+/).filter(Boolean)
-					if (!manifestUrl && rels.includes('manifest') && attrs.href) {
-						manifestUrl = resolveHttpUrl(attrs.href, pageUrl)
-					}
-					if (rels.includes('apple-touch-icon') || rels.includes('apple-touch-icon-precomposed')) {
-						const iconUrl = resolveHttpUrl(attrs.href, pageUrl)
-						if (iconUrl) {
-							const { maxEdge } = parseIconSizes(attrs.sizes)
-							if (maxEdge > bestAppleIconEdge) {
-								bestAppleIconEdge = maxEdge
-								appleTouchIcon = iconUrl
-							}
-						}
-					}
-					return
-				}
-
-				if (name === 'meta') {
-					const metaName = (attrs.name || '').trim().toLowerCase()
-					const content = (attrs.content || '').trim()
-					if (metaName === 'theme-color' && !themeColor && content) {
-						themeColor = content.slice(0, 64)
-					} else if (metaName === 'description' && !description && content) {
-						description = content.slice(0, 300)
-					}
-					return
-				}
-
 				if (name === 'title' && !hasTitle) {
 					inTitle = true
-				}
-			},
-			ontext(text) {
-				if (done || !inTitle || templateDepth > 0) return
-				if (titleText.length < MAX_TITLE_BUFFER) {
-					const normalized = text.replace(/[ \t\r\n\f]+/g, ' ')
-					if (titleText || normalized !== ' ') {
-						titleText += normalized.slice(0, MAX_TITLE_BUFFER - titleText.length)
-					}
-				}
-			},
-			onclosetag(name) {
-				if (done) return
-				if (name === 'template' && templateDepth > 0) {
-					templateDepth -= 1
 					return
 				}
-				if (templateDepth > 0) return
-
+				const attrSet = CAPTURED_TAG_ATTRS[name]
+				if (attrSet) {
+					currentTag = name
+					wantedAttrs = attrSet
+					currentAttrs = {}
+				}
+			},
+			onattribname(start, end) {
+				if (done || !wantedAttrs || !currentAttrs) return discardBefore(end)
+				const name = readShortLower(start, end)
+				capturingAttr = wantedAttrs.has(name) && !Object.hasOwn(currentAttrs, name)
+				currentAttrName = capturingAttr ? name : ''
+				currentAttrVal = ''
+			},
+			onattribdata(start, end) {
+				if (!done && capturingAttr) {
+					const limit = currentAttrName === 'href' ? MAX_HREF_BUFFER : MAX_ATTR_BUFFER
+					if (currentAttrVal.length < limit) {
+						currentAttrVal += getSlice(start, Math.min(end, start + (limit - currentAttrVal.length)))
+					}
+				}
+				discardBefore(end)
+			},
+			onattribentity(cp) {
+				if (done || !capturingAttr) return
+				const limit = currentAttrName === 'href' ? MAX_HREF_BUFFER : MAX_ATTR_BUFFER
+				if (currentAttrVal.length < limit) currentAttrVal += String.fromCodePoint(cp)
+			},
+			onattribend(_quote, end) {
+				discardBefore(end)
+				if (done || !capturingAttr || !currentAttrs) return
+				currentAttrs[currentAttrName] = currentAttrVal
+				currentAttrName = ''
+				currentAttrVal = ''
+				capturingAttr = false
+			},
+			onopentagend: finishOpenTag,
+			onselfclosingtag: finishOpenTag,
+			ontext(start, end) {
+				if (done || !inTitle || templateDepth > 0 || inNoscript || titleText.length >= MAX_TITLE_BUFFER) {
+					return discardBefore(end)
+				}
+				const normalized = getSlice(start, end).replace(/[ \t\r\n\f]+/g, ' ')
+				discardBefore(end)
+				if (titleText || normalized !== ' ') {
+					titleText += normalized.slice(0, MAX_TITLE_BUFFER - titleText.length)
+				}
+			},
+			ontextentity(cp, end) {
+				discardBefore(end)
+				if (done || !inTitle || templateDepth > 0 || inNoscript || titleText.length >= MAX_TITLE_BUFFER) return
+				if (cp === 32 || cp === 9 || cp === 10 || cp === 12 || cp === 13) {
+					if (titleText && !titleText.endsWith(' ')) titleText += ' '
+				} else {
+					titleText += String.fromCodePoint(cp)
+				}
+			},
+			onclosetag(start, end) {
+				if (done) return discardBefore(end)
+				const name = readShortLower(start, end)
+				if (inNoscript) {
+					if (name === 'noscript') inNoscript = false
+					return
+				}
+				if (templateDepth > 0) {
+					if (name === 'template') templateDepth -= 1
+					return
+				}
 				if (name === 'title' && inTitle) {
 					inTitle = false
 					hasTitle = true
-					return
-				}
-				if (name === 'head') {
+				} else if (name === 'head') {
 					done = true
-					parser.pause()
+					tokenizer.pause()
 				}
-			}
-		},
-		{
-			decodeEntities: true,
-			lowerCaseTags: true,
-			lowerCaseAttributeNames: true
+			},
+			oncomment: drop,
+			ondeclaration: drop,
+			oncdata: drop,
+			onprocessinginstruction: drop,
+			onend() {}
 		}
 	)
 
 	return {
-		/**
-		 * Feed a Buffer or string chunk. Returns false once </head> or <body> is reached.
-		 * @param {Buffer | string} chunk
-		 * @returns {boolean}
-		 */
+		/** @param {Buffer | string} chunk */
 		write(chunk) {
 			if (done) return false
 			const str = typeof chunk === 'string' ? chunk : decoder.write(chunk)
-			if (str) parser.write(str)
+			if (str) {
+				chunks.push(str)
+				tokenizer.write(str)
+			}
 			return !done
 		},
-		/**
-		 * Finalize parsing and fall back to HTTP Link header if no HTML manifest link was found.
-		 * @param {string | string[] | undefined} [linkHeader]
-		 */
+		/** @param {string | string[] | undefined} [linkHeader] */
 		finish(linkHeader) {
 			if (!done) {
 				const tail = decoder.end()
-				if (tail) parser.write(tail)
-				parser.end()
+				if (tail) {
+					chunks.push(tail)
+					tokenizer.write(tail)
+				}
+				tokenizer.end()
 			}
+
+			let manifestUrl = manifestHrefs.map((h) => resolveHttpUrl(h, documentBaseUrl)).find(Boolean) || null
 			if (!manifestUrl) {
+				// Per RFC 8288, HTTP Link headers resolve against the request URI, not HTML <base href>.
 				manifestUrl = parseLinkHeaderManifest(linkHeader, pageUrl)
 			}
-			const title =
-				titleText
-					.replace(/[ \t\r\n\f]+/g, ' ')
-					.trim()
-					.slice(0, 120) || null
+
+			/** @type {string | null} */
+			let appleTouchIcon = null
+			let bestAppleIconEdge = -1
+			for (const candidate of appleIconCandidates) {
+				const iconUrl = resolveHttpUrl(candidate.href, documentBaseUrl)
+				if (!iconUrl) continue
+				const { maxEdge } = parseIconSizes(candidate.sizes)
+				if (maxEdge > bestAppleIconEdge) {
+					bestAppleIconEdge = maxEdge
+					appleTouchIcon = iconUrl
+				}
+			}
+
 			return {
 				manifestUrl,
 				appleTouchIcon,
 				themeColor,
-				title,
+				title:
+					titleText
+						.replace(/[ \t\r\n\f]+/g, ' ')
+						.trim()
+						.slice(0, 120) || null,
 				description
 			}
 		}
@@ -366,51 +510,63 @@ export function extractHtmlMeta(html, pageUrl, linkHeader) {
 }
 
 /**
- * Returns true if an icon declares a usable app-icon purpose (any or maskable).
- * @param {{ purpose: string[] }} icon
- * @returns {boolean}
+ * Matches Chromium ManifestIconSelector::IsIconTypeSupported (limited_image_types_for_installable_icon=true).
+ * @param {{ src: string, type: string | null }} icon
+ * @returns {string | null}
  */
-function hasUsableIconPurpose(icon) {
-	return icon.purpose.includes('any') || icon.purpose.includes('maskable')
+function getInstallableIconMimeType(icon) {
+	if (icon.type) {
+		const normalized = icon.type.trim().toLowerCase()
+		return INSTALLABLE_ICON_MIME_TYPES.has(normalized) ? normalized : null
+	}
+	try {
+		const pathname = new URL(icon.src).pathname
+		const filename = pathname.slice(pathname.lastIndexOf('/') + 1)
+		const dotIdx = filename.lastIndexOf('.')
+		return dotIdx > 0 ? INSTALLABLE_ICON_EXT_MIME.get(filename.slice(dotIdx).toLowerCase()) || null : null
+	} catch {
+		return null
+	}
 }
 
 /**
- * Returns true if screenshot dimensions satisfy Chromium rich-install bounds:
- * each edge in [320, 3840] and aspect ratio <= 2.3.
- * @param {number} width
- * @param {number} height
- * @returns {boolean}
+ * Matches Chromium DoesManifestContainRequiredIcon / ManifestIconSelector:
+ * purpose includes "any", supported MIME type (PNG/SVG/WebP), and size "any" or square >= minSize.
+ * @param {{ src: string, type: string | null, purpose: string[], maxSquareEdge: number, any: boolean }} icon
+ * @param {number} minSize
  */
+function isInstallableIcon(icon, minSize) {
+	return (
+		icon.purpose.includes('any') &&
+		Boolean(getInstallableIconMimeType(icon)) &&
+		(icon.any || icon.maxSquareEdge >= minSize)
+	)
+}
+
+/** @param {number} width @param {number} height */
 function isValidScreenshotDimension(width, height) {
 	const minEdge = Math.min(width, height)
 	const maxEdge = Math.max(width, height)
-	if (minEdge < MIN_SCREENSHOT_EDGE || maxEdge > MAX_SCREENSHOT_EDGE) return false
-	return maxEdge / minEdge <= MAX_SCREENSHOT_ASPECT_RATIO
+	return (
+		minEdge >= MIN_SCREENSHOT_EDGE && maxEdge <= MAX_SCREENSHOT_EDGE && maxEdge / minEdge <= MAX_SCREENSHOT_ASPECT_RATIO
+	)
 }
 
-/**
- * Pick the highest-resolution HTTPS icon >= 128px for UI display.
- * @param {Array<{ src: string, maxEdge: number, any: boolean, purpose: string[] }>} icons
- * @returns {string | null}
- */
+/** @param {Array<{ src: string, maxEdge: number, any: boolean, purpose: string[] }>} icons */
 function pickBestHttpsIcon(icons) {
 	/** @type {string | null} */
 	let bestSrc = null
 	let bestScore = -1
-
 	for (const icon of icons) {
 		if (!icon.src.startsWith('https://')) continue
-		if (!hasUsableIconPurpose(icon)) continue
+		if (!icon.purpose.includes('any') && !icon.purpose.includes('maskable')) continue
 		if (!icon.any && icon.maxEdge < 128) continue
-		const sizeScore = icon.any ? 1024 : Math.min(icon.maxEdge, 1024)
-		const purposeBonus = icon.purpose.includes('any') ? 100 : 0
-		const score = sizeScore + purposeBonus
+		const score = (icon.any ? 1024 : Math.min(icon.maxEdge, 1024)) + (icon.purpose.includes('any') ? 100 : 0)
 		if (score > bestScore) {
 			bestScore = score
 			bestSrc = icon.src
 		}
 	}
-
 	return bestSrc
 }
 
@@ -422,18 +578,14 @@ function pickBestHttpsIcon(icons) {
  * @param {ReturnType<typeof extractHtmlMeta>} htmlMeta
  */
 export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
-	const cleaned = rawText.replace(/^\uFEFF/, '')
 	/** @type {unknown} */
 	let data
 	try {
-		data = JSON.parse(cleaned)
+		data = JSON.parse(rawText.replace(/^\uFEFF/, ''))
 	} catch {
 		return null
 	}
-
-	if (!data || typeof data !== 'object' || Array.isArray(data)) {
-		return null
-	}
+	if (!data || typeof data !== 'object' || Array.isArray(data)) return null
 
 	const obj = /** @type {Record<string, unknown>} */ (data)
 	const pageOrigin = new URL(pageUrl).origin
@@ -445,16 +597,21 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 		const trimmed = value.trim()
 		return trimmed ? trimmed.slice(0, maxLen) : null
 	}
+	const readSingleLine = (/** @type {string} */ key, maxLen = 200) => {
+		const raw = readString(key, maxLen)
+		return raw ? raw.replace(/[\r\n\t]+/g, '') || null : null
+	}
 
-	const name = readString('name', 120)
-	const shortName = readString('short_name', 60)
+	const name = readSingleLine('name', 120)
+	const shortName = readSingleLine('short_name', 60)
 	const description = readString('description', 300) || htmlMeta.description
 	const themeColor = readString('theme_color', 64) || htmlMeta.themeColor
 	const backgroundColor = readString('background_color', 64)
 
 	const rawStartUrl = readString('start_url', 512)
 	const resolvedStart = rawStartUrl ? resolveHttpUrl(rawStartUrl, manifestUrl) : null
-	const startUrl = resolvedStart && new URL(resolvedStart).origin === pageOrigin ? resolvedStart : pageUrl
+	const hasValidStartUrl = Boolean(resolvedStart && new URL(resolvedStart).origin === pageOrigin)
+	const startUrl = hasValidStartUrl && resolvedStart ? resolvedStart : pageUrl
 
 	const rawScope = readString('scope', 512)
 	const resolvedScope = rawScope ? resolveHttpUrl(rawScope, manifestUrl) : null
@@ -467,19 +624,13 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			: defaultScope
 
 	const rawId = readString('id', 512)
-	let resolvedId = null
-	if (rawId) {
-		const candidateId = resolveHttpUrl(rawId, `${pageOrigin}/`)
-		if (candidateId && new URL(candidateId).origin === pageOrigin) {
-			resolvedId = candidateId.replace(/#.*$/, '')
-		}
-	}
+	const candidateId = rawId ? resolveHttpUrl(rawId, `${pageOrigin}/`) : null
+	const resolvedId = candidateId && new URL(candidateId).origin === pageOrigin ? candidateId.replace(/#.*$/, '') : null
 	const explicitId = resolvedId !== null
 	const id = resolvedId || startUrl.replace(/#.*$/, '')
 
 	const rawDisplay = readString('display', 40)
 	const display = rawDisplay && DISPLAY_MODES.has(rawDisplay.toLowerCase()) ? rawDisplay.toLowerCase() : 'browser'
-
 	const displayOverride = Array.isArray(obj.display_override)
 		? obj.display_override
 				.filter((d) => typeof d === 'string')
@@ -487,11 +638,10 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 				.filter(Boolean)
 				.slice(0, 8)
 		: []
-
 	const effectiveDisplay = displayOverride.find((mode) => SUPPORTED_DISPLAY_MODES.has(mode)) || display
 	const preferRelatedApplications = obj.prefer_related_applications === true
 
-	/** @type {Array<{ src: string, sizes: string | null, type: string | null, purpose: string[], maxEdge: number, any: boolean }>} */
+	/** @type {Array<{ src: string, sizes: string | null, type: string | null, purpose: string[], maxEdge: number, maxSquareEdge: number, any: boolean }>} */
 	const icons = []
 	if (Array.isArray(obj.icons)) {
 		for (const item of obj.icons) {
@@ -502,16 +652,27 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			if (!src) continue
 			const sizes = typeof iconObj.sizes === 'string' ? iconObj.sizes.trim().slice(0, 64) || null : null
 			const type = typeof iconObj.type === 'string' ? iconObj.type.trim().slice(0, 64) || null : null
-			const purposeTokens =
-				typeof iconObj.purpose === 'string'
-					? iconObj.purpose
-							.toLowerCase()
-							.split(/\s+/)
-							.filter((p) => p === 'any' || p === 'maskable' || p === 'monochrome')
-					: []
-			const purpose = purposeTokens.length > 0 ? purposeTokens : ['any']
+			/** @type {string[]} */
+			let purpose
+			if (typeof iconObj.purpose !== 'string' || !iconObj.purpose.trim()) {
+				purpose = ['any']
+			} else {
+				purpose = iconObj.purpose
+					.toLowerCase()
+					.split(/\s+/)
+					.filter((p) => p === 'any' || p === 'maskable' || p === 'monochrome')
+				if (purpose.length === 0) continue
+			}
 			const parsedSize = parseIconSizes(sizes || undefined)
-			icons.push({ src, sizes, type, purpose, maxEdge: parsedSize.maxEdge, any: parsedSize.any })
+			icons.push({
+				src,
+				sizes,
+				type,
+				purpose,
+				maxEdge: parsedSize.maxEdge,
+				maxSquareEdge: parsedSize.maxSquareEdge,
+				any: parsedSize.any
+			})
 		}
 	}
 
@@ -533,31 +694,23 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			const label = typeof shotObj.label === 'string' ? shotObj.label.trim().slice(0, 120) || null : null
 
 			if (sizes) {
-				const parsedSize = parseIconSizes(sizes)
-				for (const dim of parsedSize.dimensions) {
+				for (const dim of parseIconSizes(sizes).dimensions) {
 					if (!isValidScreenshotDimension(dim.width, dim.height)) continue
-					if (formFactor === 'narrow') {
-						if (dim.height >= dim.width) hasNarrowScreenshot = true
-					} else if (formFactor === 'wide') {
-						if (dim.width >= dim.height) hasWideScreenshot = true
-					} else {
-						if (dim.height > dim.width) hasNarrowScreenshot = true
-						if (dim.width > dim.height) hasWideScreenshot = true
+					if (formFactor === 'narrow' ? dim.height >= dim.width : !formFactor && dim.height > dim.width) {
+						hasNarrowScreenshot = true
+					}
+					if (formFactor === 'wide' ? dim.width >= dim.height : !formFactor && dim.width > dim.height) {
+						hasWideScreenshot = true
 					}
 				}
 			}
-
 			screenshots.push({ src, sizes, type, formFactor, label })
 		}
 	}
 
 	const hasName = Boolean(name || shortName)
 	const hasInstallableDisplay = INSTALLABLE_DISPLAY_MODES.has(effectiveDisplay)
-	const hasIcon192 = icons.some((icon) => hasUsableIconPurpose(icon) && (icon.any || icon.maxEdge >= 192))
-	const hasIcon512 = icons.some((icon) => hasUsableIconPurpose(icon) && (icon.any || icon.maxEdge >= 512))
-	const hasMaskableIcon = icons.some((icon) => icon.purpose.includes('maskable'))
-	const hasAppleTouchIcon = Boolean(htmlMeta.appleTouchIcon)
-	const hasRichInstallScreenshots = hasNarrowScreenshot || hasWideScreenshot
+	const hasInstallableIcon = icons.some((icon) => isInstallableIcon(icon, MIN_INSTALLABLE_ICON_PX))
 
 	return {
 		manifest: {
@@ -582,47 +735,33 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			https: isHttps,
 			hasManifest: true,
 			hasName,
+			hasValidStartUrl,
 			hasExplicitId: explicitId,
 			hasInstallableDisplay,
-			hasIcon192,
-			hasIcon512,
-			hasMaskableIcon,
-			hasAppleTouchIcon,
+			hasInstallableIcon,
+			hasMaskableIcon: icons.some((icon) => icon.purpose.includes('maskable')),
+			hasAppleTouchIcon: Boolean(htmlMeta.appleTouchIcon),
 			hasNarrowScreenshot,
 			hasWideScreenshot,
-			hasRichInstallScreenshots,
-			installable: isHttps && hasName && hasInstallableDisplay && hasIcon192 && hasIcon512 && !preferRelatedApplications
+			hasRichInstallScreenshots: hasNarrowScreenshot || hasWideScreenshot,
+			installable:
+				isHttps &&
+				hasName &&
+				hasValidStartUrl &&
+				hasInstallableDisplay &&
+				hasInstallableIcon &&
+				!preferRelatedApplications
+		},
+		recommendations: {
+			hasIcon192: icons.some((icon) => isInstallableIcon(icon, 192)),
+			hasIcon512: icons.some((icon) => isInstallableIcon(icon, 512))
 		}
 	}
 }
 
-/**
- * Map internal SSRF/network errors to safe public reason codes without leaking host details.
- * @param {unknown} err
- * @returns {string}
- */
+/** @param {unknown} err */
 function mapErrorReason(err) {
-	if (err instanceof SsrfError) {
-		switch (err.code) {
-			case 'BLOCKED_IP':
-			case 'DISALLOWED_HOST':
-			case 'DISALLOWED_PROTOCOL':
-			case 'DISALLOWED_PORT':
-				return 'blocked'
-			case 'TIMEOUT':
-				return 'timeout'
-			case 'RESPONSE_TOO_LARGE':
-				return 'response_too_large'
-			case 'TOO_MANY_REDIRECTS':
-			case 'REDIRECT_LOOP':
-				return 'too_many_redirects'
-			case 'DNS_LOOKUP_FAILED':
-				return 'dns_error'
-			default:
-				return 'upstream_error'
-		}
-	}
-	return 'upstream_error'
+	return err instanceof SsrfError ? ERROR_REASON_MAP[err.code] || 'upstream_error' : 'upstream_error'
 }
 
 /**
@@ -639,7 +778,6 @@ function mapErrorReason(err) {
 function buildFallbackRecord(domain, reason, fetchedAt, extra = {}) {
 	const pageUrl = extra.pageUrl || null
 	const meta = extra.meta || { title: null, description: null, themeColor: null, appleTouchIcon: null }
-	const isHttps = Boolean(pageUrl && pageUrl.startsWith('https://'))
 	return {
 		status: /** @type {const} */ ('fallback'),
 		domain,
@@ -650,20 +788,21 @@ function buildFallbackRecord(domain, reason, fetchedAt, extra = {}) {
 		manifest: null,
 		meta,
 		checks: {
-			https: isHttps,
+			https: Boolean(pageUrl && pageUrl.startsWith('https://')),
 			hasManifest: false,
 			hasName: false,
+			hasValidStartUrl: false,
 			hasExplicitId: false,
 			hasInstallableDisplay: false,
-			hasIcon192: false,
-			hasIcon512: false,
+			hasInstallableIcon: false,
 			hasMaskableIcon: false,
 			hasAppleTouchIcon: Boolean(meta.appleTouchIcon),
 			hasNarrowScreenshot: false,
 			hasWideScreenshot: false,
 			hasRichInstallScreenshots: false,
 			installable: false
-		}
+		},
+		recommendations: { hasIcon192: false, hasIcon512: false }
 	}
 }
 
@@ -708,56 +847,26 @@ export function createManifestInspector(options = {}) {
 			cache.delete(key)
 			return null
 		}
-		// Refresh LRU recency.
 		cache.delete(key)
 		cache.set(key, entry)
 		return entry.value
 	}
 
-	/**
-	 * @param {string} key
-	 * @param {any} value
-	 * @param {number} ttlMs
-	 */
+	/** @param {string} key @param {any} value @param {number} ttlMs */
 	function setCached(key, value, ttlMs) {
 		if (maxEntries <= 0) return
 		cache.delete(key)
 		cache.set(key, { value, expiresAt: now() + ttlMs })
-		while (cache.size > maxEntries) {
-			const oldest = cache.keys().next().value
-			if (oldest === undefined) break
-			cache.delete(oldest)
-		}
+		while (cache.size > maxEntries) cache.delete(/** @type {string} */ (cache.keys().next().value))
 	}
 
-	/**
-	 * Record an upstream fetch timestamp in a bounded map.
-	 * @param {string} domain
-	 * @param {number} timestamp
-	 */
-	function recordFetchAttempt(domain, timestamp) {
-		lastFetchAt.delete(domain)
-		lastFetchAt.set(domain, timestamp)
-		const maxTracked = Math.max(maxEntries * 2, 100)
-		while (lastFetchAt.size > maxTracked) {
-			const oldest = lastFetchAt.keys().next().value
-			if (oldest === undefined) break
-			lastFetchAt.delete(oldest)
-		}
-	}
-
-	/**
-	 * Fetch HTML and manifest for a validated domain within the total timeout budget.
-	 * @param {string} domain
-	 */
+	/** @param {string} domain */
 	async function fetchAndInspect(domain) {
 		const fetchedAt = new Date(now()).toISOString()
 		const deadline = Date.now() + timeoutMs
-
 		try {
 			/** @type {ReturnType<typeof createHtmlHeadParser> | null} */
 			let headParser = null
-
 			const htmlRes = await safeFetch(`${protocol}//${domain}/`, {
 				maxBytes: HTML_MAX_BYTES,
 				timeoutMs: Math.max(1, deadline - Date.now()),
@@ -784,10 +893,7 @@ export function createManifestInspector(options = {}) {
 			}
 
 			if (!htmlMeta.manifestUrl) {
-				return buildFallbackRecord(domain, 'no_manifest', fetchedAt, {
-					pageUrl: htmlRes.finalUrl,
-					meta
-				})
+				return buildFallbackRecord(domain, 'no_manifest', fetchedAt, { pageUrl: htmlRes.finalUrl, meta })
 			}
 
 			const remainingForManifest = deadline - Date.now()
@@ -816,7 +922,6 @@ export function createManifestInspector(options = {}) {
 			}
 
 			const parsed = parseManifest(manifestRes.body.toString('utf8'), manifestRes.finalUrl, htmlRes.finalUrl, htmlMeta)
-
 			if (!parsed) {
 				return buildFallbackRecord(domain, 'invalid_manifest', fetchedAt, {
 					pageUrl: htmlRes.finalUrl,
@@ -834,22 +939,18 @@ export function createManifestInspector(options = {}) {
 				manifestUrl: manifestRes.finalUrl,
 				manifest: parsed.manifest,
 				meta,
-				checks: parsed.checks
+				checks: parsed.checks,
+				recommendations: parsed.recommendations
 			}
 		} catch (err) {
 			return buildFallbackRecord(domain, mapErrorReason(err), fetchedAt)
 		}
 	}
 
-	/**
-	 * Inspect a user-supplied domain safely with caching, single-flight, and throttling.
-	 * @param {string} rawDomain
-	 */
+	/** @param {string} rawDomain */
 	async function inspect(rawDomain) {
 		const domain = normalizeDomain(rawDomain)
-		if (!domain) {
-			throw new SsrfError('DISALLOWED_HOST', 'Invalid domain')
-		}
+		if (!domain) throw new SsrfError('DISALLOWED_HOST', 'Invalid domain')
 
 		const cached = getCached(domain)
 		if (cached) return cached
@@ -862,39 +963,32 @@ export function createManifestInspector(options = {}) {
 		if (domainCooldownMs > 0 && previousAttempt !== undefined && currentTime - previousAttempt < domainCooldownMs) {
 			return buildFallbackRecord(domain, 'rate_limited', new Date(currentTime).toISOString())
 		}
-
 		if (inFlight.size >= maxConcurrentFetches) {
 			return buildFallbackRecord(domain, 'busy', new Date(currentTime).toISOString())
 		}
 
-		recordFetchAttempt(domain, currentTime)
+		lastFetchAt.delete(domain)
+		lastFetchAt.set(domain, currentTime)
+		const maxTracked = Math.max(maxEntries * 2, 100)
+		while (lastFetchAt.size > maxTracked) lastFetchAt.delete(/** @type {string} */ (lastFetchAt.keys().next().value))
 
 		const promise = fetchAndInspect(domain)
 			.then((record) => {
-				const ttl = record.status === 'ok' ? hitTtlMs : MISS_TTL_MS
-				setCached(domain, record, ttl)
+				setCached(domain, record, record.status === 'ok' ? hitTtlMs : MISS_TTL_MS)
 				return record
 			})
-			.finally(() => {
-				inFlight.delete(domain)
-			})
+			.finally(() => inFlight.delete(domain))
 
 		inFlight.set(domain, promise)
 		return promise
 	}
 
-	return {
-		inspect,
-		getCacheSize: () => cache.size
-	}
+	return { inspect, getCacheSize: () => cache.size }
 }
 
 const defaultInspector = createManifestInspector()
 
-/**
- * Inspect a domain using the shared server-side manifest inspector.
- * @param {string} rawDomain
- */
+/** @param {string} rawDomain */
 export function inspectDomain(rawDomain) {
 	return defaultInspector.inspect(rawDomain)
 }

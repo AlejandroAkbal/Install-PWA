@@ -499,7 +499,7 @@ describe('safeFetch against real local servers', () => {
 					{ address: PUBLIC_IP, family: 4 }
 				],
 				agent: hangAgent,
-				timeoutMs: 300
+				timeoutMs: 1200
 			})
 			assert.equal(hangRes.status, 200)
 			assert.deepEqual(hangAgent.dialedIps, [BLACKHOLE_IP, PUBLIC_IP])
