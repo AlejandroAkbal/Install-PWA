@@ -71,19 +71,34 @@ export function _createRateLimiter(options = {}) {
 }
 
 /**
+ * Check whether cf-connecting-ip should be trusted via explicit proxy configuration.
+ * @returns {boolean}
+ */
+function shouldTrustCfConnectingIp() {
+	const value = (process.env.TRUST_CF_CONNECTING_IP || '').trim().toLowerCase()
+	return value === 'true' || value === '1'
+}
+
+/**
  * Extract a client identifier for per-client rate limiting.
+ * Uses adapter-node's native getClientAddress() by default (which also honors
+ * adapter-node's ADDRESS_HEADER / XFF_DEPTH when configured). Only reads
+ * cf-connecting-ip directly when explicitly enabled.
  * @param {Request} request
  * @param {() => string} [getClientAddress]
+ * @param {boolean} [trustCfConnectingIp]
  * @returns {string}
  */
-function resolveClientKey(request, getClientAddress) {
-	const cfIp = request.headers.get('cf-connecting-ip')
-	if (cfIp && cfIp.trim()) return cfIp.trim().slice(0, 64)
+function resolveClientKey(request, getClientAddress, trustCfConnectingIp = false) {
+	if (trustCfConnectingIp) {
+		const cfIp = request.headers.get('cf-connecting-ip')
+		if (cfIp && cfIp.trim()) return cfIp.trim().slice(0, 64)
+	}
 
 	if (typeof getClientAddress === 'function') {
 		try {
 			const addr = getClientAddress()
-			if (addr) return addr
+			if (addr && addr.trim()) return addr.trim().slice(0, 64)
 		} catch {
 			// Fallback when client address is unavailable.
 		}
@@ -96,7 +111,8 @@ function resolveClientKey(request, getClientAddress) {
  * Build a GET handler for /api/inspect with injectable inspector and rate limiter.
  * @param {{
  *   inspect?: (domain: string) => Promise<any>,
- *   rateLimiter?: ReturnType<typeof _createRateLimiter>
+ *   rateLimiter?: ReturnType<typeof _createRateLimiter>,
+ *   trustCfConnectingIp?: boolean
  * }} [deps]
  */
 export function _createInspectGetHandler(deps = {}) {
@@ -110,7 +126,8 @@ export function _createInspectGetHandler(deps = {}) {
 			return json({ error: 'Invalid domain' }, { status: 400, headers: NO_STORE_HEADERS })
 		}
 
-		const clientKey = resolveClientKey(request, getClientAddress)
+		const trustCf = deps.trustCfConnectingIp !== undefined ? deps.trustCfConnectingIp : shouldTrustCfConnectingIp()
+		const clientKey = resolveClientKey(request, getClientAddress, trustCf)
 		const rate = rateLimiter.consume(clientKey)
 		if (!rate.allowed) {
 			return json(

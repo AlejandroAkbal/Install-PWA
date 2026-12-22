@@ -12,6 +12,7 @@ const DEFAULT_MAX_BYTES = 256 * 1024
 
 const USER_AGENT = 'InstallPWA-Inspect/1.0 (+https://www.installpwa.com)'
 const IPV4_COMPAT_DOTTED = /^::(?=\d+\.\d+\.\d+\.\d+$)/
+const FALLBACK_CONNECT_ERROR_CODES = new Set(['ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ETIMEDOUT'])
 
 export class SsrfError extends Error {
 	/**
@@ -23,6 +24,34 @@ export class SsrfError extends Error {
 		this.name = 'SsrfError'
 		this.code = code
 	}
+}
+
+class RetryableConnectError extends Error {
+	/**
+	 * @param {SsrfError} ssrfError
+	 */
+	constructor(ssrfError) {
+		super(ssrfError.message)
+		this.ssrfError = ssrfError
+	}
+}
+
+/**
+ * Extract a Node errno code from an error or AggregateError.
+ * @param {unknown} err
+ * @returns {string | null}
+ */
+function getErrorCode(err) {
+	if (!err || typeof err !== 'object') return null
+	const withCode = /** @type {{ code?: unknown, errors?: unknown[] }} */ (err)
+	if (typeof withCode.code === 'string') return withCode.code
+	if (Array.isArray(withCode.errors)) {
+		for (const nested of withCode.errors) {
+			const code = getErrorCode(nested)
+			if (code) return code
+		}
+	}
+	return null
 }
 
 /**
@@ -114,11 +143,11 @@ export function validateHopUrl(rawUrl) {
  */
 
 /**
- * Resolve DNS once within remainingMs, validate every returned IP, and return the pinned record.
+ * Resolve DNS once within remainingMs, validate every returned IP, and return all pinned records.
  * @param {string} hostname
  * @param {LookupAllFn} lookup
  * @param {number} remainingMs
- * @returns {Promise<LookupRecord>}
+ * @returns {Promise<LookupRecord[]>}
  */
 async function resolveAndPin(hostname, lookup, remainingMs) {
 	if (remainingMs <= 0) {
@@ -146,15 +175,23 @@ async function resolveAndPin(hostname, lookup, remainingMs) {
 		throw new SsrfError('DNS_LOOKUP_FAILED', `No DNS records for ${hostname}`)
 	}
 
+	/** @type {LookupRecord[]} */
+	const validated = []
+	/** @type {Set<string>} */
+	const seen = new Set()
+
 	for (const record of records) {
 		if (!record || typeof record.address !== 'string' || isBlockedIp(record.address)) {
 			throw new SsrfError('BLOCKED_IP', `Resolved to blocked IP address for ${hostname}`)
 		}
+		const address = record.address.trim()
+		if (seen.has(address)) continue
+		seen.add(address)
+		const family = record.family === 4 || record.family === 6 ? record.family : net.isIPv6(address) ? 6 : 4
+		validated.push({ address, family })
 	}
 
-	const first = records[0]
-	const family = first.family === 4 || first.family === 6 ? first.family : net.isIPv6(first.address) ? 6 : 4
-	return { address: first.address, family }
+	return validated
 }
 
 /**
@@ -162,7 +199,7 @@ async function resolveAndPin(hostname, lookup, remainingMs) {
  * @param {URL} url
  * @param {string} hostname
  * @param {LookupRecord} pinned
- * @param {{ accept: string, maxBytes: number, remainingMs: number, agent?: http.Agent | false }} opts
+ * @param {{ accept: string, maxBytes: number, remainingMs: number, connectTimeoutMs?: number, agent?: http.Agent | false }} opts
  * @returns {Promise<{ status: number, headers: http.IncomingHttpHeaders, body: Buffer }>}
  */
 function requestPinned(url, hostname, pinned, opts) {
@@ -210,12 +247,22 @@ function requestPinned(url, hostname, pinned, opts) {
 		let activeRes = null
 		/** @type {import('node:stream').Readable | null} */
 		let activeStream = null
+		/** @type {ReturnType<typeof setTimeout> | undefined} */
+		let connectTimer
+
+		const clearConnectTimer = () => {
+			if (connectTimer !== undefined) {
+				clearTimeout(connectTimer)
+				connectTimer = undefined
+			}
+		}
 
 		/** @param {Error} err */
 		const fail = (err) => {
 			if (settled) return
 			settled = true
 			clearTimeout(timer)
+			clearConnectTimer()
 			if (activeStream && activeStream !== activeRes) activeStream.destroy()
 			if (activeRes) activeRes.destroy()
 			req.destroy()
@@ -227,10 +274,12 @@ function requestPinned(url, hostname, pinned, opts) {
 			if (settled) return
 			settled = true
 			clearTimeout(timer)
+			clearConnectTimer()
 			resolve(result)
 		}
 
 		const req = transport.request(reqOptions, (res) => {
+			clearConnectTimer()
 			activeRes = res
 			const status = res.statusCode || 0
 
@@ -316,12 +365,75 @@ function requestPinned(url, hostname, pinned, opts) {
 			fail(new SsrfError('TIMEOUT', 'Upstream request timed out'))
 		}, opts.remainingMs)
 
-		req.on('error', () => {
+		if (opts.connectTimeoutMs !== undefined && opts.connectTimeoutMs < opts.remainingMs) {
+			connectTimer = setTimeout(() => {
+				if (!activeRes) {
+					fail(new RetryableConnectError(new SsrfError('TIMEOUT', 'Upstream connection timed out')))
+				}
+			}, opts.connectTimeoutMs)
+
+			req.on('socket', (socket) => {
+				if (!socket.connecting) {
+					clearConnectTimer()
+				} else {
+					socket.once('connect', clearConnectTimer)
+				}
+			})
+		}
+
+		req.on('error', (err) => {
+			const code = getErrorCode(err)
+			if (!activeRes && code && FALLBACK_CONNECT_ERROR_CODES.has(code)) {
+				const ssrfCode = code === 'ETIMEDOUT' ? 'TIMEOUT' : 'REQUEST_FAILED'
+				fail(new RetryableConnectError(new SsrfError(ssrfCode, 'Upstream connection failed')))
+				return
+			}
 			fail(new SsrfError('REQUEST_FAILED', 'Upstream connection failed'))
 		})
 
 		req.end()
 	})
+}
+
+/**
+ * Try each validated DNS record in order on connection-level failures within deadline.
+ * @param {URL} url
+ * @param {string} hostname
+ * @param {LookupRecord[]} pinnedRecords
+ * @param {{ accept: string, maxBytes: number, deadline: number, agent?: http.Agent | false }} opts
+ * @returns {Promise<{ status: number, headers: http.IncomingHttpHeaders, body: Buffer }>}
+ */
+async function requestWithFallback(url, hostname, pinnedRecords, opts) {
+	/** @type {SsrfError | null} */
+	let lastError = null
+
+	for (let i = 0; i < pinnedRecords.length; i++) {
+		const remainingMs = opts.deadline - Date.now()
+		if (remainingMs <= 0) {
+			throw new SsrfError('TIMEOUT', 'Upstream request timed out')
+		}
+
+		const remainingCount = pinnedRecords.length - i
+		const connectTimeoutMs = remainingCount > 1 ? Math.max(1, Math.floor(remainingMs / remainingCount)) : undefined
+
+		try {
+			return await requestPinned(url, hostname, pinnedRecords[i], {
+				accept: opts.accept,
+				maxBytes: opts.maxBytes,
+				remainingMs,
+				connectTimeoutMs,
+				agent: opts.agent
+			})
+		} catch (err) {
+			if (err instanceof RetryableConnectError) {
+				lastError = err.ssrfError
+				continue
+			}
+			throw err
+		}
+	}
+
+	throw lastError || new SsrfError('REQUEST_FAILED', 'Upstream connection failed')
 }
 
 /**
@@ -363,11 +475,11 @@ export async function safeFetch(rawUrl, options = {}) {
 		}
 		visited.add(url.href)
 
-		const pinned = await resolveAndPin(hostname, lookup, deadline - Date.now())
-		const res = await requestPinned(url, hostname, pinned, {
+		const pinnedRecords = await resolveAndPin(hostname, lookup, deadline - Date.now())
+		const res = await requestWithFallback(url, hostname, pinnedRecords, {
 			accept,
 			maxBytes,
-			remainingMs: deadline - Date.now(),
+			deadline,
 			agent: options.agent
 		})
 

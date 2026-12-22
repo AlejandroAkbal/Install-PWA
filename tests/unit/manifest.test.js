@@ -125,6 +125,115 @@ describe('extractHtmlMeta & parseManifest', () => {
 		assert.equal(parsed.checks.swHint, true)
 		assert.equal(parsed.checks.installable, true)
 	})
+
+	test('rejects monochrome-only icons and undersized/extreme screenshots from installability and rich install checks', () => {
+		const htmlMeta = extractHtmlMeta('<html><head><title>Check</title></head></html>', 'https://sample.example/')
+
+		const invalidAssets = parseManifest(
+			JSON.stringify({
+				name: 'Monochrome Only',
+				display: 'standalone',
+				icons: [{ src: '/icons/mono.png', sizes: '512x512', purpose: 'monochrome' }],
+				screenshots: [
+					{ src: '/shots/tiny.png', sizes: '2x1' },
+					{ src: '/shots/tiny-wide.png', sizes: '2x1', form_factor: 'wide' },
+					{ src: '/shots/too-big.png', sizes: '4000x2000', form_factor: 'wide' },
+					{ src: '/shots/bad-ratio.png', sizes: '1000x320', form_factor: 'wide' },
+					{ src: '/shots/missing-sizes.png', form_factor: 'narrow' }
+				]
+			}),
+			'https://sample.example/manifest.json',
+			'https://sample.example/',
+			htmlMeta
+		)
+
+		if (!invalidAssets) throw new Error('Expected parsed manifest')
+		assert.equal(invalidAssets.manifest.bestIcon, null)
+		assert.equal(invalidAssets.checks.hasIcon192, false)
+		assert.equal(invalidAssets.checks.hasIcon512, false)
+		assert.equal(invalidAssets.checks.installable, false)
+		assert.equal(invalidAssets.checks.hasWideScreenshot, false)
+		assert.equal(invalidAssets.checks.hasNarrowScreenshot, false)
+		assert.equal(invalidAssets.checks.hasRichInstallScreenshots, false)
+
+		const validAssets = parseManifest(
+			JSON.stringify({
+				name: 'Usable Assets',
+				display: 'standalone',
+				icons: [{ src: '/icons/combo.png', sizes: '512x512', purpose: 'any monochrome' }],
+				screenshots: [
+					{ src: '/shots/mobile.png', sizes: '360x740' },
+					{ src: '/shots/desktop.png', sizes: '1280x720' }
+				]
+			}),
+			'https://sample.example/manifest.json',
+			'https://sample.example/',
+			htmlMeta
+		)
+
+		if (!validAssets) throw new Error('Expected parsed manifest')
+		assert.equal(validAssets.checks.hasIcon192, true)
+		assert.equal(validAssets.checks.hasIcon512, true)
+		assert.equal(validAssets.checks.installable, true)
+		assert.equal(validAssets.checks.hasNarrowScreenshot, true)
+		assert.equal(validAssets.checks.hasWideScreenshot, true)
+		assert.equal(validAssets.checks.hasRichInstallScreenshots, true)
+	})
+
+	test('sets hasExplicitId to false for cross-origin or invalid id values', () => {
+		const htmlMeta = extractHtmlMeta('<html><head></head></html>', 'https://a.example/')
+
+		const crossOrigin = parseManifest(
+			JSON.stringify({
+				id: 'https://evil.example/id',
+				name: 'Cross Origin ID',
+				start_url: '/start'
+			}),
+			'https://a.example/manifest.json',
+			'https://a.example/',
+			htmlMeta
+		)
+		if (!crossOrigin) throw new Error('Expected parsed manifest')
+		assert.equal(crossOrigin.manifest.id, 'https://a.example/start')
+		assert.equal(crossOrigin.manifest.explicitId, false)
+		assert.equal(crossOrigin.checks.hasExplicitId, false)
+
+		const invalidId = parseManifest(
+			JSON.stringify({
+				id: 'javascript:alert(1)',
+				name: 'Invalid Scheme ID',
+				start_url: '/start'
+			}),
+			'https://a.example/manifest.json',
+			'https://a.example/',
+			htmlMeta
+		)
+		if (!invalidId) throw new Error('Expected parsed manifest')
+		assert.equal(invalidId.manifest.id, 'https://a.example/start')
+		assert.equal(invalidId.manifest.explicitId, false)
+		assert.equal(invalidId.checks.hasExplicitId, false)
+	})
+
+	test('decodes numeric and named HTML entities cleanly and parses RFC 8288 Link headers with commas', () => {
+		const html = `<!doctype html>
+<html>
+  <head>
+    <title>Idea &#x1F4A1; &#8212; Code &#123;A&nbsp;B&#125; &amp;lt;ok&gt; &copy;</title>
+    <meta name="description" content="Fast &mdash; reliable &apos;web&apos;&hellip; &#0;">
+  </head>
+</html>`
+
+		const linkHeader = [
+			'</decoy.json>; title="; rel=manifest"; rel="preload", </style.css>; title="Main, \\"Quoted\\"; v1"; rel="stylesheet"',
+			'</assets/v1,2/site.webmanifest>; title="One, Two"; rel="preload manifest", </sw,v2.js>; rel=serviceworker'
+		]
+
+		const meta = extractHtmlMeta(html, 'https://header.example/', linkHeader)
+		assert.equal(meta.title, 'Idea \u{1F4A1} \u2014 Code {A\u00a0B} &lt;ok> \u00a9')
+		assert.equal(meta.description, "Fast \u2014 reliable 'web'\u2026 \uFFFD")
+		assert.equal(meta.manifestUrl, 'https://header.example/assets/v1,2/site.webmanifest')
+		assert.equal(meta.swHint, true)
+	})
 })
 
 describe('createManifestInspector against real local servers', () => {

@@ -6,22 +6,33 @@ import zlib from 'node:zlib'
 import { isBlockedIp, safeFetch, SsrfError, validateHopUrl } from '../../src/lib/server/ssrf.js'
 
 const PUBLIC_IP = '93.184.216.34'
+const UNREACHABLE_IP = '93.184.216.35'
+const BLACKHOLE_IP = '93.184.216.36'
 const PUBLIC_PORT = 4210
 const TRAP_PORT = 4211
 
 /**
  * Custom http.Agent that invokes the request's lookup function (honoring DNS pinning),
- * records the exact IP dialed, and routes PUBLIC_IP -> PUBLIC_PORT and 127.0.0.1 -> TRAP_PORT.
+ * records the exact IP dialed, and routes PUBLIC_IP -> PUBLIC_PORT, optional failure IPs,
+ * and 127.0.0.1 -> TRAP_PORT.
  */
 class LocalRoutingAgent extends http.Agent {
 	/**
-	 * @param {{ publicPort: number, trapPort: number }} ports
+	 * @param {{
+	 *   publicPort: number,
+	 *   trapPort: number,
+	 *   closedPort?: number,
+	 *   errorByIp?: Record<string, string>,
+	 *   hangIps?: Set<string>
+	 * }} ports
 	 */
 	constructor(ports) {
 		super({ keepAlive: false })
 		this.ports = ports
 		/** @type {string[]} */
 		this.dialedIps = []
+		/** @type {Set<net.Socket>} */
+		this.hangingSockets = new Set()
 	}
 
 	/**
@@ -45,11 +56,41 @@ class LocalRoutingAgent extends http.Agent {
 			const dialedIp = first.address
 			this.dialedIps.push(dialedIp)
 
-			const targetPort = dialedIp === PUBLIC_IP ? this.ports.publicPort : this.ports.trapPort
+			const simulatedCode = this.ports.errorByIp?.[dialedIp]
+			if (simulatedCode) {
+				const simErr = /** @type {NodeJS.ErrnoException} */ (new Error(`Simulated ${simulatedCode}`))
+				simErr.code = simulatedCode
+				if (cb) cb(simErr)
+				return
+			}
+
+			if (this.ports.hangIps?.has(dialedIp)) {
+				const socket = new net.Socket()
+				Object.defineProperty(socket, 'connecting', { value: true, configurable: true })
+				this.hangingSockets.add(socket)
+				socket.once('close', () => this.hangingSockets.delete(socket))
+				if (cb) cb(null, socket)
+				return
+			}
+
+			const targetPort =
+				dialedIp === PUBLIC_IP
+					? this.ports.publicPort
+					: dialedIp === UNREACHABLE_IP && this.ports.closedPort
+						? this.ports.closedPort
+						: this.ports.trapPort
 			const socket = net.connect({ host: '127.0.0.1', port: targetPort })
 			if (cb) cb(null, socket)
 		})
 		return undefined
+	}
+
+	destroyAll() {
+		for (const socket of this.hangingSockets) {
+			socket.destroy()
+		}
+		this.hangingSockets.clear()
+		this.destroy()
 	}
 }
 
@@ -405,6 +446,82 @@ describe('safeFetch against real local servers', () => {
 			(err) => err instanceof SsrfError && err.code === 'BLOCKED_IP'
 		)
 		assert.equal(agent.dialedIps.length, 0)
+		assert.equal(trapHits, 0)
+	})
+
+	test('falls back from unreachable first validated IP to healthy second validated IP while still pinning', async () => {
+		trapHits = 0
+
+		// Reserve and immediately close a local port to trigger a real ECONNREFUSED.
+		const tempServer = net.createServer()
+		await new Promise((resolve) => tempServer.listen(4214, '127.0.0.1', () => resolve(undefined)))
+		await new Promise((resolve) => tempServer.close(() => resolve(undefined)))
+
+		let lookupCalls = 0
+		const multiLookup = async () => {
+			lookupCalls += 1
+			return [
+				{ address: UNREACHABLE_IP, family: 4 },
+				{ address: PUBLIC_IP, family: 4 }
+			]
+		}
+
+		const agent = new LocalRoutingAgent({ publicPort: PUBLIC_PORT, trapPort: TRAP_PORT, closedPort: 4214 })
+		const res = await safeFetch('http://multi-ip.example/ok', { lookup: multiLookup, agent })
+		assert.equal(res.status, 200)
+		assert.equal(res.body.toString('utf8'), 'public-ok')
+		assert.equal(lookupCalls, 1, 'DNS must be resolved once per hop even with IP fallback')
+		assert.deepEqual(agent.dialedIps, [UNREACHABLE_IP, PUBLIC_IP])
+		assert.equal(trapHits, 0)
+
+		// Also falls back on ENETUNREACH / EHOSTUNREACH / ETIMEDOUT and connect timeouts.
+		for (const code of ['ENETUNREACH', 'EHOSTUNREACH', 'ETIMEDOUT']) {
+			const errAgent = new LocalRoutingAgent({
+				publicPort: PUBLIC_PORT,
+				trapPort: TRAP_PORT,
+				errorByIp: { [UNREACHABLE_IP]: code }
+			})
+			const ok = await safeFetch('http://fallback-code.example/ok', { lookup: multiLookup, agent: errAgent })
+			assert.equal(ok.status, 200)
+			assert.deepEqual(errAgent.dialedIps, [UNREACHABLE_IP, PUBLIC_IP])
+		}
+
+		// Connect-timeout fallback when first validated IP blackholes SYN packets.
+		const hangAgent = new LocalRoutingAgent({
+			publicPort: PUBLIC_PORT,
+			trapPort: TRAP_PORT,
+			hangIps: new Set([BLACKHOLE_IP])
+		})
+		try {
+			const hangRes = await safeFetch('http://blackhole-first.example/ok', {
+				lookup: async () => [
+					{ address: BLACKHOLE_IP, family: 4 },
+					{ address: PUBLIC_IP, family: 4 }
+				],
+				agent: hangAgent,
+				timeoutMs: 300
+			})
+			assert.equal(hangRes.status, 200)
+			assert.deepEqual(hangAgent.dialedIps, [BLACKHOLE_IP, PUBLIC_IP])
+		} finally {
+			hangAgent.destroyAll()
+		}
+
+		// Still blocks the entire lookup if any record is private/blocked.
+		const blockedAgent = new LocalRoutingAgent({ publicPort: PUBLIC_PORT, trapPort: TRAP_PORT, closedPort: 4214 })
+		await assert.rejects(
+			() =>
+				safeFetch('http://mixed-fallback.example/ok', {
+					lookup: async () => [
+						{ address: UNREACHABLE_IP, family: 4 },
+						{ address: PUBLIC_IP, family: 4 },
+						{ address: '127.0.0.1', family: 4 }
+					],
+					agent: blockedAgent
+				}),
+			(err) => err instanceof SsrfError && err.code === 'BLOCKED_IP'
+		)
+		assert.equal(blockedAgent.dialedIps.length, 0)
 		assert.equal(trapHits, 0)
 	})
 

@@ -13,27 +13,73 @@ const DEFAULT_MAX_CONCURRENT_FETCHES = 20
 
 const MAX_ICONS = 32
 const MAX_SCREENSHOTS = 16
+const MIN_SCREENSHOT_EDGE = 320
+const MAX_SCREENSHOT_EDGE = 3840
+const MAX_SCREENSHOT_ASPECT_RATIO = 2.3
 
 const DISPLAY_MODES = new Set(['fullscreen', 'standalone', 'minimal-ui', 'browser'])
 const INSTALLABLE_DISPLAY_MODES = new Set(['fullscreen', 'standalone', 'minimal-ui', 'window-controls-overlay'])
 
-const HTML_ENTITY_MAP = /** @type {Record<string, string>} */ ({
-	'&amp;': '&',
-	'&lt;': '<',
-	'&gt;': '>',
-	'&quot;': '"',
-	'&#39;': "'",
-	'&#x27;': "'"
+const NAMED_HTML_ENTITIES = /** @type {Record<string, string>} */ ({
+	amp: '&',
+	lt: '<',
+	gt: '>',
+	quot: '"',
+	apos: "'",
+	nbsp: '\u00a0',
+	ensp: '\u2002',
+	emsp: '\u2003',
+	thinsp: '\u2009',
+	ndash: '\u2013',
+	mdash: '\u2014',
+	lsquo: '\u2018',
+	rsquo: '\u2019',
+	sbquo: '\u201a',
+	ldquo: '\u201c',
+	rdquo: '\u201d',
+	bdquo: '\u201e',
+	laquo: '\u00ab',
+	raquo: '\u00bb',
+	hellip: '\u2026',
+	bull: '\u2022',
+	middot: '\u00b7',
+	copy: '\u00a9',
+	reg: '\u00ae',
+	trade: '\u2122',
+	times: '\u00d7',
+	divide: '\u00f7',
+	plusmn: '\u00b1',
+	deg: '\u00b0',
+	sect: '\u00a7',
+	para: '\u00b6',
+	cent: '\u00a2',
+	pound: '\u00a3',
+	yen: '\u00a5',
+	euro: '\u20ac',
+	larr: '\u2190',
+	uarr: '\u2191',
+	rarr: '\u2192',
+	darr: '\u2193'
 })
 
 /**
- * Decode basic HTML entities in short head text/attributes.
+ * Decode numeric (decimal/hex) and common named HTML entities in a single pass.
  * @param {string} value
  * @returns {string}
  */
 function decodeHtmlEntities(value) {
-	return value.replace(/&(?:amp|lt|gt|quot|#39|#x27);/gi, (match) => {
-		return HTML_ENTITY_MAP[match.toLowerCase()] || match
+	return value.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z][a-z0-9]{1,15}));/gi, (match, dec, hex, named) => {
+		if (dec !== undefined || hex !== undefined) {
+			const codePoint = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16)
+			if (codePoint <= 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) {
+				return '\uFFFD'
+			}
+			return String.fromCodePoint(codePoint)
+		}
+		if (named !== undefined) {
+			return NAMED_HTML_ENTITIES[named] || NAMED_HTML_ENTITIES[named.toLowerCase()] || match
+		}
+		return match
 	})
 }
 
@@ -107,7 +153,8 @@ function parseIconSizes(sizes) {
 }
 
 /**
- * Parse HTTP Link headers for rel="manifest" or rel="serviceworker".
+ * Parse RFC 8288 HTTP Link headers for rel="manifest" or rel="serviceworker",
+ * preserving commas inside <...> URIs and "..." quoted parameter values.
  * @param {string | string[] | undefined} headerValue
  * @param {string} baseUrl
  * @returns {{ manifestUrl: string | null, hasServiceWorkerLink: boolean }}
@@ -117,17 +164,117 @@ function parseLinkHeader(headerValue, baseUrl) {
 	let hasServiceWorkerLink = false
 	if (!headerValue) return { manifestUrl, hasServiceWorkerLink }
 
-	const joined = Array.isArray(headerValue) ? headerValue.join(',') : headerValue
-	for (const part of joined.split(',')) {
-		const urlMatch = /<([^>]+)>/.exec(part)
-		const relMatch = /;\s*rel\s*=\s*(?:"([^"]+)"|([^\s;,]+))/i.exec(part)
-		if (!urlMatch || !relMatch) continue
-		const rels = (relMatch[1] || relMatch[2] || '').toLowerCase().split(/\s+/)
-		if (!manifestUrl && rels.includes('manifest')) {
-			manifestUrl = resolveHttpUrl(urlMatch[1], baseUrl)
-		}
-		if (rels.includes('serviceworker')) {
-			hasServiceWorkerLink = true
+	const headers = Array.isArray(headerValue) ? headerValue : [headerValue]
+
+	for (const header of headers) {
+		if (typeof header !== 'string') continue
+		let i = 0
+		const len = header.length
+
+		while (i < len) {
+			while (i < len && (header[i] === ' ' || header[i] === '\t' || header[i] === ',')) i++
+			if (i >= len) break
+
+			if (header[i] !== '<') {
+				let inQuotes = false
+				while (i < len) {
+					const ch = header[i]
+					if (inQuotes) {
+						if (ch === '\\' && i + 1 < len) {
+							i += 2
+							continue
+						}
+						if (ch === '"') inQuotes = false
+					} else if (ch === '"') {
+						inQuotes = true
+					} else if (ch === ',') {
+						i++
+						break
+					}
+					i++
+				}
+				continue
+			}
+
+			i++
+			const uriEnd = header.indexOf('>', i)
+			if (uriEnd === -1) break
+			const targetUri = header.slice(i, uriEnd).trim()
+			i = uriEnd + 1
+
+			/** @type {string | null} */
+			let relValue = null
+
+			while (i < len) {
+				while (i < len && (header[i] === ' ' || header[i] === '\t')) i++
+				if (i >= len) break
+				if (header[i] === ',') {
+					i++
+					break
+				}
+				if (header[i] !== ';') {
+					i++
+					continue
+				}
+				i++
+
+				while (i < len && (header[i] === ' ' || header[i] === '\t')) i++
+				const nameStart = i
+				while (
+					i < len &&
+					header[i] !== '=' &&
+					header[i] !== ';' &&
+					header[i] !== ',' &&
+					header[i] !== ' ' &&
+					header[i] !== '\t'
+				) {
+					i++
+				}
+				const paramName = header.slice(nameStart, i).toLowerCase()
+
+				while (i < len && (header[i] === ' ' || header[i] === '\t')) i++
+				let paramVal = ''
+				if (i < len && header[i] === '=') {
+					i++
+					while (i < len && (header[i] === ' ' || header[i] === '\t')) i++
+					if (i < len && header[i] === '"') {
+						i++
+						while (i < len) {
+							if (header[i] === '\\' && i + 1 < len) {
+								paramVal += header[i + 1]
+								i += 2
+								continue
+							}
+							if (header[i] === '"') {
+								i++
+								break
+							}
+							paramVal += header[i]
+							i++
+						}
+					} else {
+						const valStart = i
+						while (i < len && header[i] !== ';' && header[i] !== ',' && header[i] !== ' ' && header[i] !== '\t') {
+							i++
+						}
+						paramVal = header.slice(valStart, i)
+					}
+				}
+
+				if (paramName === 'rel' && relValue === null) {
+					relValue = paramVal
+				}
+			}
+
+			if (relValue) {
+				const rels = relValue.toLowerCase().split(/\s+/).filter(Boolean)
+				if (!manifestUrl && rels.includes('manifest')) {
+					manifestUrl = resolveHttpUrl(targetUri, baseUrl)
+				}
+				if (rels.includes('serviceworker')) {
+					hasServiceWorkerLink = true
+				}
+			}
 		}
 	}
 
@@ -222,6 +369,29 @@ export function extractHtmlMeta(html, pageUrl, linkHeader) {
 }
 
 /**
+ * Returns true if an icon declares a usable app-icon purpose (any or maskable).
+ * @param {{ purpose: string[] }} icon
+ * @returns {boolean}
+ */
+function hasUsableIconPurpose(icon) {
+	return icon.purpose.includes('any') || icon.purpose.includes('maskable')
+}
+
+/**
+ * Returns true if screenshot dimensions satisfy Chromium rich-install bounds:
+ * each edge in [320, 3840] and aspect ratio <= 2.3.
+ * @param {number} width
+ * @param {number} height
+ * @returns {boolean}
+ */
+function isValidScreenshotDimension(width, height) {
+	const minEdge = Math.min(width, height)
+	const maxEdge = Math.max(width, height)
+	if (minEdge < MIN_SCREENSHOT_EDGE || maxEdge > MAX_SCREENSHOT_EDGE) return false
+	return maxEdge / minEdge <= MAX_SCREENSHOT_ASPECT_RATIO
+}
+
+/**
  * Pick the highest-resolution HTTPS icon >= 128px for UI display.
  * @param {Array<{ src: string, maxEdge: number, any: boolean, purpose: string[] }>} icons
  * @returns {string | null}
@@ -233,6 +403,7 @@ function pickBestHttpsIcon(icons) {
 
 	for (const icon of icons) {
 		if (!icon.src.startsWith('https://')) continue
+		if (!hasUsableIconPurpose(icon)) continue
 		if (!icon.any && icon.maxEdge < 128) continue
 		const sizeScore = icon.any ? 1024 : Math.min(icon.maxEdge, 1024)
 		const purposeBonus = icon.purpose.includes('any') ? 100 : 0
@@ -299,7 +470,6 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			: defaultScope
 
 	const rawId = readString('id', 512)
-	const explicitId = rawId !== null
 	let resolvedId = null
 	if (rawId) {
 		const candidateId = resolveHttpUrl(rawId, `${pageOrigin}/`)
@@ -307,6 +477,7 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			resolvedId = candidateId.replace(/#.*$/, '')
 		}
 	}
+	const explicitId = resolvedId !== null
 	const id = resolvedId || startUrl.replace(/#.*$/, '')
 
 	const rawDisplay = readString('display', 40)
@@ -363,15 +534,18 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			const formFactor = rawFormFactor === 'narrow' || rawFormFactor === 'wide' ? rawFormFactor : null
 			const label = typeof shotObj.label === 'string' ? shotObj.label.trim().slice(0, 120) || null : null
 
-			if (formFactor === 'narrow') {
-				hasNarrowScreenshot = true
-			} else if (formFactor === 'wide') {
-				hasWideScreenshot = true
-			} else if (sizes) {
+			if (sizes) {
 				const parsedSize = parseIconSizes(sizes)
 				for (const dim of parsedSize.dimensions) {
-					if (dim.height > dim.width) hasNarrowScreenshot = true
-					if (dim.width > dim.height) hasWideScreenshot = true
+					if (!isValidScreenshotDimension(dim.width, dim.height)) continue
+					if (formFactor === 'narrow') {
+						if (dim.height >= dim.width) hasNarrowScreenshot = true
+					} else if (formFactor === 'wide') {
+						if (dim.width >= dim.height) hasWideScreenshot = true
+					} else {
+						if (dim.height > dim.width) hasNarrowScreenshot = true
+						if (dim.width > dim.height) hasWideScreenshot = true
+					}
 				}
 			}
 
@@ -381,8 +555,8 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 
 	const hasName = Boolean(name || shortName)
 	const hasInstallableDisplay = INSTALLABLE_DISPLAY_MODES.has(effectiveDisplay)
-	const hasIcon192 = icons.some((icon) => icon.any || icon.maxEdge >= 192)
-	const hasIcon512 = icons.some((icon) => icon.any || icon.maxEdge >= 512)
+	const hasIcon192 = icons.some((icon) => hasUsableIconPurpose(icon) && (icon.any || icon.maxEdge >= 192))
+	const hasIcon512 = icons.some((icon) => hasUsableIconPurpose(icon) && (icon.any || icon.maxEdge >= 512))
 	const hasMaskableIcon = icons.some((icon) => icon.purpose.includes('maskable'))
 	const hasAppleTouchIcon = Boolean(htmlMeta.appleTouchIcon)
 	const hasRichInstallScreenshots = hasNarrowScreenshot || hasWideScreenshot

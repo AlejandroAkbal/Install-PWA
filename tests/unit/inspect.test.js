@@ -85,7 +85,7 @@ describe('/api/inspect GET handler', () => {
 		assert.equal(body.reason, 'timeout')
 	})
 
-	test('enforces per-client rate limit with 429, no-store, and Retry-After and bounds client map', async () => {
+	test('uses getClientAddress() by default and ignores spoofed cf-connecting-ip headers', async () => {
 		let fakeNow = 50000
 		const rateLimiter = _createRateLimiter({
 			maxRequests: 2,
@@ -99,9 +99,10 @@ describe('/api/inspect GET handler', () => {
 			rateLimiter
 		})
 
-		const r1 = await handler(makeEvent('?domain=example.com', { cfIp: '198.51.100.1' }))
-		const r2 = await handler(makeEvent('?domain=example.com', { cfIp: '198.51.100.1' }))
-		const r3 = await handler(makeEvent('?domain=example.com', { cfIp: '198.51.100.1' }))
+		// Varying cf-connecting-ip from the same socket address must not bypass rate limiting.
+		const r1 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.1' }))
+		const r2 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.2' }))
+		const r3 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1', cfIp: '203.0.113.3' }))
 
 		assert.equal(r1.status, 200)
 		assert.equal(r2.status, 200)
@@ -110,15 +111,66 @@ describe('/api/inspect GET handler', () => {
 		assert.equal(r3.headers.get('x-robots-tag'), 'noindex')
 		assert.ok(Number(r3.headers.get('retry-after')) >= 1)
 
-		// Distinct clients should not exceed maxClients bound.
-		await handler(makeEvent('?domain=example.com', { cfIp: '198.51.100.2' }))
-		await handler(makeEvent('?domain=example.com', { cfIp: '198.51.100.3' }))
-		await handler(makeEvent('?domain=example.com', { cfIp: '198.51.100.4' }))
+		// Distinct getClientAddress() clients should not exceed maxClients bound.
+		await handler(makeEvent('?domain=example.com', { ip: '198.51.100.2' }))
+		await handler(makeEvent('?domain=example.com', { ip: '198.51.100.3' }))
+		await handler(makeEvent('?domain=example.com', { ip: '198.51.100.4' }))
 		assert.equal(rateLimiter.getClientCount(), 3)
 
 		// Advancing time refills tokens.
 		fakeNow += 60000
-		const r4 = await handler(makeEvent('?domain=example.com', { cfIp: '198.51.100.1' }))
+		const r4 = await handler(makeEvent('?domain=example.com', { ip: '198.51.100.1' }))
 		assert.equal(r4.status, 200)
+	})
+
+	test('trusts cf-connecting-ip only when explicitly enabled via option or TRUST_CF_CONNECTING_IP env', async () => {
+		const rateLimiter = _createRateLimiter({
+			maxRequests: 1,
+			windowMs: 60000,
+			maxClients: 10
+		})
+
+		const trustedHandler = _createInspectGetHandler({
+			inspect: async (domain) => ({ status: 'ok', domain }),
+			rateLimiter,
+			trustCfConnectingIp: true
+		})
+
+		// Same proxy IP, distinct cf-connecting-ip clients get independent buckets.
+		const a1 = await trustedHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1', cfIp: '198.51.100.50' }))
+		const b1 = await trustedHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1', cfIp: '198.51.100.51' }))
+		const a2 = await trustedHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1', cfIp: '198.51.100.50' }))
+		// Missing cf-connecting-ip falls back to getClientAddress().
+		const fallback1 = await trustedHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1' }))
+		const fallback2 = await trustedHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1' }))
+
+		assert.equal(a1.status, 200)
+		assert.equal(b1.status, 200)
+		assert.equal(a2.status, 429)
+		assert.equal(fallback1.status, 200)
+		assert.equal(fallback2.status, 429)
+
+		// Env var mode: TRUST_CF_CONNECTING_IP=true enables cf-connecting-ip dynamically.
+		const prevEnv = process.env.TRUST_CF_CONNECTING_IP
+		process.env.TRUST_CF_CONNECTING_IP = 'true'
+		try {
+			const envLimiter = _createRateLimiter({ maxRequests: 1, windowMs: 60000 })
+			const envHandler = _createInspectGetHandler({
+				inspect: async (domain) => ({ status: 'ok', domain }),
+				rateLimiter: envLimiter
+			})
+			const e1 = await envHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1', cfIp: '198.51.100.60' }))
+			const e2 = await envHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1', cfIp: '198.51.100.61' }))
+			const e3 = await envHandler(makeEvent('?domain=example.com', { ip: '172.67.200.1', cfIp: '198.51.100.60' }))
+			assert.equal(e1.status, 200)
+			assert.equal(e2.status, 200)
+			assert.equal(e3.status, 429)
+		} finally {
+			if (prevEnv === undefined) {
+				delete process.env.TRUST_CF_CONNECTING_IP
+			} else {
+				process.env.TRUST_CF_CONNECTING_IP = prevEnv
+			}
+		}
 	})
 })
