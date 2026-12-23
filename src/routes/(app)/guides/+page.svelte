@@ -83,7 +83,7 @@
 			</p>
 
 			<div
-				class="mt-5 flex min-h-[124px] items-center rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 sm:min-h-[72px]"
+				class="mt-5 flex min-h-[144px] items-center rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 sm:min-h-[72px]"
 				data-guide-slug={pointer ? pointer.guide.slug : undefined}
 				data-testid={pointer ? 'device-pointer' : 'device-pointer-slot'}
 			>
