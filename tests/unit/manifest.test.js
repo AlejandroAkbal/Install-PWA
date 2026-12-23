@@ -292,10 +292,54 @@ describe('extractHtmlMeta & parseManifest', () => {
 		assert.equal(evalManifest({ ...VALID_MANIFEST, name: ' \t\r\n ' }).checks.installable, false)
 		assert.equal(evalManifest({ ...VALID_MANIFEST, name: '', short_name: 'Short' }).checks.installable, true)
 
-		// Chromium CheckInstallability does not reject prefer_related_applications: true (e.g. Mastodon, Spotify).
+		// Chromium CheckInstallability does not reject prefer_related_applications: true (e.g. Mastodon, Spotify),
+		// but AppBannerManager defers to supported related store apps per platform ("play" on Android, "chrome_web_store" on desktop).
 		const preferRelated = evalManifest({ ...VALID_MANIFEST, prefer_related_applications: true })
 		assert.equal(preferRelated.manifest.preferRelatedApplications, true)
 		assert.equal(preferRelated.checks.installable, true)
+		assert.equal(preferRelated.checks.prefersRelatedAndroidApp, false)
+		assert.equal(preferRelated.checks.prefersRelatedDesktopApp, false)
+
+		const preferRelatedPlay = evalManifest({
+			...VALID_MANIFEST,
+			prefer_related_applications: true,
+			related_applications: [
+				{
+					platform: 'play',
+					url: 'https://play.google.com/store/apps/details?id=com.example.app',
+					id: 'com.example.app'
+				},
+				{ platform: 'itunes', url: 'https://apps.apple.com/app/id123' }
+			]
+		})
+		assert.equal(preferRelatedPlay.checks.installable, true)
+		assert.equal(preferRelatedPlay.checks.prefersRelatedAndroidApp, true)
+		assert.equal(preferRelatedPlay.checks.prefersRelatedDesktopApp, false)
+		assert.equal(preferRelatedPlay.manifest.relatedApplications.length, 2)
+
+		// Entries missing both id and url are ignored per Chromium ManifestParser::ParseRelatedApplications.
+		const preferRelatedEmptyPlay = evalManifest({
+			...VALID_MANIFEST,
+			prefer_related_applications: true,
+			related_applications: [{ platform: 'play' }]
+		})
+		assert.equal(preferRelatedEmptyPlay.checks.prefersRelatedAndroidApp, false)
+		assert.equal(preferRelatedEmptyPlay.manifest.relatedApplications.length, 0)
+
+		const preferRelatedCws = evalManifest({
+			...VALID_MANIFEST,
+			prefer_related_applications: true,
+			related_applications: [{ platform: 'chrome_web_store', id: 'abcdefghijklmnop' }]
+		})
+		assert.equal(preferRelatedCws.checks.prefersRelatedAndroidApp, false)
+		assert.equal(preferRelatedCws.checks.prefersRelatedDesktopApp, true)
+
+		const relatedPlayNotPreferred = evalManifest({
+			...VALID_MANIFEST,
+			prefer_related_applications: false,
+			related_applications: [{ platform: 'play', id: 'com.example.app' }]
+		})
+		assert.equal(relatedPlayNotPreferred.checks.prefersRelatedAndroidApp, false)
 
 		// Display & display_override rules.
 		assert.equal(evalManifest({ ...VALID_MANIFEST, display: undefined }).checks.installable, false)
@@ -972,6 +1016,57 @@ describe('createManifestInspector against real local servers', () => {
 				)
 			}
 
+			if (
+				host === 'short-open-head.example' ||
+				host === 'short-open-body.example' ||
+				host === 'short-open-meta-decoy.example'
+			) {
+				if (path === '/') {
+					res.socket?.setNoDelay(true)
+					res.writeHead(200, { 'content-type': 'text/html' })
+					if (host === 'short-open-head.example') {
+						// Under 1024 bytes, no charset, connection stays open indefinitely after </head>.
+						res.write(
+							'<!doctype html><html><head><title>Short Open Head</title><link rel="manifest" href="/manifest.json"></head>'
+						)
+					} else if (host === 'short-open-body.example') {
+						// Under 1024 bytes, no charset, no </head>, <body arrives in a second chunk without > and never closes.
+						res.write(
+							'<!doctype html><html><head><title>Short Open Body</title><link rel="manifest" href="/manifest.json">'
+						)
+						const t = setTimeout(() => {
+							if (!res.destroyed) res.write('<body class="app"')
+						}, 15)
+						t.unref()
+						res.on('close', () => clearTimeout(t))
+					} else {
+						// Decoy </head> and <body> inside comment/template/script before <meta charset="shift_jis">, never closes.
+						res.write(
+							Buffer.concat([
+								Buffer.from(
+									'<html><head><!-- </head><body> --><template><body></head></template><script>const s="</head><body>";</script><meta charset="shift_jis"><title>',
+									'ascii'
+								),
+								Buffer.from([0x89, 0xbf, 0x8a, 0x69]),
+								Buffer.from('</title><link rel="manifest" href="/manifest.json"></head>', 'ascii')
+							])
+						)
+					}
+					return
+				}
+				if (path === '/manifest.json') {
+					res.writeHead(200, { 'content-type': 'application/manifest+json' })
+					return res.end(
+						JSON.stringify({
+							name: `App for ${host}`,
+							start_url: '/',
+							display: 'standalone',
+							icons: [{ src: '/192.png', sizes: '192x192', type: 'image/png' }]
+						})
+					)
+				}
+			}
+
 			if (host === 'manifest-timeout.example') {
 				if (path === '/') {
 					res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
@@ -1002,9 +1097,59 @@ describe('createManifestInspector against real local servers', () => {
 				return res.end('<html><head><title>Plain Site</title></head><body>Hello</body></html>')
 			}
 
+			if (host === 'script-manifest.example') {
+				res.writeHead(200, { 'content-type': 'text/html' })
+				return res.end(
+					'<html><head><title>Script App</title><script>const l=document.createElement("link");l.rel="manifest";l.href="/manifest.json";document.head.appendChild(l);</script></head><body><p>App</p></body></html>'
+				)
+			}
+
+			if (host === 'challenge-200.example') {
+				res.writeHead(200, { 'content-type': 'text/html' })
+				return res.end(
+					'<!DOCTYPE html><html><head><title>Verify</title><script>document.forms[0].requestSubmit()</script></head><body><form hidden method="GET" action="/"><input type="hidden" name="solution" /><input type="hidden" name="js_challenge" value="1"/></form></body></html>'
+				)
+			}
+
+			if (host === 'prose-challenge.example') {
+				res.writeHead(200, { 'content-type': 'text/html' })
+				return res.end(
+					'<!DOCTYPE html><html><head><title>Blog</title></head><body><p>How js_challenge forms work in browsers.</p></body></html>'
+				)
+			}
+
 			if (host === 'http-error.example') {
 				res.writeHead(503, { 'content-type': 'text/plain' })
 				return res.end('Service Unavailable')
+			}
+
+			if (host === 'not-found-404.example') {
+				res.writeHead(404, { 'content-type': 'text/html' })
+				return res.end('<html><head><title>Not Found</title></head><body>404</body></html>')
+			}
+
+			if (host === 'gone-410.example') {
+				res.writeHead(410, { 'content-type': 'text/html' })
+				return res.end('<html><head><title>Gone</title></head><body>410</body></html>')
+			}
+
+			if (host === 'amzn-waf-retry.example') {
+				const ua = String(req.headers['user-agent'] || '')
+				if (ua.includes('Mobile')) {
+					res.writeHead(202, { 'content-type': 'text/html', 'x-amzn-waf-action': 'challenge' })
+					return res.end(
+						'<html><head><title>WAF Challenge</title></head><body><div id="challenge"></div></body></html>'
+					)
+				}
+				res.writeHead(200, { 'content-type': 'text/html' })
+				return res.end(
+					'<html><head><title>Real Storefront</title><link rel="apple-touch-icon" href="/real-apple.png"></head><body>Shop</body></html>'
+				)
+			}
+
+			if (host === 'amzn-waf-always.example') {
+				res.writeHead(202, { 'content-type': 'text/html', 'x-amzn-waf-action': 'challenge' })
+				return res.end('<html><head><title>WAF Challenge</title></head><body><div id="challenge"></div></body></html>')
 			}
 
 			if (host === 'badjson.example' || host === 'huge-manifest.example') {
@@ -1197,6 +1342,25 @@ describe('createManifestInspector against real local servers', () => {
 		assert.equal(after1024.meta.title, 'UTF-8 After 1024 日本語')
 	})
 
+	test('decides charset once </head> or <body arrives on short never-closing responses without timing out', async () => {
+		const inspector = makeInspector({ timeoutMs: 400, domainCooldownMs: 0 })
+
+		const shortHead = await inspector.inspect('short-open-head.example')
+		assert.equal(shortHead.status, 'ok')
+		assert.equal(shortHead.manifest.name, 'App for short-open-head.example')
+		assert.equal(shortHead.meta.title, 'Short Open Head')
+
+		const shortBody = await inspector.inspect('short-open-body.example')
+		assert.equal(shortBody.status, 'ok')
+		assert.equal(shortBody.manifest.name, 'App for short-open-body.example')
+		assert.equal(shortBody.meta.title, 'Short Open Body')
+
+		const decoyMeta = await inspector.inspect('short-open-meta-decoy.example')
+		assert.equal(decoyMeta.status, 'ok')
+		assert.equal(decoyMeta.manifest.name, 'App for short-open-meta-decoy.example')
+		assert.equal(decoyMeta.meta.title, '価格')
+	})
+
 	test('preserves parsed page data when manifest fetch throws (timeout, DNS error, oversized manifest)', async () => {
 		const inspector = makeInspector({ timeoutMs: 250, domainCooldownMs: 0 })
 
@@ -1236,6 +1400,9 @@ describe('createManifestInspector against real local servers', () => {
 
 		const cases = [
 			['nomanifest.example', 'no_manifest'],
+			['script-manifest.example', 'no_manifest'],
+			['prose-challenge.example', 'no_manifest'],
+			['challenge-200.example', 'bot_challenge'],
 			['http-error.example', 'http_error'],
 			['badjson.example', 'invalid_manifest'],
 			['ssrf-manifest.example', 'blocked'],
@@ -1247,6 +1414,7 @@ describe('createManifestInspector against real local servers', () => {
 			const res = await inspector.inspect(domain)
 			assert.equal(res.status, 'fallback')
 			assert.equal(res.reason, expectedReason)
+			assert.notEqual(res.checks.installable, false)
 			for (const [key, val] of Object.entries(res.checks)) {
 				assert.equal(val, null, `Expected checks.${key} to be null on ${expectedReason}, got ${val}`)
 			}
@@ -1292,6 +1460,35 @@ describe('createManifestInspector against real local servers', () => {
 		assert.equal(first.status, 'ok')
 		assert.equal(second.status, 'fallback')
 		assert.equal(second.reason, 'busy')
+	})
+
+	test('treats x-amzn-waf-action: challenge on HTTP 202 as a bot challenge so retry result is used', async () => {
+		const inspector = makeInspector({ domainCooldownMs: 0 })
+
+		const retried = await inspector.inspect('amzn-waf-retry.example')
+		assert.equal(retried.status, 'fallback')
+		assert.equal(retried.reason, 'no_manifest')
+		assert.equal(retried.meta.title, 'Real Storefront')
+		assert.equal(retried.meta.appleTouchIcon, 'http://amzn-waf-retry.example/real-apple.png')
+
+		const alwaysChallenged = await inspector.inspect('amzn-waf-always.example')
+		assert.equal(alwaysChallenged.status, 'fallback')
+		assert.equal(alwaysChallenged.reason, 'bot_challenge')
+	})
+
+	test('preserves HTTP status on http_error fallback records (404, 410, 503)', async () => {
+		const inspector = makeInspector({ domainCooldownMs: 0 })
+
+		for (const [domain, status] of [
+			['not-found-404.example', 404],
+			['gone-410.example', 410],
+			['http-error.example', 503]
+		]) {
+			const res = await inspector.inspect(/** @type {string} */ (domain))
+			assert.equal(res.status, 'fallback')
+			assert.equal(res.reason, 'http_error')
+			assert.equal(res.httpStatus, status)
+		}
 	})
 
 	test('does not cache timeout failures so a subsequent retry succeeds', async () => {

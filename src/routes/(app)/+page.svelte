@@ -1,9 +1,14 @@
 <script>
 	import { goto } from '$app/navigation'
 	import { domainFromUrlInput, SITE_ORIGIN } from '$lib/domain.js'
+	import { revealFormError } from '$lib/form-error.js'
 
 	let urlInput = ''
 	let formError = ''
+	/** @type {HTMLInputElement | null} */
+	let urlInputEl = null
+	/** @type {HTMLElement | null} */
+	let formErrorEl = null
 
 	const jsonLd = JSON.stringify({
 		'@context': 'https://schema.org',
@@ -18,11 +23,16 @@
 	/**
 	 * Form submit event
 	 */
-	function onSubmit() {
-		const domain = domainFromUrlInput(urlInput)
+	async function onSubmit() {
+		const raw = (urlInputEl ? urlInputEl.value : urlInput).trim()
+		const domain = domainFromUrlInput(raw)
 
 		if (!domain) {
 			formError = 'Enter a valid website URL, such as youtube.com or https://youtube.com'
+			await revealFormError(
+				() => formErrorEl,
+				() => urlInputEl
+			)
 			return
 		}
 
@@ -79,6 +89,7 @@
 											required
 											autocapitalize="none"
 											autocomplete="url"
+											bind:this={urlInputEl}
 											bind:value={urlInput}
 											inputmode="url"
 											spellcheck="false"
@@ -99,7 +110,8 @@
 
 								{#if formError}
 									<p
-										class="mt-2 text-left text-sm text-error"
+										bind:this={formErrorEl}
+										class="mt-2 scroll-my-4 text-left text-sm text-error"
 										id="website-url-error"
 										role="alert"
 									>
@@ -107,15 +119,35 @@
 									</p>
 								{/if}
 
-								<div class="mt-8 space-y-8 text-center sm:text-left">
-									<span class="text-sm"> Or </span>
+								<div class="mt-8 space-y-4 text-center sm:text-left">
+									<div>
+										<span class="text-sm"> Or </span>
 
-									<a
-										class="link link-neutral block text-sm sm:inline"
-										href="/from/paste.photos"
+										<a
+											class="link link-neutral block text-sm sm:inline"
+											href="/from/paste.photos"
+										>
+											View example
+										</a>
+									</div>
+
+									<nav
+										aria-label="Tools"
+										class="flex flex-wrap items-center justify-center gap-2.5 pt-2 sm:justify-start"
 									>
-										View example
-									</a>
+										<a
+											class="inline-flex min-h-[44px] items-center rounded-full border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
+											href="/check"
+										>
+											PWA Install Prompt Checker
+										</a>
+										<a
+											class="inline-flex min-h-[44px] items-center rounded-full border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
+											href="/embed"
+										>
+											Embed &amp; Badge Builder
+										</a>
+									</nav>
 								</div>
 							</form>
 						</div>

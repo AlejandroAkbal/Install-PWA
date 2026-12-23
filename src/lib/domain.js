@@ -70,3 +70,78 @@ export function domainFromUrlInput(value) {
 
 	return normalizeDomain(parsed.hostname)
 }
+
+/**
+ * Normalize a bare domain or http(s) URL for server-side page inspection.
+ * Preserves the normalized pathname, drops query strings and fragments, and rejects
+ * credentials, non-default ports, oversized paths, and private/local/IP hosts.
+ * @param {string | null | undefined} value
+ * @returns {{
+ *   domain: string,
+ *   pathname: string,
+ *   hasPath: boolean,
+ *   target: string,
+ *   droppedQuery: boolean
+ * } | null}
+ */
+export function normalizeInspectTarget(value) {
+	if (typeof value !== 'string') return null
+
+	const trimmed = value.trim()
+	if (!trimmed || trimmed.length > 2048 || /\s|[\\]/.test(trimmed)) return null
+
+	const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`
+
+	/** @type {URL} */
+	let parsed
+	try {
+		parsed = new URL(withScheme)
+	} catch {
+		return null
+	}
+
+	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+	if (parsed.username || parsed.password || parsed.port) return null
+
+	const domain = normalizeDomain(parsed.hostname)
+	if (!domain) return null
+
+	const pathname = parsed.pathname || '/'
+	if (pathname.length > 512) return null
+
+	const hasPath = pathname !== '/'
+	return {
+		domain,
+		pathname,
+		hasPath,
+		target: hasPath ? `${domain}${pathname}` : domain,
+		droppedQuery: parsed.search.length > 0
+	}
+}
+
+/**
+ * Build WebApplication + BreadcrumbList JSON-LD for tool pages, safely escaped for inline <script>.
+ * @param {{ name: string, path: string, crumb: string, description: string }} opts
+ */
+export function buildToolStructuredData(opts) {
+	return JSON.stringify([
+		{
+			'@context': 'https://schema.org',
+			'@type': 'WebApplication',
+			name: opts.name,
+			url: `${SITE_ORIGIN}${opts.path}`,
+			applicationCategory: 'DeveloperApplication',
+			operatingSystem: 'Any',
+			description: opts.description,
+			offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }
+		},
+		{
+			'@context': 'https://schema.org',
+			'@type': 'BreadcrumbList',
+			itemListElement: [
+				{ '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_ORIGIN}/` },
+				{ '@type': 'ListItem', position: 2, name: opts.crumb, item: `${SITE_ORIGIN}${opts.path}` }
+			]
+		}
+	]).replace(/</g, '\\u003c')
+}
