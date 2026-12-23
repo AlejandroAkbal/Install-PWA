@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process'
+import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { GUIDES, GUIDES_LAST_VERIFIED } from '../src/lib/data/guides.js'
 import { SITE_ORIGIN } from '../src/lib/domain.js'
@@ -14,11 +16,13 @@ const USER_AGENTS = {
 		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
 	macChrome:
 		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36',
+	macFirefox: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:143.0) Gecko/20100101 Firefox/143.0',
 	windowsChrome:
 		'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36',
 	windowsEdge:
 		'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0',
 	windowsFirefox: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:143.0) Gecko/20100101 Firefox/143.0',
+	linuxChrome: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36',
 	instagramIos:
 		'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0.0'
 }
@@ -166,7 +170,8 @@ test('guide website input works with and without JavaScript and rejects bad inpu
 
 	await noJsPage.locator('#guide-site-input').fill('youtube.com')
 	await noJsPage.getByRole('button', { name: 'Open install page' }).click()
-	await noJsPage.waitForURL('**/from/youtube.com')
+	await noJsPage.waitForURL(/\/from\/youtube\.com(?:#|$)/)
+	expect(new URL(noJsPage.url()).pathname).toBe('/from/youtube.com')
 	await noJsCtx.close()
 })
 
@@ -522,4 +527,240 @@ test('hub and all guides have no horizontal overflow at 320px with 200% text siz
 	}
 
 	await ctx.close()
+})
+
+test('hub device pointer box height changes by at most 2px before and after scripts load at 280, 320, and 360px across all device types', async ({
+	browser
+}) => {
+	const devices = [
+		{ name: 'iphone', ua: USER_AGENTS.iphone, isMobile: true },
+		{ name: 'androidChrome', ua: USER_AGENTS.androidChrome, isMobile: true },
+		{ name: 'samsungBrowser', ua: USER_AGENTS.samsungBrowser, isMobile: true },
+		{ name: 'instagramIos', ua: USER_AGENTS.instagramIos, isMobile: true },
+		{ name: 'macSafari', ua: USER_AGENTS.macSafari, isMobile: false },
+		{ name: 'macChrome', ua: USER_AGENTS.macChrome, isMobile: false },
+		{ name: 'macFirefox', ua: USER_AGENTS.macFirefox, isMobile: false },
+		{ name: 'windowsChrome', ua: USER_AGENTS.windowsChrome, isMobile: false },
+		{ name: 'windowsEdge', ua: USER_AGENTS.windowsEdge, isMobile: false },
+		{ name: 'windowsFirefox', ua: USER_AGENTS.windowsFirefox, isMobile: false },
+		{ name: 'linuxChrome', ua: USER_AGENTS.linuxChrome, isMobile: false }
+	]
+
+	for (const width of [280, 320, 360]) {
+		const noJsCtx = await browser.newContext({
+			javaScriptEnabled: false,
+			viewport: { width, height: 667 }
+		})
+		const noJsPage = await noJsCtx.newPage()
+		await stubExternal(noJsPage)
+		await noJsPage.goto(`${BASE}/guides`)
+		const beforeHeight = await noJsPage
+			.getByTestId('device-pointer-slot')
+			.evaluate((el) => el.getBoundingClientRect().height)
+		await noJsCtx.close()
+
+		for (const device of devices) {
+			const ctx = await browser.newContext({
+				userAgent: device.ua,
+				viewport: { width, height: 667 },
+				isMobile: device.isMobile,
+				hasTouch: device.isMobile
+			})
+			const page = await ctx.newPage()
+			await stubExternal(page)
+			await page.goto(`${BASE}/guides`)
+			const pointer = page.getByTestId('device-pointer')
+			await expect(pointer).toBeVisible()
+			const afterHeight = await pointer.evaluate((el) => el.getBoundingClientRect().height)
+			expect(
+				Math.abs(afterHeight - beforeHeight),
+				`${device.name} at ${width}px shifted from ${beforeHeight}px to ${afterHeight}px`
+			).toBeLessThanOrEqual(2)
+			await ctx.close()
+		}
+	}
+})
+
+test('rejected address without JavaScript is immediately inside the viewport on guide pages, /, /check, and /embed', async ({
+	browser
+}) => {
+	const viewports = [
+		{ width: 393, height: 852 },
+		{ width: 1280, height: 800 }
+	]
+	const routes = [
+		{ name: 'guide ios-safari', path: '/guides/ios-safari', input: '#guide-site-input', button: 'Open install page' },
+		{
+			name: 'guide android-chrome',
+			path: '/guides/android-chrome',
+			input: '#guide-site-input',
+			button: 'Open install page'
+		},
+		{ name: 'home', path: '/', input: '#website-url', button: 'Create install page' },
+		{ name: 'check', path: '/check', input: '#check-url', button: 'Check website' },
+		{ name: 'embed', path: '/embed', input: '#embed-domain', button: 'Generate snippets' }
+	]
+
+	for (const viewport of viewports) {
+		for (const javaScriptEnabled of [false, true]) {
+			const ctx = await browser.newContext({ javaScriptEnabled, viewport })
+			const page = await ctx.newPage()
+			await stubExternal(page)
+
+			for (const route of routes) {
+				await page.goto(`${BASE}${route.path}`)
+				await page.locator(route.input).fill('bad')
+				await page.getByRole('button', { name: route.button }).click()
+				if (!javaScriptEnabled) await page.waitForLoadState('domcontentloaded')
+
+				const alert = page.getByRole('alert')
+				await expect(
+					alert,
+					`${route.name} js=${javaScriptEnabled} at ${viewport.width}x${viewport.height}`
+				).toBeVisible()
+				const rect = await alert.evaluate((el) => {
+					const r = el.getBoundingClientRect()
+					return { top: r.top, bottom: r.bottom, height: r.height, innerHeight: window.innerHeight }
+				})
+				expect(rect.height, `${route.name} alert height`).toBeGreaterThan(0)
+				expect(
+					rect.top,
+					`${route.name} js=${javaScriptEnabled} at ${viewport.width}x${viewport.height} alert top (${rect.top}) must be >= 0`
+				).toBeGreaterThanOrEqual(0)
+				expect(
+					rect.bottom,
+					`${route.name} js=${javaScriptEnabled} at ${viewport.width}x${viewport.height} alert bottom (${rect.bottom}) must fit within ${rect.innerHeight}`
+				).toBeLessThanOrEqual(rect.innerHeight)
+			}
+
+			if (!javaScriptEnabled) {
+				// Valid homepage submit without JavaScript also redirects to /from/<domain>
+				await page.goto(`${BASE}/`)
+				await page.locator('#website-url').fill('youtube.com')
+				await page.getByRole('button', { name: 'Create install page' }).click()
+				await page.waitForURL('**/from/youtube.com')
+			}
+
+			await ctx.close()
+		}
+	}
+})
+
+test('error pages render styled site layout, real messages, links back, no-store, noindex, embed fit from 300x180, and safe 500 handling', async ({
+	browser,
+	request
+}) => {
+	const cases = [
+		{ path: '/guides/nonexistent-device', status: 404, heading: 'Guide not found', embed: false },
+		{ path: '/nonexistent-route-xyz', status: 404, heading: 'Page not found', embed: false },
+		{ path: '/from/invalid:domain:test', status: 400, heading: 'Invalid website domain', embed: false },
+		{ path: '/from/invalid:domain:test/embed', status: 400, heading: 'Invalid website domain', embed: true }
+	]
+
+	for (const c of cases) {
+		const res = await request.get(`${BASE}${c.path}`)
+		expect(res.status(), c.path).toBe(c.status)
+		expect(res.headers()['cache-control'], `${c.path} cache-control`).toContain('no-store')
+		expect(res.headers()['x-robots-tag'], `${c.path} x-robots-tag`).toBe('noindex')
+	}
+
+	for (const javaScriptEnabled of [true, false]) {
+		const ctx = await browser.newContext({ javaScriptEnabled, viewport: { width: 393, height: 852 } })
+		const page = await ctx.newPage()
+		await stubExternal(page)
+
+		for (const c of cases.filter((x) => !x.embed)) {
+			const res = await page.goto(`${BASE}${c.path}`)
+			expect(res?.status(), `${c.path} js=${javaScriptEnabled}`).toBe(c.status)
+			await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex')
+			await expect(page.locator('h1')).toHaveText(c.heading)
+			await expect(page.locator('header img[src="/favicon.svg"]')).toBeVisible()
+			await expect(page.locator('main a[href="/"]')).toBeVisible()
+			await expect(page.locator('main a[href="/guides"]')).toBeVisible()
+			const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)
+			expect(overflow, `${c.path} overflow js=${javaScriptEnabled}`).toBe(false)
+		}
+
+		await ctx.close()
+
+		// Embed 400 must fit cleanly from 300x180 up without scrolling or overflow
+		for (const viewport of [
+			{ width: 300, height: 180 },
+			{ width: 393, height: 852 },
+			{ width: 1280, height: 800 }
+		]) {
+			const embedCtx = await browser.newContext({ javaScriptEnabled, viewport })
+			const embedPage = await embedCtx.newPage()
+			await stubExternal(embedPage)
+			const res = await embedPage.goto(`${BASE}/from/invalid:domain:test/embed`)
+			expect(res?.status()).toBe(400)
+			await expect(embedPage.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex')
+			await expect(embedPage.locator('h1')).toHaveText('Invalid website domain')
+			await expect(embedPage.locator('main a[href="/"]')).toBeVisible()
+			await expect(embedPage.locator('main a[href="/guides"]')).toBeVisible()
+			const fit = await embedPage.evaluate(() => ({
+				overflowX: document.documentElement.scrollWidth > window.innerWidth,
+				overflowY: document.documentElement.scrollHeight > window.innerHeight
+			}))
+			expect(fit, `embed 400 at ${viewport.width}x${viewport.height} js=${javaScriptEnabled}`).toEqual({
+				overflowX: false,
+				overflowY: false
+			})
+			await embedCtx.close()
+		}
+	}
+
+	// Verify real HTTP 500 from built production server leaks no internal details
+	const port500 = 4219
+	const base500 = `http://127.0.0.1:${port500}`
+	const proc = spawn(
+		process.execPath,
+		['--import', resolve('tests/fixtures/throw-500.mjs'), resolve('build/index.js')],
+		{
+			env: { ...process.env, HOST: '127.0.0.1', PORT: String(port500), ORIGIN: base500 },
+			stdio: 'pipe'
+		}
+	)
+	try {
+		const deadline = Date.now() + 15000
+		while (Date.now() < deadline) {
+			try {
+				if ((await fetch(`${base500}/guides`)).status < 500) break
+			} catch {
+				// Starting up
+			}
+			await new Promise((r) => setTimeout(r, 100))
+		}
+
+		const res500 = await request.get(`${base500}/guides/__force_500__`)
+		expect(res500.status()).toBe(500)
+		expect(res500.headers()['cache-control']).toContain('no-store')
+		expect(res500.headers()['x-robots-tag']).toBe('noindex')
+		const rawHtml500 = await res500.text()
+		expect(rawHtml500).not.toContain('SECRET_INTERNAL_STACK_12345')
+		expect(rawHtml500).not.toContain('_page.server.js')
+
+		const ctx500 = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 393, height: 852 } })
+		const page500 = await ctx500.newPage()
+		const nav500 = await page500.goto(`${base500}/guides/__force_500__`)
+		expect(nav500?.status()).toBe(500)
+		await expect(page500.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex')
+		await expect(page500.locator('h1')).toHaveText('Something went wrong')
+		await expect(page500.locator('header img[src="/favicon.svg"]')).toBeVisible()
+		await expect(page500.locator('main a[href="/"]')).toBeVisible()
+		await expect(page500.locator('main a[href="/guides"]')).toBeVisible()
+		await expect(page500.locator('body')).not.toContainText('SECRET_INTERNAL_STACK_12345')
+		await ctx500.close()
+	} finally {
+		if (!proc.killed) {
+			proc.kill('SIGTERM')
+			await new Promise((r) => {
+				const t = setTimeout(r, 3000)
+				proc.once('exit', () => {
+					clearTimeout(t)
+					r(null)
+				})
+			})
+		}
+	}
 })

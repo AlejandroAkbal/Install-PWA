@@ -2,8 +2,18 @@
 	import { goto } from '$app/navigation'
 	import { domainFromUrlInput, SITE_ORIGIN } from '$lib/domain.js'
 
-	let urlInput = ''
-	let formError = ''
+	/** @type {import('./$types').PageData} */
+	export let data
+
+	let urlInput = data.urlInput ?? ''
+	let formError = data.formError ?? ''
+
+	let lastData = data
+	$: if (data !== lastData) {
+		lastData = data
+		urlInput = data.urlInput ?? ''
+		formError = data.formError ?? ''
+	}
 
 	const jsonLd = JSON.stringify({
 		'@context': 'https://schema.org',
@@ -32,7 +42,14 @@
 </script>
 
 <svelte:head>
-	{@html `<script type="application/ld+json">${jsonLd}</script>`}
+	{#if data.noindex}
+		<meta
+			content="noindex"
+			name="robots"
+		/>
+	{:else}
+		{@html `<script type="application/ld+json">${jsonLd}</script>`}
+	{/if}
 </svelte:head>
 
 <main class="via-base-0 bg-gradient-to-b from-base-100">
@@ -62,7 +79,9 @@
 						<!-- Action -->
 						<div class="mt-10 sm:mt-12">
 							<form
+								action="/"
 								class="sm:mx-auto sm:max-w-xl lg:mx-0"
+								method="GET"
 								on:submit|preventDefault={onSubmit}
 							>
 								<div class="sm:flex">

@@ -1,4 +1,5 @@
 <script>
+	import { tick } from 'svelte'
 	import { goto } from '$app/navigation'
 	import GuideIcon from '$lib/components/GuideIcon.svelte'
 	import RichText from '$lib/components/RichText.svelte'
@@ -15,6 +16,8 @@
 	let siteError = data.siteError
 	/** @type {HTMLInputElement | null} */
 	let siteInputEl = null
+	/** @type {HTMLElement | null} */
+	let siteErrorEl = null
 
 	let lastData = data
 	$: if (data !== lastData) {
@@ -26,12 +29,14 @@
 	$: guide = data.guide
 	$: structuredData = buildGuideStructuredData(guide, data.imageUrl)
 
-	function handleSubmit() {
+	async function handleSubmit() {
 		const raw = (siteInputEl ? siteInputEl.value : siteInput).trim()
 		const domain = domainFromUrlInput(raw)
 		if (!domain) {
 			siteError = 'Enter a valid public website address, such as youtube.com or https://youtube.com.'
-			siteInputEl?.focus()
+			await tick()
+			siteErrorEl?.scrollIntoView({ block: 'nearest' })
+			siteInputEl?.focus({ preventScroll: true })
 			return
 		}
 
@@ -144,7 +149,8 @@
 
 		<section
 			aria-labelledby="open-install-page-heading"
-			class="mt-6 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6"
+			class="mt-6 scroll-mt-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6"
+			id="open-install-page"
 		>
 			<h2
 				class="text-lg font-bold text-gray-900 sm:text-xl"
@@ -157,7 +163,7 @@
 			</p>
 
 			<form
-				action={`/guides/${guide.slug}`}
+				action={`/guides/${guide.slug}#open-install-page`}
 				class="mt-4"
 				method="GET"
 				on:submit|preventDefault={handleSubmit}
@@ -199,6 +205,7 @@
 
 				{#if siteError}
 					<div
+						bind:this={siteErrorEl}
 						class="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900"
 						id="guide-site-error"
 						role="alert"
