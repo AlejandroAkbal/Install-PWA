@@ -365,6 +365,24 @@ test('robots.txt, favicon.ico, manifest.webmanifest and sitemap.xml are served',
 	expect(robotsText).toContain('User-agent: *')
 	expect(robotsText).toContain('Allow: /')
 	expect(robotsText).toContain('Sitemap: https://www.installpwa.com/sitemap.xml')
+	// One shared group: a crawler with its own group would ignore the rules under `*`.
+	const robotsGroups = robotsText.split(/\n\s*\n/).filter((group) => /^User-agent:/im.test(group))
+	expect(robotsGroups).toHaveLength(1)
+	for (const agent of [
+		'Googlebot',
+		'Google-Extended',
+		'Bingbot',
+		'OAI-SearchBot',
+		'ChatGPT-User',
+		'PerplexityBot',
+		'Perplexity-User',
+		'Claude-SearchBot',
+		'Claude-User',
+		'*'
+	]) {
+		expect(robotsGroups[0].split('\n')).toContain(`User-agent: ${agent}`)
+	}
+	expect(robotsGroups[0]).toContain('Disallow: /api/\nAllow: /')
 
 	const favicon = await request.get(`${BASE}/favicon.ico`)
 	expect(favicon.status()).toBe(200)
