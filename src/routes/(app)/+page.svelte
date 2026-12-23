@@ -1,9 +1,14 @@
 <script>
 	import { goto } from '$app/navigation'
 	import { domainFromUrlInput, SITE_ORIGIN } from '$lib/domain.js'
+	import { revealFormError } from '$lib/form-error.js'
 
 	let urlInput = ''
 	let formError = ''
+	/** @type {HTMLInputElement | null} */
+	let urlInputEl = null
+	/** @type {HTMLElement | null} */
+	let formErrorEl = null
 
 	const jsonLd = JSON.stringify({
 		'@context': 'https://schema.org',
@@ -18,11 +23,16 @@
 	/**
 	 * Form submit event
 	 */
-	function onSubmit() {
-		const domain = domainFromUrlInput(urlInput)
+	async function onSubmit() {
+		const raw = (urlInputEl ? urlInputEl.value : urlInput).trim()
+		const domain = domainFromUrlInput(raw)
 
 		if (!domain) {
 			formError = 'Enter a valid website URL, such as youtube.com or https://youtube.com'
+			await revealFormError(
+				() => formErrorEl,
+				() => urlInputEl
+			)
 			return
 		}
 
@@ -79,6 +89,7 @@
 											required
 											autocapitalize="none"
 											autocomplete="url"
+											bind:this={urlInputEl}
 											bind:value={urlInput}
 											inputmode="url"
 											spellcheck="false"
@@ -99,7 +110,8 @@
 
 								{#if formError}
 									<p
-										class="mt-2 text-left text-sm text-error"
+										bind:this={formErrorEl}
+										class="mt-2 scroll-my-4 text-left text-sm text-error"
 										id="website-url-error"
 										role="alert"
 									>

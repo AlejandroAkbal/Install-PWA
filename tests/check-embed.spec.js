@@ -918,4 +918,62 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		await page.goto(`${APP_BASE}/check?url=installable.example`)
 		await expect(page.getByTestId('verdict-badge')).toHaveText('Install prompt ready')
 	})
+
+	test('rejected address with JavaScript on brings error into view and moves focus on / and /embed across viewports', async ({
+		browser
+	}) => {
+		const viewports = [
+			{ width: 320, height: 568 },
+			{ width: 360, height: 640 },
+			{ width: 393, height: 852 },
+			{ width: 667, height: 375 },
+			{ width: 844, height: 390 },
+			{ width: 768, height: 1024 },
+			{ width: 1280, height: 800 }
+		]
+		const routes = [
+			{ path: '/', input: '#website-url', expectedFocusId: 'website-url', button: 'Create install page' },
+			{ path: '/embed', input: '#embed-domain', expectedFocusId: 'embed-domain', button: 'Generate snippets' }
+		]
+
+		for (const viewport of viewports) {
+			const ctx = await browser.newContext({ viewport })
+			const page = await ctx.newPage()
+			await stubExternalAssets(page)
+
+			for (const route of routes) {
+				await page.goto(`${APP_BASE}${route.path}`)
+				await page.locator(route.input).fill('bad')
+				await page.getByRole('button', { name: route.button }).click()
+
+				const alert = page.getByRole('alert')
+				await expect(alert, `${route.path} at ${viewport.width}x${viewport.height}`).toBeVisible()
+				const state = await alert.evaluate((el) => {
+					const r = el.getBoundingClientRect()
+					return {
+						top: r.top,
+						bottom: r.bottom,
+						height: r.height,
+						innerHeight: window.innerHeight,
+						activeId: document.activeElement?.id ?? ''
+					}
+				})
+				expect(state.height, `${route.path} alert height`).toBeGreaterThan(0)
+				expect(
+					state.top,
+					`${route.path} at ${viewport.width}x${viewport.height} top (${state.top}) must be >= 0`
+				).toBeGreaterThanOrEqual(0)
+				expect(
+					state.bottom,
+					`${route.path} at ${viewport.width}x${viewport.height} bottom (${state.bottom}) must be <= ${state.innerHeight}`
+				).toBeLessThanOrEqual(state.innerHeight)
+				expect(
+					state.activeId,
+					`${route.path} at ${viewport.width}x${viewport.height} focus must move to ${route.expectedFocusId}`
+				).toBe(route.expectedFocusId)
+			}
+
+			await ctx.close()
+		}
+	})
 })
