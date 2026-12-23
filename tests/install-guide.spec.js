@@ -230,6 +230,24 @@ test('robots.txt, favicon.ico, manifest.webmanifest and sitemap.xml are served',
 	expect(robotsText).toContain('User-agent: *')
 	expect(robotsText).toContain('Allow: /')
 	expect(robotsText).toContain('Sitemap: https://www.installpwa.com/sitemap.xml')
+	// One shared group: a crawler with its own group would ignore the rules under `*`.
+	const robotsGroups = robotsText.split(/\n\s*\n/).filter((group) => /^User-agent:/im.test(group))
+	expect(robotsGroups).toHaveLength(1)
+	for (const agent of [
+		'Googlebot',
+		'Google-Extended',
+		'Bingbot',
+		'OAI-SearchBot',
+		'ChatGPT-User',
+		'PerplexityBot',
+		'Perplexity-User',
+		'Claude-SearchBot',
+		'Claude-User',
+		'*'
+	]) {
+		expect(robotsGroups[0].split('\n')).toContain(`User-agent: ${agent}`)
+	}
+	expect(robotsGroups[0]).toContain('Disallow: /api/\nAllow: /')
 
 	const favicon = await request.get(`${BASE}/favicon.ico`)
 	expect(favicon.status()).toBe(200)
@@ -1336,15 +1354,15 @@ for (const domain of ['youtube.com', 'a-very-long-domain-name-for-testing.exampl
 
 const ALL_BROWSERS = [...GUIDE_TABS, { name: 'Desktop', ua: MAC_SAFARI, expectedRatio: 1920 / 1080 }]
 
-const SHORT_WIDE_EMBED_CASES = [
+const SHORT_WIDE_EMBEDS = [
 	{ domain: 'accounts.google.com', viewport: { width: 640, height: 300 } },
 	{ domain: 'store.steampowered.com', viewport: { width: 728, height: 300 } },
 	{ domain: 'a-very-long-domain-name-for-testing.example.com', viewport: { width: 728, height: 300 } },
 	{ domain: 'a-very-long-domain-name-for-testing.example.com', viewport: { width: 900, height: 300 } }
 ]
 
-for (const { domain, viewport } of SHORT_WIDE_EMBED_CASES) {
-	test(`short wide embed (${viewport.width}x${viewport.height}) fits ${domain} across all browsers`, async ({
+for (const { domain, viewport } of SHORT_WIDE_EMBEDS) {
+	test(`short wide embed ${viewport.width}x${viewport.height} fits ${domain} across all browsers`, async ({
 		browser
 	}) => {
 		for (const tab of ALL_BROWSERS) {
