@@ -15,7 +15,7 @@ RUN pnpm install --frozen-lockfile
 
 COPY . .
 
-RUN pnpm build
+RUN pnpm build && pnpm prune --prod
 
 # Stage 2: Production
 FROM node:${NODE_VERSION}-alpine AS production
@@ -26,9 +26,10 @@ WORKDIR /app
 
 RUN apk add --no-cache tini
 
-# SvelteKit adapter-node bundles devDependencies via Rollup
-# If you add packages to "dependencies", you must also copy node_modules
+# Copy SvelteKit build output alongside pruned production dependencies
 COPY --from=builder --chown=node:node /app/build ./build
+COPY --from=builder --chown=node:node /app/package.json ./package.json
+COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 
 USER node
 
