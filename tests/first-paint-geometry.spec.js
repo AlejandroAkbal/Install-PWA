@@ -1,8 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { detectDevice, deviceKey } from '../src/lib/device.js'
-
-const BASE = process.env.BASE_URL ?? 'http://localhost:4173'
-const TINY_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+import { BASE, TINY_SVG } from './helpers/paint-gate.js'
 
 const DEVICES = [
 	{

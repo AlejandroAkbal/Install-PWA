@@ -72,7 +72,9 @@
 						<!-- Action -->
 						<div class="mt-10 sm:mt-12">
 							<form
+								action="/guides#website-url"
 								class="sm:mx-auto sm:max-w-xl lg:mx-0"
+								method="GET"
 								on:submit|preventDefault={onSubmit}
 							>
 								<div class="sm:flex">
@@ -109,14 +111,14 @@
 								</div>
 
 								{#if formError}
-									<p
+									<div
 										bind:this={formErrorEl}
-										class="mt-2 scroll-my-4 text-left text-sm text-error"
+										class="mt-3 scroll-my-4 rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-left text-sm font-medium text-rose-900"
 										id="website-url-error"
 										role="alert"
 									>
 										{formError}
-									</p>
+									</div>
 								{/if}
 
 								<div class="mt-8 space-y-4 text-center sm:text-left">
@@ -135,6 +137,12 @@
 										aria-label="Tools"
 										class="flex flex-wrap items-center justify-center gap-2.5 pt-2 sm:justify-start"
 									>
+										<a
+											class="inline-flex min-h-[44px] items-center rounded-full border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
+											href="/guides"
+										>
+											Device Install Guides
+										</a>
 										<a
 											class="inline-flex min-h-[44px] items-center rounded-full border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2"
 											href="/check"
