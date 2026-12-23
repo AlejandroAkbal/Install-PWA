@@ -3,22 +3,12 @@
 	import { domainFromUrlInput, SITE_ORIGIN } from '$lib/domain.js'
 	import { revealFormError } from '$lib/form-error.js'
 
-	/** @type {import('./$types').PageData} */
-	export let data
-
-	let urlInput = data.urlInput ?? ''
-	let formError = data.formError ?? ''
+	let urlInput = ''
+	let formError = ''
 	/** @type {HTMLInputElement | null} */
 	let urlInputEl = null
 	/** @type {HTMLElement | null} */
 	let formErrorEl = null
-
-	let lastData = data
-	$: if (data !== lastData) {
-		lastData = data
-		urlInput = data.urlInput ?? ''
-		formError = data.formError ?? ''
-	}
 
 	const jsonLd = JSON.stringify({
 		'@context': 'https://schema.org',
@@ -52,14 +42,7 @@
 </script>
 
 <svelte:head>
-	{#if data.noindex}
-		<meta
-			content="noindex"
-			name="robots"
-		/>
-	{:else}
-		{@html `<script type="application/ld+json">${jsonLd}</script>`}
-	{/if}
+	{@html `<script type="application/ld+json">${jsonLd}</script>`}
 </svelte:head>
 
 <main class="via-base-0 bg-gradient-to-b from-base-100">
@@ -89,7 +72,7 @@
 						<!-- Action -->
 						<div class="mt-10 sm:mt-12">
 							<form
-								action="/"
+								action="/guides#website-url"
 								class="sm:mx-auto sm:max-w-xl lg:mx-0"
 								method="GET"
 								on:submit|preventDefault={onSubmit}
@@ -128,14 +111,14 @@
 								</div>
 
 								{#if formError}
-									<p
+									<div
 										bind:this={formErrorEl}
-										class="mt-2 scroll-my-4 text-left text-sm text-error"
+										class="mt-3 scroll-my-4 rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-left text-sm font-medium text-rose-900"
 										id="website-url-error"
 										role="alert"
 									>
 										{formError}
-									</p>
+									</div>
 								{/if}
 
 								<div class="mt-8 space-y-4 text-center sm:text-left">

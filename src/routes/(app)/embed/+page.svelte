@@ -200,7 +200,7 @@
 			{/if}
 
 			<form
-				action="/embed"
+				action="/embed#embed-domain"
 				class={errorMessage ? 'mt-4' : 'mt-6'}
 				method="GET"
 				on:submit|preventDefault={() => applyDomain(domainInputEl ? domainInputEl.value : inputValue, presetId)}
@@ -222,7 +222,7 @@
 						autocomplete="url"
 						bind:this={domainInputEl}
 						bind:value={inputValue}
-						class={`min-h-[44px] min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-base text-gray-900 placeholder-gray-500 focus-visible:border-sky-900 ${FOCUS_RING}`}
+						class={`min-h-[44px] min-w-0 flex-1 scroll-mt-4 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-base text-gray-900 placeholder-gray-500 focus-visible:border-sky-900 ${FOCUS_RING}`}
 						id="embed-domain"
 						inputmode="url"
 						name="domain"

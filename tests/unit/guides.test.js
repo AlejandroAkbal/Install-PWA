@@ -15,6 +15,7 @@ import { detectDevice } from '../../src/lib/device.js'
 import { SITE_ORIGIN } from '../../src/lib/domain.js'
 import { load as loadGuidesHub } from '../../src/routes/(app)/guides/+page.server.js'
 import { load as loadGuide } from '../../src/routes/(app)/guides/[slug]/+page.server.js'
+import { prerender as homePrerender } from '../../src/routes/(app)/+page.js'
 
 const EXPECTED_SLUGS = [
 	'ios-safari',
@@ -212,7 +213,7 @@ test('/guides/[slug] server load handles cacheable renders, 404s, valid ?site re
 					setHeaders
 				})
 			),
-		(/** @type {any} */ err) => err?.status === 303 && err?.location === '/from/youtube.com'
+		(/** @type {any} */ err) => err?.status === 303 && err?.location === '/from/youtube.com#'
 	)
 	assert.equal(headers['cache-control'], 'no-store')
 
@@ -229,6 +230,52 @@ test('/guides/[slug] server load handles cacheable renders, 404s, valid ?site re
 	assert.equal(invalid.noindex, true)
 	assert.ok(invalid.siteError)
 	assert.equal(invalid.siteInput, '127.0.0.1')
+	assert.equal(headers['cache-control'], 'no-store')
+	assert.equal(headers['x-robots-tag'], 'noindex')
+})
+
+test('homepage stays prerendered and /guides handles no-JS homepage form submits safely', () => {
+	assert.equal(homePrerender, true)
+
+	/** @type {Record<string, string>} */
+	let headers = {}
+	const setHeaders = (/** @type {Record<string, string>} */ next) => {
+		headers = { ...headers, ...next }
+	}
+
+	const bare = /** @type {any} */ (
+		loadGuidesHub(/** @type {any} */ ({ url: new URL('https://www.installpwa.com/guides'), setHeaders }))
+	)
+	assert.equal(bare.noindex, false)
+	assert.equal(bare.formError, '')
+	assert.match(headers['cache-control'], /public, max-age=3600/)
+
+	headers = {}
+	assert.throws(
+		() =>
+			loadGuidesHub(
+				/** @type {any} */ ({
+					url: new URL('https://www.installpwa.com/guides?website-url=youtube.com'),
+					setHeaders
+				})
+			),
+		(/** @type {any} */ err) => err?.status === 303 && err?.location === '/from/youtube.com#'
+	)
+	assert.equal(headers['cache-control'], 'no-store')
+	assert.equal(headers['x-robots-tag'], 'noindex')
+
+	headers = {}
+	const bad = /** @type {any} */ (
+		loadGuidesHub(
+			/** @type {any} */ ({
+				url: new URL('https://www.installpwa.com/guides?website-url=127.0.0.1'),
+				setHeaders
+			})
+		)
+	)
+	assert.equal(bad.noindex, true)
+	assert.ok(bad.formError)
+	assert.equal(bad.urlInput, '127.0.0.1')
 	assert.equal(headers['cache-control'], 'no-store')
 	assert.equal(headers['x-robots-tag'], 'noindex')
 })

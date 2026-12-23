@@ -18,7 +18,7 @@ export function load({ params, url, setHeaders }) {
 		const raw = (url.searchParams.get('site') ?? '').trim()
 		const domain = domainFromUrlInput(raw)
 		if (domain) {
-			throw redirect(303, `/from/${encodeURIComponent(domain)}`)
+			throw redirect(303, `/from/${encodeURIComponent(domain)}#`)
 		}
 
 		return {

@@ -15,12 +15,3 @@ export async function handle({ event, resolve }) {
 	}
 	return response
 }
-
-/** @type {import('@sveltejs/kit').HandleServerError} */
-export function handleError({ error, status, message }) {
-	if (status >= 500) {
-		console.error(error)
-		return { message: 'Internal Error' }
-	}
-	return { message }
-}

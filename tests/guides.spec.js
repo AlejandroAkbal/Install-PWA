@@ -170,8 +170,10 @@ test('guide website input works with and without JavaScript and rejects bad inpu
 
 	await noJsPage.locator('#guide-site-input').fill('youtube.com')
 	await noJsPage.getByRole('button', { name: 'Open install page' }).click()
-	await noJsPage.waitForURL(/\/from\/youtube\.com(?:#|$)/)
+	await noJsPage.waitForURL(/\/from\/youtube\.com(?:#)?$/)
 	expect(new URL(noJsPage.url()).pathname).toBe('/from/youtube.com')
+	expect(new URL(noJsPage.url()).hash).toBe('')
+	expect(noJsPage.url()).not.toContain('#open-install-page')
 	await noJsCtx.close()
 })
 
@@ -581,24 +583,28 @@ test('hub device pointer box height changes by at most 2px before and after scri
 	}
 })
 
-test('rejected address without JavaScript is immediately inside the viewport on guide pages, /, /check, and /embed', async ({
+test('rejected address with and without JavaScript is fully inside the viewport on /, /check, /embed, and every guide across 7 viewports with >= 4.5:1 homepage error contrast', async ({
 	browser
 }) => {
 	const viewports = [
+		{ width: 320, height: 568 },
+		{ width: 360, height: 640 },
 		{ width: 393, height: 852 },
+		{ width: 667, height: 375 },
+		{ width: 844, height: 390 },
+		{ width: 768, height: 1024 },
 		{ width: 1280, height: 800 }
 	]
 	const routes = [
-		{ name: 'guide ios-safari', path: '/guides/ios-safari', input: '#guide-site-input', button: 'Open install page' },
-		{
-			name: 'guide android-chrome',
-			path: '/guides/android-chrome',
-			input: '#guide-site-input',
-			button: 'Open install page'
-		},
 		{ name: 'home', path: '/', input: '#website-url', button: 'Create install page' },
 		{ name: 'check', path: '/check', input: '#check-url', button: 'Check website' },
-		{ name: 'embed', path: '/embed', input: '#embed-domain', button: 'Generate snippets' }
+		{ name: 'embed', path: '/embed', input: '#embed-domain', button: 'Generate snippets' },
+		...GUIDES.map((g) => ({
+			name: `guide ${g.slug}`,
+			path: `/guides/${g.slug}`,
+			input: '#guide-site-input',
+			button: 'Open install page'
+		}))
 	]
 
 	for (const viewport of viewports) {
@@ -631,14 +637,54 @@ test('rejected address without JavaScript is immediately inside the viewport on 
 					rect.bottom,
 					`${route.name} js=${javaScriptEnabled} at ${viewport.width}x${viewport.height} alert bottom (${rect.bottom}) must fit within ${rect.innerHeight}`
 				).toBeLessThanOrEqual(rect.innerHeight)
+
+				if (route.name === 'home' && viewport.width === 393) {
+					const contrast = await alert.evaluate((el) => {
+						/** @param {string} cssColor */
+						const parseRgb = (cssColor) => {
+							const m = cssColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/)
+							return m
+								? { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] === undefined ? 1 : Number(m[4]) }
+								: null
+						}
+						/** @param {{ r: number, g: number, b: number }} c */
+						const luminance = (c) => {
+							const [r, g, b] = [c.r, c.g, c.b].map((v) => {
+								const s = v / 255
+								return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+							})
+							return 0.2126 * r + 0.7152 * g + 0.0722 * b
+						}
+						const fg = parseRgb(getComputedStyle(el).color)
+						/** @type {Element | null} */
+						let cur = el
+						let bg = { r: 255, g: 255, b: 255, a: 1 }
+						while (cur) {
+							const parsed = parseRgb(getComputedStyle(cur).backgroundColor)
+							if (parsed && parsed.a > 0.9) {
+								bg = parsed
+								break
+							}
+							cur = cur.parentElement
+						}
+						if (!fg) return 0
+						const l1 = Math.max(luminance(fg), luminance(bg))
+						const l2 = Math.min(luminance(fg), luminance(bg))
+						return (l1 + 0.05) / (l2 + 0.05)
+					})
+					expect(contrast, `homepage alert contrast js=${javaScriptEnabled}`).toBeGreaterThanOrEqual(4.5)
+				}
 			}
 
-			if (!javaScriptEnabled) {
-				// Valid homepage submit without JavaScript also redirects to /from/<domain>
+			if (!javaScriptEnabled && viewport.width === 393) {
+				// Valid homepage submit without JavaScript also redirects to /from/<domain> without stray fragment
 				await page.goto(`${BASE}/`)
 				await page.locator('#website-url').fill('youtube.com')
 				await page.getByRole('button', { name: 'Create install page' }).click()
-				await page.waitForURL('**/from/youtube.com')
+				await page.waitForURL(/\/from\/youtube\.com(?:#)?$/)
+				expect(new URL(page.url()).pathname).toBe('/from/youtube.com')
+				expect(new URL(page.url()).hash).toBe('')
+				expect(page.url()).not.toContain('#website-url')
 			}
 
 			await ctx.close()

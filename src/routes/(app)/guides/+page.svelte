@@ -10,6 +10,9 @@
 	} from '$lib/data/guides.js'
 	import { detectDevice } from '$lib/device.js'
 
+	/** @type {import('./$types').PageData} */
+	export let data
+
 	const FOCUS_RING =
 		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2'
 
@@ -29,7 +32,14 @@
 </script>
 
 <svelte:head>
-	{@html `<script type="application/ld+json">${structuredData}</script>`}
+	{#if data.noindex}
+		<meta
+			content="noindex"
+			name="robots"
+		/>
+	{:else}
+		{@html `<script type="application/ld+json">${structuredData}</script>`}
+	{/if}
 </svelte:head>
 
 <main class="via-base-0 bg-gradient-to-b from-base-100 pb-16 pt-2 [overflow-wrap:anywhere] sm:pt-6">
@@ -74,6 +84,60 @@
 				</a>
 			</div>
 		</nav>
+
+		{#if data.formError}
+			<section
+				aria-labelledby="create-install-page-heading"
+				class="mb-6 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6"
+			>
+				<h2
+					class="text-lg font-bold text-gray-900 sm:text-xl"
+					id="create-install-page-heading"
+				>
+					Create an install page for your website
+				</h2>
+				<form
+					action="/guides#website-url"
+					class="mt-3"
+					method="GET"
+				>
+					<label
+						class="sr-only"
+						for="website-url">Website URL</label
+					>
+					<div class="flex flex-col gap-3 sm:flex-row">
+						<input
+							aria-describedby="website-url-error"
+							aria-invalid="true"
+							autocapitalize="none"
+							autocomplete="url"
+							class={`min-h-[44px] min-w-0 flex-1 scroll-mt-4 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-base text-gray-900 placeholder-gray-500 focus-visible:border-sky-900 ${FOCUS_RING}`}
+							id="website-url"
+							inputmode="url"
+							name="website-url"
+							placeholder="Enter your website URL"
+							required
+							spellcheck="false"
+							type="text"
+							value={data.urlInput}
+						/>
+						<button
+							class={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg bg-gradient-to-r from-primary to-secondary px-6 py-2.5 text-base font-semibold text-primary-content shadow-sm hover:brightness-95 ${FOCUS_RING}`}
+							type="submit"
+						>
+							Create install page
+						</button>
+					</div>
+					<div
+						class="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900"
+						id="website-url-error"
+						role="alert"
+					>
+						{data.formError}
+					</div>
+				</form>
+			</section>
+		{/if}
 
 		<section class="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-8">
 			<h1 class="text-2xl font-bold tracking-tight text-gray-900 sm:text-4xl">How to install a website as an app</h1>

@@ -1,10 +1,10 @@
 <script>
-	import { tick } from 'svelte'
 	import { goto } from '$app/navigation'
 	import GuideIcon from '$lib/components/GuideIcon.svelte'
 	import RichText from '$lib/components/RichText.svelte'
 	import { buildGuideStructuredData, GUIDES_LAST_VERIFIED, GUIDES_LAST_VERIFIED_LABEL } from '$lib/data/guides.js'
 	import { domainFromUrlInput } from '$lib/domain.js'
+	import { revealFormError } from '$lib/form-error.js'
 
 	/** @type {import('./$types').PageData} */
 	export let data
@@ -34,9 +34,10 @@
 		const domain = domainFromUrlInput(raw)
 		if (!domain) {
 			siteError = 'Enter a valid public website address, such as youtube.com or https://youtube.com.'
-			await tick()
-			siteErrorEl?.scrollIntoView({ block: 'nearest' })
-			siteInputEl?.focus({ preventScroll: true })
+			await revealFormError(
+				() => siteErrorEl,
+				() => siteInputEl
+			)
 			return
 		}
 
@@ -206,7 +207,7 @@
 				{#if siteError}
 					<div
 						bind:this={siteErrorEl}
-						class="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900"
+						class="mt-3 scroll-my-4 rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900"
 						id="guide-site-error"
 						role="alert"
 					>
