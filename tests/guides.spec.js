@@ -583,37 +583,37 @@ test('hub device pointer box height changes by at most 2px before and after scri
 	}
 })
 
-test('rejected address with and without JavaScript is fully inside the viewport on /, /check, /embed, and every guide across 7 viewports with >= 4.5:1 homepage error contrast', async ({
-	browser
-}) => {
-	const viewports = [
-		{ width: 320, height: 568 },
-		{ width: 360, height: 640 },
-		{ width: 393, height: 852 },
-		{ width: 667, height: 375 },
-		{ width: 844, height: 390 },
-		{ width: 768, height: 1024 },
-		{ width: 1280, height: 800 }
-	]
-	const routes = [
-		{ name: 'home', path: '/', input: '#website-url', button: 'Create install page' },
-		{ name: 'check', path: '/check', input: '#check-url', button: 'Check website' },
-		{ name: 'embed', path: '/embed', input: '#embed-domain', button: 'Generate snippets' },
-		...GUIDES.map((g) => ({
-			name: `guide ${g.slug}`,
-			path: `/guides/${g.slug}`,
-			input: '#guide-site-input',
-			button: 'Open install page'
-		}))
-	]
+const REJECTED_VIEWPORTS = [
+	{ width: 320, height: 568 },
+	{ width: 360, height: 640 },
+	{ width: 393, height: 852 },
+	{ width: 667, height: 375 },
+	{ width: 844, height: 390 },
+	{ width: 768, height: 1024 },
+	{ width: 1280, height: 800 }
+]
+const REJECTED_ROUTES = [
+	{ name: 'home', path: '/', input: '#website-url', button: 'Create install page' },
+	{ name: 'check', path: '/check', input: '#check-url', button: 'Check website' },
+	{ name: 'embed', path: '/embed', input: '#embed-domain', button: 'Generate snippets' },
+	...GUIDES.map((g) => ({
+		name: `guide ${g.slug}`,
+		path: `/guides/${g.slug}`,
+		input: '#guide-site-input',
+		button: 'Open install page'
+	}))
+]
 
-	for (const viewport of viewports) {
-		for (const javaScriptEnabled of [false, true]) {
+for (const viewport of REJECTED_VIEWPORTS) {
+	for (const javaScriptEnabled of [false, true]) {
+		test(`rejected address message is inside ${viewport.width}x${viewport.height} on every form page with JavaScript ${javaScriptEnabled ? 'on' : 'off'}`, async ({
+			browser
+		}) => {
 			const ctx = await browser.newContext({ javaScriptEnabled, viewport })
 			const page = await ctx.newPage()
 			await stubExternal(page)
 
-			for (const route of routes) {
+			for (const route of REJECTED_ROUTES) {
 				await page.goto(`${BASE}${route.path}`)
 				await page.locator(route.input).fill('bad')
 				await page.getByRole('button', { name: route.button }).click()
@@ -688,9 +688,9 @@ test('rejected address with and without JavaScript is fully inside the viewport 
 			}
 
 			await ctx.close()
-		}
+		})
 	}
-})
+}
 
 test('error pages render styled site layout, real messages, links back, no-store, noindex, embed fit from 300x180, and safe 500 handling', async ({
 	browser,
