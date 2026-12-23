@@ -1486,15 +1486,17 @@ for (const domain of ['youtube.com', 'a-very-long-domain-name-for-testing.exampl
 
 const ALL_BROWSERS = [...GUIDE_TABS, { name: 'Desktop', ua: MAC_SAFARI, expectedRatio: 1920 / 1080 }]
 
-test('short wide embeds (640x300, 728x300, 900x300) fit long domains across all browsers', async ({ browser }) => {
-	const cases = [
-		{ domain: 'accounts.google.com', viewport: { width: 640, height: 300 } },
-		{ domain: 'store.steampowered.com', viewport: { width: 728, height: 300 } },
-		{ domain: 'a-very-long-domain-name-for-testing.example.com', viewport: { width: 728, height: 300 } },
-		{ domain: 'a-very-long-domain-name-for-testing.example.com', viewport: { width: 900, height: 300 } }
-	]
+const SHORT_WIDE_EMBEDS = [
+	{ domain: 'accounts.google.com', viewport: { width: 640, height: 300 } },
+	{ domain: 'store.steampowered.com', viewport: { width: 728, height: 300 } },
+	{ domain: 'a-very-long-domain-name-for-testing.example.com', viewport: { width: 728, height: 300 } },
+	{ domain: 'a-very-long-domain-name-for-testing.example.com', viewport: { width: 900, height: 300 } }
+]
 
-	for (const { domain, viewport } of cases) {
+for (const { domain, viewport } of SHORT_WIDE_EMBEDS) {
+	test(`short wide embed ${viewport.width}x${viewport.height} fits ${domain} across all browsers`, async ({
+		browser
+	}) => {
 		for (const tab of ALL_BROWSERS) {
 			const context = await browser.newContext({
 				userAgent: tab.ua,
@@ -1522,8 +1524,8 @@ test('short wide embeds (640x300, 728x300, 900x300) fit long domains across all 
 
 			await context.close()
 		}
-	}
-})
+	})
+}
 
 test('embed boundary sizes (480x300 CLS and 768x221 no-preview) fit without overflow or layout shift', async ({
 	browser
