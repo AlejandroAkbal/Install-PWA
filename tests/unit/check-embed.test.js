@@ -844,6 +844,7 @@ describe('buildEmbedSnippets & snippet escaping', () => {
 			assert.ok(snippets.iframeHtml.includes('loading="lazy"'))
 			assert.ok(snippets.iframeHtml.includes('src="https://www.installpwa.com/from/youtube.com/embed"'))
 			assert.ok(snippets.badgeHtml.includes('href="https://www.installpwa.com/from/youtube.com"'))
+			assert.ok(snippets.badgeHtml.includes('rel="noopener noreferrer nofollow"'))
 			assert.equal(
 				snippets.badgeMarkdown,
 				'[![Install youtube.com as an app](https://www.installpwa.com/badge.svg)](https://www.installpwa.com/from/youtube.com)'

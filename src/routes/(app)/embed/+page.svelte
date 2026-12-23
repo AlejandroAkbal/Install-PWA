@@ -3,6 +3,7 @@
 	import CopyField from '$lib/components/CopyField.svelte'
 	import { buildToolStructuredData, domainFromUrlInput } from '$lib/domain.js'
 	import { buildEmbedSnippets, DEFAULT_PREVIEW_DOMAIN, EMBED_PRESETS } from '$lib/embed.js'
+	import { revealFormError } from '$lib/form-error.js'
 
 	/** @type {import('./$types').PageData} */
 	export let data
@@ -19,6 +20,8 @@
 
 	/** @type {HTMLInputElement | null} */
 	let domainInputEl = null
+	/** @type {HTMLElement | null} */
+	let errorEl = null
 	/** @type {Record<string, HTMLTextAreaElement | null>} */
 	const textareaRefs = { iframe: null, badgeHtml: null, badgeMarkdown: null, qrSvg: null }
 	/** @type {Record<string, 'idle' | 'copied' | 'blocked'>} */
@@ -50,7 +53,7 @@
 	})
 
 	/** @param {string} rawDomain @param {string} nextPresetId */
-	function applyDomain(rawDomain, nextPresetId) {
+	async function applyDomain(rawDomain, nextPresetId) {
 		const trimmed = rawDomain.trim()
 		presetId = nextPresetId
 		if (!trimmed) {
@@ -67,7 +70,10 @@
 				'Enter a valid public website domain, such as youtube.com or https://youtube.com. Invalid, local, or private addresses cannot be embedded.'
 			isSample = false
 			snippets = null
-			domainInputEl?.focus()
+			await revealFormError(
+				() => errorEl,
+				() => domainInputEl
+			)
 			return
 		}
 
@@ -239,7 +245,8 @@
 
 				{#if errorMessage}
 					<div
-						class="mt-3 rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900"
+						bind:this={errorEl}
+						class="mt-3 scroll-my-4 rounded-lg border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900"
 						id="embed-domain-error"
 						role="alert"
 					>
