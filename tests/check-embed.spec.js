@@ -18,6 +18,13 @@ let fixableFixed = false
 let slowHits = 0
 /** @type {Record<string, number>} */
 let upstreamHits = {}
+let clientIpCounter = 0
+
+/** Each test gets its own client IP via adapter-node ADDRESS_HEADER so serial tests do not share one 30/min bucket. */
+function nextClientHeaders() {
+	clientIpCounter += 1
+	return { 'x-forwarded-for': `198.51.100.${clientIpCounter}` }
+}
 
 /** @param {http.ServerResponse} res @param {string} body @param {number} [status] */
 function sendHtml(res, body, status = 200) {
@@ -100,6 +107,7 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		fixableFixed = false
 		slowHits = 0
 		upstreamHits = {}
+		clientIpCounter = 0
 		upstreamServer = http.createServer((req, res) => {
 			const host = String(req.headers.host || '').split(':')[0]
 			const path = req.url || '/'
@@ -323,6 +331,8 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 					HOST: '127.0.0.1',
 					PORT: String(APP_PORT),
 					ORIGIN: APP_BASE,
+					ADDRESS_HEADER: 'x-forwarded-for',
+					XFF_DEPTH: '1',
 					FIXTURE_UPSTREAM_PORT: String(UPSTREAM_PORT)
 				},
 				stdio: 'pipe'
@@ -391,6 +401,7 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 	test('/check shows accurate install-prompt verdicts, path checking, SSRF blocking, and Check again refresh', async ({
 		page
 	}) => {
+		await page.setExtraHTTPHeaders(nextClientHeaders())
 		await stubExternalAssets(page)
 
 		const installableRes = await page.goto(`${APP_BASE}/check?url=installable.example`)
@@ -529,7 +540,11 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 	test('hover never preloads live checks and Check again runs once via hover+click, tap, and keyboard (404 survives)', async ({
 		browser
 	}) => {
-		const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+		const clientHeaders = nextClientHeaders()
+		const desktopCtx = await browser.newContext({
+			viewport: { width: 1280, height: 800 },
+			extraHTTPHeaders: clientHeaders
+		})
 		const desktopPage = await desktopCtx.newPage()
 		await stubExternalAssets(desktopPage)
 
@@ -568,7 +583,8 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		const touchCtx = await browser.newContext({
 			viewport: { width: 393, height: 852 },
 			hasTouch: true,
-			isMobile: true
+			isMobile: true,
+			extraHTTPHeaders: clientHeaders
 		})
 		const touchPage = await touchCtx.newPage()
 		await stubExternalAssets(touchPage)
@@ -659,7 +675,11 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 	test('/check shows immediate loading progress, prevents double submits, moves focus, and respects reduced motion', async ({
 		browser
 	}) => {
-		const ctx = await browser.newContext({ viewport: { width: 393, height: 852 }, reducedMotion: 'reduce' })
+		const ctx = await browser.newContext({
+			viewport: { width: 393, height: 852 },
+			reducedMotion: 'reduce',
+			extraHTTPHeaders: nextClientHeaders()
+		})
 		const page = await ctx.newPage()
 		await stubExternalAssets(page)
 
@@ -686,7 +706,11 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 	test('/check and /embed work without JavaScript and verdict + first sentence fit above fold at 375x667', async ({
 		browser
 	}) => {
-		const ctx = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 375, height: 667 } })
+		const ctx = await browser.newContext({
+			javaScriptEnabled: false,
+			viewport: { width: 375, height: 667 },
+			extraHTTPHeaders: nextClientHeaders()
+		})
 		const page = await ctx.newPage()
 		await stubExternalAssets(page)
 
@@ -731,6 +755,7 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 	test('/check handles messy, hostile, non-English, and untrusted remote text safely without loading remote icons', async ({
 		page
 	}) => {
+		await page.setExtraHTTPHeaders(nextClientHeaders())
 		/** @type {string[]} */
 		const externalRequests = []
 		await page.route('**/*', async (route) => {
@@ -816,7 +841,11 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 	})
 
 	test('keyboard flow, 320px overflow, 44px touch targets, and CLS < 0.05 pass on both pages', async ({ browser }) => {
-		const desktopCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+		const clientHeaders = nextClientHeaders()
+		const desktopCtx = await browser.newContext({
+			viewport: { width: 1280, height: 800 },
+			extraHTTPHeaders: clientHeaders
+		})
 		const desktopPage = await desktopCtx.newPage()
 		await stubExternalAssets(desktopPage)
 		await installClsObserver(desktopPage)
@@ -836,7 +865,10 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		}
 		await desktopCtx.close()
 
-		const narrowCtx = await browser.newContext({ viewport: { width: 320, height: 568 } })
+		const narrowCtx = await browser.newContext({
+			viewport: { width: 320, height: 568 },
+			extraHTTPHeaders: clientHeaders
+		})
 		const narrowPage = await narrowCtx.newPage()
 		await stubExternalAssets(narrowPage)
 		await installClsObserver(narrowPage)
@@ -863,9 +895,14 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		page,
 		request
 	}) => {
+		const clientHeaders = nextClientHeaders()
+		await page.setExtraHTTPHeaders(clientHeaders)
 		await stubExternalAssets(page)
+		await request.get(`${APP_BASE}/api/inspect?domain=installable.example`, { headers: clientHeaders })
 		const responses = await Promise.all(
-			Array.from({ length: 35 }, (_, i) => request.get(`${APP_BASE}/api/inspect?domain=rl-${i + 1}.example`))
+			Array.from({ length: 35 }, (_, i) =>
+				request.get(`${APP_BASE}/api/inspect?domain=rl-${i + 1}.example`, { headers: clientHeaders })
+			)
 		)
 		expect(responses.some((res) => res.status() === 429)).toBe(true)
 
