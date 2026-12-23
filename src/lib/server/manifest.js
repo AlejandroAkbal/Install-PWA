@@ -1551,6 +1551,7 @@ export function createManifestInspector(options = {}) {
 				} else if (CACHEABLE_FALLBACK_REASONS.has(record.reason)) {
 					setCached(target, record, MISS_TTL_MS)
 				} else if (domainCooldownMs > 0) {
+					attempt.at = now()
 					attempt.fallback = record
 				}
 				return record

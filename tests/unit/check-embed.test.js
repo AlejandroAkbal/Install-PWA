@@ -562,6 +562,120 @@ describe('re-check TTL/refresh and path inspection with SSRF redirect protection
 			await new Promise((r) => server.close(() => r(null)))
 		}
 	})
+
+	test('starts the 5s cooldown after a realistic 7.5s timeout finishes without weakening other site or burst limits', async () => {
+		/** @type {Record<string, number>} */
+		const hits = {}
+		let fakeNow = 1766400000000
+		let recoverTimeout = false
+
+		const server = http.createServer((req, res) => {
+			const host = String(req.headers.host || '').split(':')[0]
+			const path = req.url || '/'
+			const key = `${host}${path}`
+			hits[key] = (hits[key] || 0) + 1
+
+			if (host === 'slow-timeout.example' && path === '/' && !recoverTimeout) {
+				// Simulate a realistic 7.5s upstream timeout on the fake clock before the 120ms real socket timeout fires.
+				fakeNow += 7500
+				const t = setTimeout(() => {
+					if (!res.destroyed) {
+						res.writeHead(200, { 'content-type': 'text/html' })
+						res.end('<html></html>')
+					}
+				}, 400)
+				t.unref()
+				res.on('close', () => clearTimeout(t))
+				return
+			}
+
+			if (path === '/manifest.json') {
+				res.writeHead(200, { 'content-type': 'application/manifest+json' })
+				return res.end(
+					JSON.stringify({
+						name: `App ${host}`,
+						start_url: '/',
+						display: 'standalone',
+						icons: [{ src: '/192.png', sizes: '192x192', type: 'image/png' }]
+					})
+				)
+			}
+			res.writeHead(200, { 'content-type': 'text/html' })
+			res.end('<html><head><link rel="manifest" href="/manifest.json"></head></html>')
+		})
+
+		await new Promise((r) => server.listen(TEST_SERVER_PORT, '127.0.0.1', () => r(null)))
+
+		class TimeoutAgent extends http.Agent {
+			constructor() {
+				super({ keepAlive: false })
+			}
+			/** @param {any} opts @param {(err: Error | null, socket?: any) => void} [cb] */
+			createConnection(opts, cb) {
+				opts.lookup(opts.host, { all: true }, (/** @type {Error | null} */ err) => {
+					if (err) return cb?.(err)
+					cb?.(null, net.connect({ host: '127.0.0.1', port: TEST_SERVER_PORT }))
+				})
+				return undefined
+			}
+		}
+
+		try {
+			const inspector = createManifestInspector({
+				protocol: 'http:',
+				lookup: async () => [{ address: PUBLIC_IP, family: 4 }],
+				agent: new TimeoutAgent(),
+				domainCooldownMs: 5 * 1000,
+				timeoutMs: 120,
+				now: () => fakeNow
+			})
+
+			const first = await inspector.inspect('slow-timeout.example')
+			assert.equal(first.status, 'fallback')
+			assert.equal(first.reason, 'timeout')
+			assert.equal(hits['slow-timeout.example/'], 1)
+			assert.equal(inspector.getCacheSize(), 0)
+
+			// 1s after the 7.5s timeout finishes, clicking Check again must still be inside the 5s cooldown.
+			fakeNow += 1000
+			for (const bypassCache of [true, false]) {
+				const retry = await inspector.inspect('slow-timeout.example', { bypassCache })
+				assert.equal(hits['slow-timeout.example/'], 1, `bypassCache=${bypassCache} must not re-fetch during cooldown`)
+				assert.equal(retry.status, 'fallback')
+				assert.equal(retry.reason, 'timeout')
+				assert.equal(retry.fetchedAt, first.fetchedAt)
+				assert.equal(retry.refreshCooldownSeconds, 4)
+
+				const report = buildCheckReport(retry, { target: 'slow-timeout.example' })
+				assert.match(report.headline, /too long to respond/i)
+				assert.equal(report.refreshCooldownSeconds, 4)
+			}
+
+			// Other sites remain unaffected by slow-timeout.example's cooldown.
+			const other = await inspector.inspect('other-site.example')
+			assert.equal(other.status, 'ok')
+			assert.equal(hits['other-site.example/'], 1)
+
+			// Domain burst limit on distinct paths of the same domain still bounds upstream requests.
+			assert.equal((await inspector.inspect('slow-timeout.example/a')).status, 'ok')
+			assert.equal((await inspector.inspect('slow-timeout.example/b')).status, 'ok')
+			assert.equal((await inspector.inspect('slow-timeout.example/c')).status, 'ok')
+			const burstLimited = await inspector.inspect('slow-timeout.example/d')
+			assert.equal(burstLimited.status, 'fallback')
+			assert.equal(burstLimited.reason, 'rate_limited')
+			assert.equal(hits['slow-timeout.example/d'] || 0, 0)
+
+			// Once 5s pass after the timeout finished, Check again fetches fresh upstream result.
+			recoverTimeout = true
+			fakeNow += 5000
+			const recovered = await inspector.inspect('slow-timeout.example', { bypassCache: true })
+			assert.equal(hits['slow-timeout.example/'], 2)
+			assert.equal(recovered.status, 'ok')
+			assert.equal(recovered.refreshCooldownSeconds, undefined)
+		} finally {
+			await new Promise((r) => server.close(() => r(null)))
+		}
+	})
 })
 
 describe('buildCheckReport wording & untrusted text sanitization', () => {

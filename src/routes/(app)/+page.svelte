@@ -39,8 +39,10 @@
 	<div class="pt-2 sm:pt-16 lg:overflow-hidden lg:pb-14 lg:pt-8">
 		<div class="mx-auto max-w-7xl lg:px-8">
 			<div class="lg:grid lg:grid-cols-2 lg:gap-8">
-				<div class="mx-auto max-w-md px-6 sm:max-w-2xl sm:text-center lg:flex lg:items-center lg:px-0 lg:text-left">
-					<div class="lg:py-24">
+				<div
+					class="mx-auto w-full max-w-md px-6 sm:max-w-2xl sm:text-center lg:flex lg:items-center lg:px-0 lg:text-left"
+				>
+					<div class="w-full lg:py-24">
 						<!-- Heading -->
 						<h1
 							class="mt-4 text-4xl font-bold tracking-tight text-base-content sm:mt-5 sm:text-6xl lg:mt-6 xl:text-6xl"

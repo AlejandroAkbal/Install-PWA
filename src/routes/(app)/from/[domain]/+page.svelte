@@ -1,5 +1,5 @@
 <script>
-	import { onDestroy } from 'svelte'
+	import { onDestroy, onMount } from 'svelte'
 	import { browser } from '$app/environment'
 	import InstallGuide from '$lib/components/InstallGuide.svelte'
 	import { detectDevice } from '$lib/device.js'
@@ -7,17 +7,40 @@
 	/** @type {import('./$types').PageData} */
 	export let data
 
-	const { domain } = data
-
-	export const domainUrl = new URL(`https://${domain}`).toString()
+	$: ({ domain } = data)
+	$: domainUrl = new URL(`https://${domain}`).toString()
 
 	const device = detectDevice(browser ? navigator : {})
+	let hydrated = browser && document.documentElement.dataset.hydrated === '1'
+
+	onMount(() => {
+		hydrated = true
+	})
 
 	let feedback = ''
 	/** @type {ReturnType<typeof setTimeout> | undefined} */
 	let feedbackTimer
 
-	onDestroy(() => clearTimeout(feedbackTimer))
+	let bannerFeedback = ''
+	/** @type {ReturnType<typeof setTimeout> | undefined} */
+	let bannerFeedbackTimer
+
+	let lastDomain = ''
+	let actionGeneration = 0
+	$: if (domain !== lastDomain) {
+		lastDomain = domain
+		actionGeneration += 1
+		feedback = ''
+		bannerFeedback = ''
+		clearTimeout(feedbackTimer)
+		clearTimeout(bannerFeedbackTimer)
+	}
+
+	onDestroy(() => {
+		actionGeneration += 1
+		clearTimeout(feedbackTimer)
+		clearTimeout(bannerFeedbackTimer)
+	})
 
 	/**
 	 * @param {string} message
@@ -41,21 +64,27 @@
 	}
 
 	async function copyUrl() {
+		const generation = actionGeneration
 		const copied = await writeClipboard()
+		if (generation !== actionGeneration) return
 		showFeedback(copied ? 'URL copied to clipboard' : 'Could not copy URL. Copy it from the address bar.')
 	}
 
 	async function shareUrl() {
+		const generation = actionGeneration
 		if (typeof navigator.share === 'function') {
 			try {
 				await navigator.share({ title: `Install the ${domain} web app!`, url: window.location.href })
 				return
 			} catch (error) {
+				if (generation !== actionGeneration) return
 				if (error instanceof DOMException && error.name === 'AbortError') return
 			}
 		}
 
+		if (generation !== actionGeneration) return
 		const copied = await writeClipboard()
+		if (generation !== actionGeneration) return
 		showFeedback(
 			copied
 				? 'Sharing is unavailable here. URL copied to clipboard.'
@@ -63,11 +92,13 @@
 		)
 	}
 
-	let bannerFeedback = ''
-
 	async function copyLinkFromBanner() {
+		const generation = actionGeneration
 		const copied = await writeClipboard()
+		if (generation !== actionGeneration) return
 		bannerFeedback = copied ? 'Link copied to clipboard' : 'Could not copy the link. Copy it from the address bar.'
+		clearTimeout(bannerFeedbackTimer)
+		bannerFeedbackTimer = setTimeout(() => (bannerFeedback = ''), 3000)
 	}
 </script>
 
@@ -94,7 +125,7 @@
 		</div>
 
 		<h2
-			class="text-xs leading-tight text-base-content/80 md:text-base"
+			class="w-full text-xs leading-tight text-base-content/80 md:text-base"
 			title={domain}
 		>
 			Learn how to install the
@@ -110,7 +141,7 @@
 		mode="full"
 	>
 		<svelte:fragment slot="banner">
-			{#if device.isWebView}
+			{#if !hydrated || device.isWebView}
 				<div
 					class="webview-banner alert alert-warning flex w-full max-w-5xl shrink-0 flex-row items-center justify-between gap-2 px-3 py-1.5 text-left"
 					role="status"
@@ -131,7 +162,7 @@
 						{/if}
 					</div>
 					<button
-						class="btn btn-sm h-7 min-h-0 shrink-0 px-2.5 text-xs"
+						class="btn no-animation btn-sm h-7 min-h-0 shrink-0 px-2.5 text-xs"
 						type="button"
 						on:click={copyLinkFromBanner}
 					>
@@ -151,7 +182,7 @@
 			<div class="flex items-center gap-1.5 md:gap-2">
 				<!-- Copy button -->
 				<button
-					class="btn btn-ghost btn-outline btn-sm h-7 min-h-0 gap-1 px-2 text-xs md:h-8 md:gap-1.5 md:px-2.5 md:text-sm"
+					class="btn btn-ghost btn-outline no-animation btn-sm h-7 min-h-0 gap-1 px-2 text-xs md:h-8 md:gap-1.5 md:px-2.5 md:text-sm"
 					type="button"
 					on:click={copyUrl}
 				>
@@ -177,7 +208,7 @@
 
 				<!-- Share button -->
 				<button
-					class="btn btn-ghost btn-outline btn-sm h-7 min-h-0 gap-1 px-2 text-xs md:h-8 md:gap-1.5 md:px-2.5 md:text-sm"
+					class="btn btn-ghost btn-outline no-animation btn-sm h-7 min-h-0 gap-1 px-2 text-xs md:h-8 md:gap-1.5 md:px-2.5 md:text-sm"
 					type="button"
 					on:click={shareUrl}
 				>
@@ -227,6 +258,10 @@
 </main>
 
 <style>
+	:global(html:not([data-hydrated='1']):not([data-webview='1'])) .webview-banner {
+		display: none !important;
+	}
+
 	/* In-app WebView banner: compact below 720px height without shifting surrounding guide chrome. */
 	@media (max-height: 720px) {
 		.webview-banner {

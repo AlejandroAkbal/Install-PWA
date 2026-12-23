@@ -45,13 +45,17 @@
 		/>
 
 		<link
-			as="style"
-			href="https://rsms.me/inter/inter.css"
-			onload="
-				this.onload = null
-				this.rel = 'stylesheet'
-			"
+			as="font"
+			crossorigin="anonymous"
+			href="%sveltekit.assets%/fonts/inter-latin-wght-normal.woff2"
 			rel="preload"
+			type="font/woff2"
+		/>
+
+		<link
+			blocking="render"
+			href="#page-ready"
+			rel="expect"
 		/>
 	</head>
 
@@ -60,5 +64,9 @@
 		data-sveltekit-preload-data="hover"
 	>
 		<div style="display: contents">%sveltekit.body%</div>
+		<span
+			id="page-ready"
+			hidden
+		></span>
 	</body>
 </html>

@@ -1,6 +1,5 @@
 <script>
 	import { onMount, tick } from 'svelte'
-	import { browser } from '$app/environment'
 
 	/** @type {string} */
 	export let src
@@ -16,15 +15,18 @@
 	export let alt
 	/** @type {string} */
 	export let domain = ''
+	/** @type {string | undefined} */
+	export let deviceFor = undefined
+	/** @type {boolean} */
+	export let isDesktop = false
+	/** @type {boolean} */
+	export let lazy = true
 
 	/** @type {boolean} */
 	let failed = false
 	/** @type {HTMLImageElement | undefined} */
 	let image
 	let lastSrc = ''
-	// SSR defaults to Android (width 360). When a non-Android client hydrates,
-	// mount a fresh <figure> onMount instead of resizing or shifting the SSR node in place.
-	let ready = !browser || width === 360
 
 	/**
 	 * Reflect an image that already failed before hydration attached the error
@@ -42,11 +44,6 @@
 	}
 
 	onMount(() => {
-		if (!ready) {
-			ready = true
-			tick().then(syncImageStatus)
-			return
-		}
 		syncImageStatus()
 	})
 
@@ -58,74 +55,65 @@
 	$: fallbackText = `Preview unavailable\nYou can still install ${domain} using the steps shown.`
 </script>
 
-<div class="preview-stage flex h-full min-h-0 w-full flex-1 items-center justify-center self-stretch">
-	{#if ready}
-		{#key `${width}x${height}`}
-			<figure
-				class="preview-frame relative m-0 overflow-hidden rounded-md border-0 bg-base-200 shadow-xl"
-				class:portrait={ratio < 1}
-				style={`--preview-ratio-number: ${ratio}; aspect-ratio: ${width} / ${height};`}
-				aria-label={alt}
-			>
-				{#if failed}
-					<div
-						class="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-base-200 p-3 text-center text-sm text-base-content/70"
-						role="status"
-					>
-						<span class="font-semibold">Preview unavailable</span>
-						<span>You can still install {domain} using the steps shown.</span>
-					</div>
-				{:else}
-					<div
-						class="preview-device absolute left-0 top-0 w-full overflow-hidden"
-						style={`aspect-ratio: ${width} / ${height};`}
-					>
-						<img
-							bind:this={image}
-							{src}
-							{alt}
-							{width}
-							{height}
-							decoding="async"
-							data-fallback={fallbackText}
-							class="preview-capture block h-full w-full max-w-none object-cover object-top text-transparent"
-							style={`margin-top: ${marginTop};`}
-							on:error={() => (failed = true)}
-						/>
+<figure
+	class="preview-frame relative m-0 overflow-hidden rounded-md border-0 bg-base-200 shadow-xl"
+	class:portrait={ratio < 1}
+	data-for={deviceFor}
+	style={`--preview-ratio-number: ${ratio}; aspect-ratio: ${width} / ${height};`}
+	aria-label={alt}
+>
+	{#if failed}
+		<div
+			class="preview-fallback absolute inset-0 flex flex-col items-center justify-center gap-1 overflow-hidden bg-base-200 p-3 text-center text-sm text-base-content/70 [overflow-wrap:anywhere]"
+			role="status"
+		>
+			<span class="font-semibold">Preview unavailable</span>
+			<span class="preview-fallback-detail max-w-full">You can still install {domain} using the steps shown.</span>
+		</div>
+	{:else}
+		<div
+			class="preview-device absolute left-0 top-0 w-full overflow-hidden"
+			style={`aspect-ratio: ${width} / ${height};`}
+		>
+			<img
+				bind:this={image}
+				{src}
+				{alt}
+				{width}
+				{height}
+				loading={lazy ? 'lazy' : undefined}
+				decoding="async"
+				data-fallback={fallbackText}
+				class="preview-capture block h-full w-full max-w-none object-cover object-top text-transparent"
+				class:preview-desktop-capture={isDesktop}
+				style={`margin-top: ${marginTop};`}
+				on:error={() => (failed = true)}
+			/>
 
-						{#if cutout}
-							<div
-								class="pointer-events-none absolute inset-0 z-[1] bg-black/45"
-								aria-hidden="true"
-							></div>
+			{#if cutout}
+				<div
+					class="pointer-events-none absolute inset-0 z-[1] bg-black/45"
+					class:preview-desktop-cutout={isDesktop}
+					aria-hidden="true"
+				></div>
 
-							<img
-								src={cutout}
-								alt=""
-								aria-hidden="true"
-								{width}
-								{height}
-								decoding="async"
-								class="pointer-events-none absolute inset-0 z-[2] h-full w-full object-contain"
-							/>
-						{/if}
-					</div>
-				{/if}
-			</figure>
-		{/key}
+				<img
+					src={cutout}
+					alt=""
+					aria-hidden="true"
+					{width}
+					{height}
+					loading={lazy ? 'lazy' : undefined}
+					decoding="async"
+					class="pointer-events-none absolute inset-0 z-[2] h-full w-full object-contain"
+					class:preview-desktop-cutout={isDesktop}
+				/>
+			{/if}
+		</div>
 	{/if}
-</div>
+</figure>
 
 <style>
-	/*
-	 * The preview fills whatever vertical space the surrounding flex/grid layout
-	 * leaves for it, and the frame derives its width from the container's height
-	 * and width through container query units so it never overflows.
-	 */
-	.preview-stage {
-		container-type: size;
-	}
-
 	.preview-frame {
 		width: min(100cqw, calc(100cqh * var(--preview-ratio-number)));
 		max-height: 100%;
@@ -139,6 +127,7 @@
 	.preview-capture::before {
 		content: attr(data-fallback);
 		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 		position: absolute;
 		inset: 0;
 		z-index: 10;
@@ -176,6 +165,29 @@
 			bottom: auto;
 			height: calc(100cqh + 2px);
 			transform: translateY(-50%);
+		}
+	}
+
+	/*
+	 * On short preview stages, hide the secondary fallback sentence so the primary
+	 * status label stays centered and unclipped.
+	 */
+	@container (max-height: 120px) {
+		.preview-fallback {
+			padding: 0.375rem 0.5rem;
+			font-size: 0.75rem;
+			line-height: 1.25;
+		}
+
+		.preview-fallback-detail {
+			display: none;
+		}
+
+		.preview-capture::before {
+			content: 'Preview unavailable';
+			padding: 0.375rem 0.5rem;
+			font-size: 0.75rem;
+			line-height: 1.25;
 		}
 	}
 </style>

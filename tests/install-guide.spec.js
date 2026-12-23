@@ -20,6 +20,8 @@ const MAC_SAFARI =
 	'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
 const INSTAGRAM_IOS =
 	'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0.0'
+const INSTAGRAM_ANDROID =
+	'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36 Instagram 350.0.0.0'
 
 /**
  * Assert the SSR/client preview capture is visible and opaque, with no loading
@@ -283,10 +285,16 @@ test('SSR HTML defaults to Android guidance and normalized canonical metadata', 
 	expect(guideHtml).toContain('Install App')
 	expect(guideHtml).toContain('android-360x780.png')
 	expect(guideHtml).toContain('Home Screen')
-	expect(guideHtml).not.toContain('1920x1080')
-	expect(guideHtml).not.toContain('from your Desktop')
+	expect(guideHtml).toContain('id="guide-tab-android"')
+	expect(guideHtml).toContain('dataset.device')
 	expect(guideHtml).toContain(`href="${SITE_ORIGIN}/from/youtube.com" rel="canonical"`)
 	expect(guideHtml).toContain(`content="${SITE_ORIGIN}/from/youtube.com" property="og:url"`)
+
+	const iphoneGuideResponse = await request.get(`${BASE}/from/youtube.com`, {
+		headers: { 'user-agent': IPHONE_SAFARI_26 }
+	})
+	expect(iphoneGuideResponse.status()).toBe(200)
+	expect(await iphoneGuideResponse.text()).toBe(guideHtml)
 
 	const embedResponse = await request.get(`${BASE}/from/r34.app/embed`, {
 		headers: { 'user-agent': ANDROID_CHROME }
@@ -297,8 +305,8 @@ test('SSR HTML defaults to Android guidance and normalized canonical metadata', 
 	expect(embedHtml).toContain('Install App')
 	expect(embedHtml).toContain('android-360x780.png')
 	expect(embedHtml).toContain('Home Screen')
-	expect(embedHtml).not.toContain('1920x1080')
-	expect(embedHtml).not.toContain('from your Desktop')
+	expect(embedHtml).toContain('id="guide-tab-android"')
+	expect(embedHtml).toContain('dataset.device')
 })
 
 test('non-canonical domain URLs redirect 301 to normalized lowercase paths', async ({ request }) => {
@@ -339,7 +347,8 @@ test('Android Chrome without JS still renders Android guidance and preview', asy
 	await expect(page.locator('figure img').first()).toHaveAttribute('width', '360')
 	await expect(page.locator('figure img').first()).toHaveAttribute('height', '780')
 	await assertPreviewImageVisible(page)
-	expect(await page.content()).not.toContain('from your Desktop')
+	await expect(page.getByText('from your Desktop')).toBeHidden()
+	expect(await page.locator('.steps-pane').innerText()).not.toContain('from your Desktop')
 
 	const embedResponse = await page.goto(`${BASE}/from/youtube.com/embed`)
 	expect(embedResponse?.status()).toBe(200)
@@ -639,10 +648,10 @@ test('in-app WebView shows copy-link banner and fits one viewport', async ({ bro
 
 		await page.goto(`${BASE}/from/youtube.com`)
 		await expect(page.getByText('Open this page in your browser to install youtube.com')).toBeVisible()
+		await expect(page.getByRole('tab', { name: 'iOS / iPadOS' })).toHaveAttribute('aria-selected', 'true')
 		await page.getByRole('button', { name: 'Copy link' }).click()
 		await expect(page.getByText('Link copied to clipboard')).toBeVisible()
 		expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
-		await expect(page.getByRole('tab', { name: 'iOS / iPadOS' })).toHaveAttribute('aria-selected', 'true')
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 		await assertSingleViewportFit(page, {
 			minStepFontPx: 14,
@@ -1725,4 +1734,937 @@ test('in-app WebView fits 320x300, 480x300, and 540x300 with a very long domain 
 			await context.close()
 		}
 	}
+})
+
+test('homepage to guide shows in-app WebView banner for Instagram on iPhone and Android', async ({ browser }) => {
+	const cases = [
+		{
+			name: 'Instagram iPhone',
+			ua: INSTAGRAM_IOS,
+			expectedTab: 'iOS / iPadOS',
+			expectedStep: 'Add to Home Screen',
+			expectedCaptureWidth: '1024',
+			expectedDevice: 'ios'
+		},
+		{
+			name: 'Instagram Android',
+			ua: INSTAGRAM_ANDROID,
+			expectedTab: 'Android',
+			expectedStep: 'Install App',
+			expectedCaptureWidth: '360',
+			expectedDevice: 'android'
+		}
+	]
+
+	for (const c of cases) {
+		const context = await browser.newContext({
+			userAgent: c.ua,
+			viewport: { width: 393, height: 852 },
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		await stubExternal(page)
+		await stubClipboard(page)
+
+		await page.goto(`${BASE}/`)
+		await page.getByLabel('Website URL').fill('youtube.com')
+		await page.getByRole('button', { name: 'Create install page' }).click()
+		await page.waitForURL('**/from/youtube.com')
+
+		const banner = page.locator('.webview-banner')
+		await expect(banner, `${c.name}: banner visible after home -> guide`).toBeVisible()
+		await expect(banner).toContainText('Open this page in your browser to install youtube.com')
+		await expect(page.getByRole('tab', { name: c.expectedTab })).toHaveAttribute('aria-selected', 'true')
+		await expect(page.locator('.steps-pane')).toContainText(c.expectedStep)
+		await expect(page.locator('figure img').first()).toHaveAttribute('width', c.expectedCaptureWidth)
+
+		await page.getByRole('button', { name: 'Copy link' }).click()
+		await expect(page.getByText('Link copied to clipboard')).toBeVisible()
+
+		// Guide -> another guide via SvelteKit client navigation
+		await page.evaluate(() => {
+			const a = document.createElement('a')
+			a.id = 'test-spa-guide-link'
+			a.href = '/from/paste.photos'
+			a.textContent = 'paste.photos'
+			document.body.appendChild(a)
+		})
+		await page.locator('#test-spa-guide-link').click()
+		await page.waitForURL('**/from/paste.photos')
+		await expect(page.locator('h1')).toHaveText('paste.photos')
+		await expect(banner, `${c.name}: banner visible after guide -> guide`).toBeVisible()
+		await expect(banner).toContainText('Open this page in your browser to install paste.photos')
+		await expect(page.getByText('Link copied to clipboard')).toHaveCount(0)
+
+		// Back -> Forward -> Reload
+		await page.goBack()
+		await page.waitForURL('**/from/youtube.com')
+		await expect(page.locator('h1')).toHaveText('youtube.com')
+		await expect(banner, `${c.name}: banner visible after back`).toBeVisible()
+		await expect(banner).toContainText('youtube.com')
+
+		await page.goForward()
+		await page.waitForURL('**/from/paste.photos')
+		await expect(page.locator('h1')).toHaveText('paste.photos')
+		await expect(banner, `${c.name}: banner visible after forward`).toBeVisible()
+		await expect(banner).toContainText('paste.photos')
+
+		await page.reload()
+		await expect(page.locator('h1')).toHaveText('paste.photos')
+		await expect(banner, `${c.name}: banner visible after reload`).toBeVisible()
+		await expect(banner).toContainText('paste.photos')
+		await expect(page.getByRole('tab', { name: c.expectedTab })).toHaveAttribute('aria-selected', 'true')
+
+		await context.close()
+	}
+})
+
+test('navigation paths preserve guide, tabs, preview, and banner state across iPhone, Android, and Windows', async ({
+	browser
+}) => {
+	const profiles = [
+		{
+			name: 'iPhone',
+			ua: IPHONE_SAFARI_26,
+			viewport: { width: 393, height: 852 },
+			isMobile: true,
+			hasTouch: true,
+			expectedTab: 'iOS / iPadOS',
+			expectedStep: 'Add to Home Screen',
+			expectedCaptureWidth: '1024',
+			expectedDevice: 'ios'
+		},
+		{
+			name: 'Android',
+			ua: ANDROID_CHROME,
+			viewport: { width: 393, height: 852 },
+			isMobile: true,
+			hasTouch: true,
+			expectedTab: 'Android',
+			expectedStep: 'Install App',
+			expectedCaptureWidth: '360',
+			expectedDevice: 'android'
+		},
+		{
+			name: 'Windows',
+			ua: CHROME_WINDOWS,
+			viewport: { width: 1280, height: 800 },
+			isMobile: false,
+			hasTouch: false,
+			expectedTab: 'Desktop',
+			expectedStep: 'Find the Install button',
+			expectedCaptureWidth: '1920',
+			expectedDevice: 'desktop'
+		}
+	]
+
+	for (const p of profiles) {
+		/**
+		 * @param {import('@playwright/test').Page} page
+		 * @param {string} domain
+		 * @param {string} stage
+		 */
+		const assertGuideState = async (page, domain, stage) => {
+			await expect(page.locator('h1'), `${p.name} ${stage}: h1`).toHaveText(domain)
+			await expect(page.locator('ol li:last-child code'), `${p.name} ${stage}: done domain`).toHaveText(domain)
+			await expect(page.locator('ol a').first(), `${p.name} ${stage}: website link`).toHaveAttribute(
+				'href',
+				`https://${domain}/`
+			)
+			await expect(page.getByRole('tab', { name: p.expectedTab }), `${p.name} ${stage}: active tab`).toHaveAttribute(
+				'aria-selected',
+				'true'
+			)
+			await expect(page.locator('.steps-pane'), `${p.name} ${stage}: step text`).toContainText(p.expectedStep)
+			await expect(
+				page.locator('figure img.preview-capture').first(),
+				`${p.name} ${stage}: preview width`
+			).toHaveAttribute('width', p.expectedCaptureWidth)
+			await expect(
+				page.locator('figure img.preview-capture').first(),
+				`${p.name} ${stage}: preview domain`
+			).toHaveAttribute('src', new RegExp(`url=https://${domain.replace(/\./g, '\\.')}/`))
+			await assertPreviewImageVisible(page)
+			await expect(page.locator('.webview-banner'), `${p.name} ${stage}: no banner`).toHaveCount(0)
+			const attrs = await page.evaluate(() => ({
+				device: document.documentElement.dataset.device,
+				webview: document.documentElement.dataset.webview ?? null,
+				hydrated: document.documentElement.dataset.hydrated
+			}))
+			expect(attrs, `${p.name} ${stage}: html dataset`).toEqual({
+				device: p.expectedDevice,
+				webview: null,
+				hydrated: '1'
+			})
+		}
+
+		// 1. Direct load
+		const directCtx = await browser.newContext({
+			userAgent: p.ua,
+			viewport: p.viewport,
+			isMobile: p.isMobile,
+			hasTouch: p.hasTouch
+		})
+		const directPage = await directCtx.newPage()
+		await stubExternal(directPage)
+		await directPage.goto(`${BASE}/from/youtube.com`)
+		await assertGuideState(directPage, 'youtube.com', 'direct')
+		await directCtx.close()
+
+		// 2. Homepage -> guide -> another guide -> back -> forward -> back to home -> forward -> reload
+		const navCtx = await browser.newContext({
+			userAgent: p.ua,
+			viewport: p.viewport,
+			isMobile: p.isMobile,
+			hasTouch: p.hasTouch
+		})
+		const page = await navCtx.newPage()
+		await stubExternal(page)
+
+		await page.goto(`${BASE}/`)
+		await page.getByLabel('Website URL').fill('youtube.com')
+		await page.getByRole('button', { name: 'Create install page' }).click()
+		await page.waitForURL('**/from/youtube.com')
+		await assertGuideState(page, 'youtube.com', 'home->guide')
+
+		// Guide -> another guide via client navigation
+		await page.evaluate(() => {
+			const a = document.createElement('a')
+			a.id = 'test-spa-guide-link'
+			a.href = '/from/paste.photos'
+			a.textContent = 'paste.photos'
+			document.body.appendChild(a)
+		})
+		await page.locator('#test-spa-guide-link').click()
+		await page.waitForURL('**/from/paste.photos')
+		await assertGuideState(page, 'paste.photos', 'guide->guide')
+
+		// Back to first guide
+		await page.goBack()
+		await page.waitForURL('**/from/youtube.com')
+		await assertGuideState(page, 'youtube.com', 'back-to-guide')
+
+		// Forward to second guide
+		await page.goForward()
+		await page.waitForURL('**/from/paste.photos')
+		await assertGuideState(page, 'paste.photos', 'forward-to-guide')
+
+		// Back twice to homepage, then forward to guide
+		await page.goBack()
+		await page.waitForURL('**/from/youtube.com')
+		await page.goBack()
+		await page.waitForURL(`${BASE}/`)
+		await expect(page.locator('h1')).toContainText('Teach how to')
+
+		await page.goForward()
+		await page.waitForURL('**/from/youtube.com')
+		await assertGuideState(page, 'youtube.com', 'forward-from-home')
+
+		// Reload
+		await page.reload()
+		await assertGuideState(page, 'youtube.com', 'reload')
+
+		await navCtx.close()
+	}
+})
+
+test('tabs still switch when external JS bundles fail to load', async ({ browser }) => {
+	const cases = [
+		{
+			name: 'iPhone',
+			ua: IPHONE_SAFARI_26,
+			viewport: { width: 393, height: 852 },
+			isMobile: true,
+			initial: 'Add to Home Screen'
+		},
+		{
+			name: 'Windows',
+			ua: CHROME_WINDOWS,
+			viewport: { width: 1280, height: 800 },
+			isMobile: false,
+			initial: 'Find the Install button'
+		},
+		{
+			name: 'Mac Safari',
+			ua: MAC_SAFARI,
+			viewport: { width: 1280, height: 800 },
+			isMobile: false,
+			initial: 'Add to Dock'
+		}
+	]
+
+	for (const c of cases) {
+		const context = await browser.newContext({
+			userAgent: c.ua,
+			viewport: c.viewport,
+			isMobile: c.isMobile,
+			hasTouch: c.isMobile
+		})
+		const page = await context.newPage()
+		await page.route('**/*', (route) => {
+			const url = route.request().url()
+			if (url.startsWith(BASE)) {
+				if (new URL(url).pathname.endsWith('.js')) return route.abort()
+				return route.continue()
+			}
+			if (url.startsWith('https://screenshot.akbal.dev/')) {
+				return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
+			}
+			return route.abort()
+		})
+
+		await page.goto(`${BASE}/from/youtube.com`, { waitUntil: 'domcontentloaded' })
+		const visibleSteps = () =>
+			page.evaluate(() => {
+				const pane = document.querySelector('.steps-pane')
+				return pane instanceof HTMLElement ? pane.innerText : ''
+			})
+
+		expect(await visibleSteps(), `${c.name}: initial`).toContain(c.initial)
+
+		await page.locator('.guide-nojs-tablist label', { hasText: 'Android' }).click()
+		expect(await visibleSteps(), `${c.name}: switch to Android`).toContain('Install App')
+		expect(await visibleSteps()).not.toContain('Click Add to Home Screen')
+
+		await page.locator('.guide-nojs-tablist label', { hasText: 'iOS / iPadOS' }).click()
+		expect(await visibleSteps(), `${c.name}: switch to iOS`).toContain('Click Add to Home Screen')
+		expect(await visibleSteps()).not.toContain('Install App')
+
+		await page.locator('.guide-nojs-tablist label', { hasText: 'Desktop' }).click()
+		const desktopText = await visibleSteps()
+		if (c.name === 'Mac Safari') {
+			expect(desktopText, `${c.name}: switch to Desktop`).toContain('Add to Dock')
+			expect(
+				await page.locator('figure img[src*="desktop-1920x1080.png"]').evaluate((el) => getComputedStyle(el).display)
+			).toBe('none')
+		} else {
+			expect(desktopText, `${c.name}: switch to Desktop`).toContain('Find the Install button')
+		}
+
+		await context.close()
+	}
+})
+
+test('pre-hydration radio selection and keyboard focus transfer cleanly on hydration', async ({ browser }) => {
+	const context = await browser.newContext({
+		userAgent: IPHONE_SAFARI_26,
+		viewport: { width: 393, height: 852 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+
+	/** @type {() => void} */
+	let releaseScripts = () => {}
+	const scriptsHeld = new Promise((resolve) => {
+		releaseScripts = () => resolve(undefined)
+	})
+
+	await page.route('**/*', async (route) => {
+		const url = route.request().url()
+		if (url.startsWith(BASE)) {
+			if (new URL(url).pathname.endsWith('.js')) {
+				await scriptsHeld
+				if (page.isClosed()) return
+			}
+			return route.continue()
+		}
+		if (url.startsWith('https://screenshot.akbal.dev/')) {
+			return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
+		}
+		return route.abort()
+	})
+
+	const navigation = page.goto(`${BASE}/from/youtube.com`, { waitUntil: 'load' })
+	await page.waitForSelector('.guide-nojs-tablist label')
+
+	// Select Android before JS bundles hydrate and keep focus on the Android radio input.
+	await page.locator('.guide-nojs-tablist label', { hasText: 'Android' }).click()
+	await page.locator('#guide-tab-android').focus()
+
+	releaseScripts()
+	await navigation
+
+	const androidTab = page.getByRole('tab', { name: 'Android' })
+	await expect(androidTab).toHaveAttribute('aria-selected', 'true')
+	await expect(page.locator('.steps-pane')).toContainText('Install App')
+	expect(
+		await page.evaluate(() => ({
+			role: document.activeElement?.getAttribute('role'),
+			text: document.activeElement?.textContent?.trim()
+		}))
+	).toEqual({ role: 'tab', text: 'Android' })
+
+	await context.close()
+})
+
+test('Instagram iPhone keeps full-size preview and unclipped error text at 320x568, 375x667, and 390x664', async ({
+	browser
+}) => {
+	const cases = [
+		{ viewport: { width: 320, height: 568 }, domain: 'youtube.com', minW: 240, minH: 165 },
+		{ viewport: { width: 320, height: 568 }, domain: 'chromewebstore.google.com', minW: 240, minH: 165 },
+		{ viewport: { width: 375, height: 667 }, domain: 'youtube.com', minW: 315, minH: 220 },
+		{ viewport: { width: 390, height: 664 }, domain: 'youtube.com', minW: 320, minH: 220 }
+	]
+
+	for (const c of cases) {
+		const context = await browser.newContext({
+			userAgent: INSTAGRAM_IOS,
+			viewport: c.viewport,
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		await stubExternal(page, 'abort', { waitForPaint: true })
+		await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+		const response = await page.goto(`${BASE}/from/${c.domain}`)
+		expect(response?.status()).toBe(200)
+		await expect(page.getByText('Preview unavailable')).toBeVisible()
+		await readSettledCls(page)
+
+		const metrics = await page.evaluate(() => {
+			const fig = document.querySelector('figure')
+			const status = fig?.querySelector('[role="status"]')
+			const figRect = fig ? fig.getBoundingClientRect() : null
+			const spans = status ? Array.from(status.querySelectorAll('span')).map((el) => el.getBoundingClientRect()) : []
+			const gf = document.querySelector('.guide-footer')?.getBoundingClientRect()
+			const sf = document.querySelector('footer')?.getBoundingClientRect()
+			return {
+				overflowY: document.documentElement.scrollHeight - window.innerHeight,
+				overflowX: document.documentElement.scrollWidth - window.innerWidth,
+				figW: figRect ? figRect.width : 0,
+				figH: figRect ? figRect.height : 0,
+				maxSpill:
+					figRect && spans.length
+						? Math.max(
+								0,
+								...spans.flatMap((r) => [
+									figRect.top - r.top,
+									r.bottom - figRect.bottom,
+									figRect.left - r.left,
+									r.right - figRect.right
+								])
+							)
+						: 999,
+				tailGap: gf && sf ? sf.top - gf.bottom : 999
+			}
+		})
+
+		const tag = `${c.viewport.width}x${c.viewport.height} ${c.domain}`
+		expect(metrics.overflowY, `${tag}: vertical overflow`).toBeLessThanOrEqual(0)
+		expect(metrics.overflowX, `${tag}: horizontal overflow`).toBeLessThanOrEqual(0)
+		expect(metrics.figW, `${tag}: preview width`).toBeGreaterThanOrEqual(c.minW)
+		expect(metrics.figH, `${tag}: preview height`).toBeGreaterThanOrEqual(c.minH)
+		expect(metrics.maxSpill, `${tag}: failed preview text spill`).toBeLessThanOrEqual(1)
+		expect(metrics.tailGap, `${tag}: unused gap above footer`).toBeLessThanOrEqual(24)
+
+		await context.close()
+	}
+})
+
+test('360px Android phones fit long and internationalized domains in Chrome and Instagram WebView', async ({
+	browser
+}) => {
+	const cases = [
+		{
+			ua: ANDROID_CHROME,
+			name: 'Android Chrome',
+			viewport: { width: 360, height: 600 },
+			domain: 'a-very-long-domain-name-for-testing.example.com'
+		},
+		{
+			ua: ANDROID_CHROME,
+			name: 'Android Chrome',
+			viewport: { width: 360, height: 640 },
+			domain: 'a-very-long-domain-name-for-testing.example.com'
+		},
+		{
+			ua: ANDROID_CHROME,
+			name: 'Android Chrome',
+			viewport: { width: 360, height: 740 },
+			domain: 'a-very-long-domain-name-for-testing.example.com'
+		},
+		{
+			ua: INSTAGRAM_ANDROID,
+			name: 'Instagram Android',
+			viewport: { width: 360, height: 600 },
+			domain: 'a-very-long-domain-name-for-testing.example.com'
+		},
+		{
+			ua: INSTAGRAM_ANDROID,
+			name: 'Instagram Android',
+			viewport: { width: 360, height: 640 },
+			domain: 'a-very-long-domain-name-for-testing.example.com'
+		},
+		{
+			ua: INSTAGRAM_ANDROID,
+			name: 'Instagram Android',
+			viewport: { width: 360, height: 740 },
+			domain: 'a-very-long-domain-name-for-testing.example.com'
+		},
+		{
+			ua: INSTAGRAM_ANDROID,
+			name: 'Instagram Android',
+			viewport: { width: 360, height: 740 },
+			domain: 'chromewebstore.google.com'
+		},
+		{
+			ua: INSTAGRAM_ANDROID,
+			name: 'Instagram Android',
+			viewport: { width: 360, height: 640 },
+			domain: 'xn--mnchen-3ya.de'
+		}
+	]
+
+	for (const c of cases) {
+		const context = await browser.newContext({
+			userAgent: c.ua,
+			viewport: c.viewport,
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		await stubExternal(page, 'fulfill', { waitForPaint: true })
+		await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+		const response = await page.goto(`${BASE}/from/${c.domain}`)
+		expect(response?.status()).toBe(200)
+		await expect(page.getByRole('tab', { name: 'Android' })).toHaveAttribute('aria-selected', 'true')
+		await assertSingleViewportFit(page, {
+			minStepFontPx: 14,
+			expectedRatio: 360 / 780,
+			lastSelector: 'footer',
+			footerSelector: 'main > section:last-of-type',
+			requireHint: true
+		})
+
+		await context.close()
+	}
+})
+
+test('Inter var loads and paints on fast visits, is rejected when blocked, and late arrival never shifts desktop or 360px phone layout', async ({
+	browser
+}) => {
+	/** @param {import('@playwright/test').Page} page */
+	const hasLoadedInterVar = (page) =>
+		page.evaluate(() =>
+			Array.from(document.fonts).some(
+				(f) =>
+					f.family
+						.replace(/^['"]|['"]$/g, '')
+						.trim()
+						.toLowerCase() === 'inter var' && f.status === 'loaded'
+			)
+		)
+
+	/** @param {import('@playwright/test').CDPSession} cdp */
+	const readPaintedFonts = async (cdp) => {
+		const { root } = await cdp.send('DOM.getDocument', { depth: 0 })
+		const families = new Set()
+		for (const selector of ['h1', 'ol > li']) {
+			const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector })
+			if (!nodeId) continue
+			const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId })
+			for (const font of fonts) families.add(font.familyName)
+		}
+		return Array.from(families)
+	}
+
+	// 1. Fast visit: real Inter var loads and paints; blocking .woff2 must fail the exact family check.
+	{
+		const context = await browser.newContext({
+			userAgent: ANDROID_CHROME,
+			viewport: { width: 360, height: 640 },
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		const cdp = await context.newCDPSession(page)
+		await cdp.send('DOM.enable')
+		await cdp.send('CSS.enable')
+		await stubExternal(page)
+
+		await page.goto(`${BASE}/from/chromewebstore.google.com`, { waitUntil: 'networkidle' })
+		await page.evaluate(() => document.fonts.ready)
+		expect(await hasLoadedInterVar(page), 'Inter var should load on fast visit').toBe(true)
+		const fastFonts = await readPaintedFonts(cdp)
+		expect(
+			fastFonts.some((name) => name.toLowerCase().includes('inter')),
+			`expected Inter platform font on fast visit, got ${JSON.stringify(fastFonts)}`
+		).toBe(true)
+		await context.close()
+	}
+
+	{
+		const context = await browser.newContext({
+			userAgent: ANDROID_CHROME,
+			viewport: { width: 360, height: 640 },
+			isMobile: true,
+			hasTouch: true
+		})
+		const page = await context.newPage()
+		const cdp = await context.newCDPSession(page)
+		await cdp.send('DOM.enable')
+		await cdp.send('CSS.enable')
+		await page.route('**/*', (route) => {
+			const url = route.request().url()
+			if (url.startsWith(BASE)) {
+				if (new URL(url).pathname.endsWith('.woff2')) return route.abort()
+				return route.continue()
+			}
+			if (url.startsWith('https://screenshot.akbal.dev/')) {
+				return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
+			}
+			return route.abort()
+		})
+
+		await page.goto(`${BASE}/from/chromewebstore.google.com`, { waitUntil: 'networkidle' })
+		await page.evaluate(() => document.fonts.ready)
+		expect(await hasLoadedInterVar(page), 'Inter Fallback must not satisfy Inter var check').toBe(false)
+		const blockedFonts = await readPaintedFonts(cdp)
+		expect(
+			blockedFonts.some((name) => name.toLowerCase().includes('inter')),
+			`blocked .woff2 must not paint Inter, got ${JSON.stringify(blockedFonts)}`
+		).toBe(false)
+		await context.close()
+	}
+
+	// 2. Late Inter arrival: measure tabs, preview, steps, and buttons across desktop and 360x640 phone cases.
+	const lateCases = [
+		{
+			label: 'Desktop 768 youtube.com',
+			ua: CHROME_WINDOWS,
+			viewport: { width: 768, height: 720 },
+			isMobile: false,
+			hasTouch: false,
+			domain: 'youtube.com',
+			tab: 'Desktop'
+		},
+		{
+			label: 'Desktop 840 youtube.com',
+			ua: CHROME_WINDOWS,
+			viewport: { width: 840, height: 720 },
+			isMobile: false,
+			hasTouch: false,
+			domain: 'youtube.com',
+			tab: 'Desktop'
+		},
+		{
+			label: 'Desktop 900 youtube.com',
+			ua: CHROME_WINDOWS,
+			viewport: { width: 900, height: 720 },
+			isMobile: false,
+			hasTouch: false,
+			domain: 'youtube.com',
+			tab: 'Desktop'
+		},
+		{
+			label: 'Desktop 1000 youtube.com',
+			ua: CHROME_WINDOWS,
+			viewport: { width: 1000, height: 720 },
+			isMobile: false,
+			hasTouch: false,
+			domain: 'youtube.com',
+			tab: 'Desktop'
+		},
+		{
+			label: 'Android 360x640 chromewebstore.google.com',
+			ua: ANDROID_CHROME,
+			viewport: { width: 360, height: 640 },
+			isMobile: true,
+			hasTouch: true,
+			domain: 'chromewebstore.google.com',
+			tab: 'Android'
+		},
+		{
+			label: 'Android 360x640 long domain',
+			ua: ANDROID_CHROME,
+			viewport: { width: 360, height: 640 },
+			isMobile: true,
+			hasTouch: true,
+			domain: 'a-very-long-domain-name-for-testing.example.com',
+			tab: 'Android'
+		},
+		{
+			label: 'Instagram iPhone 360x640 chromewebstore.google.com',
+			ua: INSTAGRAM_IOS,
+			viewport: { width: 360, height: 640 },
+			isMobile: true,
+			hasTouch: true,
+			domain: 'chromewebstore.google.com',
+			tab: 'iOS / iPadOS'
+		},
+		{
+			label: 'Instagram iPhone 360x640 long domain',
+			ua: INSTAGRAM_IOS,
+			viewport: { width: 360, height: 640 },
+			isMobile: true,
+			hasTouch: true,
+			domain: 'a-very-long-domain-name-for-testing.example.com',
+			tab: 'iOS / iPadOS'
+		}
+	]
+
+	for (const c of lateCases) {
+		const context = await browser.newContext({
+			userAgent: c.ua,
+			viewport: c.viewport,
+			isMobile: c.isMobile,
+			hasTouch: c.hasTouch
+		})
+		const page = await context.newPage()
+
+		/** @type {() => void} */
+		let releaseFont = () => {}
+		const fontGate = new Promise((resolve) => {
+			releaseFont = () => resolve(undefined)
+		})
+		let fontStatus = 0
+		/** @type {() => void} */
+		let markFontDone = () => {}
+		const fontDone = new Promise((resolve) => {
+			markFontDone = () => resolve(undefined)
+		})
+
+		page.on('response', (res) => {
+			if (res.url().startsWith(BASE) && new URL(res.url()).pathname.endsWith('.woff2')) {
+				fontStatus = res.status()
+				res.finished().then(markFontDone, markFontDone)
+			}
+		})
+
+		await page.route('**/*', async (route) => {
+			const url = route.request().url()
+			if (url.startsWith(BASE)) {
+				if (new URL(url).pathname.endsWith('.woff2')) {
+					await fontGate
+					if (page.isClosed()) return
+				}
+				return route.continue()
+			}
+			if (url.startsWith('https://screenshot.akbal.dev/')) {
+				return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
+			}
+			return route.abort()
+		})
+
+		await page.goto(`${BASE}/from/${c.domain}`, { waitUntil: 'domcontentloaded' })
+		await expect(page.getByRole('tab', { name: c.tab })).toHaveAttribute('aria-selected', 'true')
+		await page.waitForTimeout(150)
+		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+
+		const readTrackedRects = () =>
+			page.evaluate(() => {
+				/** @param {Element | null} el */
+				const box = (el) => {
+					if (!el) return null
+					const r = el.getBoundingClientRect()
+					if (r.width <= 0 || r.height <= 0) return null
+					return { top: r.top, left: r.left, width: r.width, height: r.height }
+				}
+				/** @type {Record<string, { top: number, left: number, width: number, height: number }>} */
+				const out = {}
+				document.querySelectorAll('.tabs .tab').forEach((el, i) => {
+					const r = box(el)
+					if (r) out[`tab-${i}`] = r
+				})
+				const preview = Array.from(document.querySelectorAll('figure')).find((el) => box(el) !== null) ?? null
+				const previewBox = box(preview)
+				if (previewBox) out.preview = previewBox
+				document.querySelectorAll('ol > li').forEach((el, i) => {
+					const r = box(el)
+					if (r) out[`step-${i + 1}`] = r
+				})
+				Array.from(document.querySelectorAll('main button'))
+					.filter((el) => el.getAttribute('role') !== 'tab')
+					.forEach((el, i) => {
+						const r = box(el)
+						if (r) out[`button-${i}`] = r
+					})
+				return out
+			})
+
+		const before = await readTrackedRects()
+		expect(Object.keys(before)).toContain('preview')
+		expect(Object.keys(before)).toContain('tab-0')
+		expect(Object.keys(before)).toContain('step-1')
+		expect(Object.keys(before)).toContain('button-0')
+
+		releaseFont()
+		await Promise.race([fontDone, page.waitForTimeout(5000)])
+		await page.evaluate(() => document.fonts.ready)
+		await page.waitForTimeout(100)
+		await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+
+		const after = await readTrackedRects()
+		expect(fontStatus, `${c.label}: Inter .woff2 request should complete with HTTP 200`).toBe(200)
+		expect(Object.keys(after)).toEqual(Object.keys(before))
+
+		let maxDelta = 0
+		let worstDetail = ''
+		for (const [key, b] of Object.entries(before)) {
+			const a = after[key]
+			const d = Math.max(
+				Math.abs(b.top - a.top),
+				Math.abs(b.left - a.left),
+				Math.abs(b.width - a.width),
+				Math.abs(b.height - a.height)
+			)
+			if (d > maxDelta) {
+				maxDelta = d
+				worstDetail = `${key}: top ${b.top.toFixed(1)}->${a.top.toFixed(1)} h ${b.height.toFixed(1)}->${a.height.toFixed(1)} left ${b.left.toFixed(1)}->${a.left.toFixed(1)} w ${b.width.toFixed(1)}->${a.width.toFixed(1)}`
+			}
+		}
+		expect(maxDelta, `${c.label} shifted on late Inter arrival (${worstDetail})`).toBeLessThanOrEqual(2)
+
+		await context.close()
+	}
+})
+
+test('320x568 Instagram Android long domain keeps failed preview message unclipped after both copy buttons fail', async ({
+	browser
+}) => {
+	const context = await browser.newContext({
+		userAgent: INSTAGRAM_ANDROID,
+		viewport: { width: 320, height: 568 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+	await stubExternal(page, 'abort', { waitForPaint: true })
+	await page.addInitScript(() => {
+		Object.defineProperty(navigator, 'clipboard', {
+			configurable: true,
+			value: {
+				writeText: () => Promise.reject(new DOMException('Denied', 'NotAllowedError'))
+			}
+		})
+	})
+
+	const response = await page.goto(`${BASE}/from/a-very-long-domain-name-for-testing.example.com`)
+	expect(response?.status()).toBe(200)
+	await expect(page.getByText('Preview unavailable')).toBeVisible()
+
+	await page.getByRole('button', { name: 'Copy link' }).click()
+	await page.getByRole('button', { name: 'Copy URL' }).click()
+	await expect(page.locator('.webview-banner-feedback')).toContainText('Could not copy the link')
+	await expect(page.locator('.guide-footer-feedback')).toContainText('Could not copy URL')
+
+	const metrics = await page.evaluate(() => {
+		const fig = document.querySelector('figure')
+		const status = fig?.querySelector('[role="status"]')
+		const figRect = fig ? fig.getBoundingClientRect() : null
+		/** @type {DOMRect[]} */
+		const textRects = []
+		if (status) {
+			const walker = document.createTreeWalker(status, NodeFilter.SHOW_TEXT)
+			let node
+			while ((node = walker.nextNode())) {
+				if (!node.textContent?.trim()) continue
+				const parent = node.parentElement
+				if (!parent || getComputedStyle(parent).display === 'none') continue
+				const range = document.createRange()
+				range.selectNodeContents(node)
+				for (const rect of Array.from(range.getClientRects())) {
+					if (rect.width > 0 && rect.height > 0) textRects.push(rect)
+				}
+			}
+		}
+		const minClearance =
+			figRect && textRects.length > 0
+				? Math.min(
+						...textRects.flatMap((r) => [
+							r.top - figRect.top,
+							figRect.bottom - r.bottom,
+							r.left - figRect.left,
+							figRect.right - r.right
+						])
+					)
+				: -999
+		return {
+			overflowY: document.documentElement.scrollHeight - window.innerHeight,
+			overflowX: document.documentElement.scrollWidth - window.innerWidth,
+			figH: figRect ? figRect.height : 0,
+			textRectCount: textRects.length,
+			minClearance
+		}
+	})
+
+	expect(metrics.overflowY, 'vertical overflow').toBeLessThanOrEqual(0)
+	expect(metrics.overflowX, 'horizontal overflow').toBeLessThanOrEqual(0)
+	expect(metrics.textRectCount, 'visible failed-preview text rects').toBeGreaterThan(0)
+	expect(
+		metrics.minClearance,
+		`failed-preview text must stay inside the ${metrics.figH.toFixed(1)}px preview without touching edges`
+	).toBeGreaterThanOrEqual(4)
+
+	await context.close()
+})
+
+test('pending copy operations started before domain navigation do not show stale feedback on the new guide', async ({
+	browser
+}) => {
+	const context = await browser.newContext({
+		userAgent: INSTAGRAM_IOS,
+		viewport: { width: 393, height: 852 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+	await stubExternal(page)
+	await page.addInitScript(() => {
+		const w = /** @type {any} */ (window)
+		w.__pendingResolvers = []
+		Object.defineProperty(navigator, 'clipboard', {
+			configurable: true,
+			value: {
+				writeText: () =>
+					new Promise((resolve) => {
+						w.__pendingResolvers.push(resolve)
+					})
+			}
+		})
+		Object.defineProperty(navigator, 'share', {
+			configurable: true,
+			value: undefined
+		})
+	})
+
+	await page.goto(`${BASE}/from/youtube.com`)
+	await expect(page.locator('h1')).toHaveText('youtube.com')
+
+	// Start pending copies from footer Copy URL, Share fallback, and WebView banner Copy link.
+	await page.getByRole('button', { name: 'Copy URL' }).click()
+	await page.getByRole('button', { name: 'Share' }).click()
+	await page.getByRole('button', { name: 'Copy link' }).click()
+	expect(await page.evaluate(() => /** @type {any} */ (window).__pendingResolvers.length)).toBe(3)
+
+	// Navigate to another guide via SvelteKit client navigation before the clipboard promises resolve.
+	await page.evaluate(() => {
+		const a = document.createElement('a')
+		a.id = 'test-spa-stale-copy-link'
+		a.href = '/from/paste.photos'
+		a.textContent = 'paste.photos'
+		document.querySelector('main')?.appendChild(a)
+	})
+	await page.locator('#test-spa-stale-copy-link').click()
+	await page.waitForURL('**/from/paste.photos')
+	await expect(page.locator('h1')).toHaveText('paste.photos')
+	// Prove SPA navigation occurred without destroying the pending promises from youtube.com.
+	expect(await page.evaluate(() => /** @type {any} */ (window).__pendingResolvers.length)).toBe(3)
+
+	// Resolve all stale clipboard writes from youtube.com and verify paste.photos stays clean.
+	await page.evaluate(async () => {
+		const w = /** @type {any} */ (window)
+		for (const resolve of w.__pendingResolvers) resolve()
+		await new Promise((r) => setTimeout(r, 50))
+	})
+
+	expect((await page.locator('.guide-footer-feedback').textContent())?.trim()).toBe('')
+	expect(await page.locator('.webview-banner-feedback').count()).toBe(0)
+
+	await context.close()
 })
