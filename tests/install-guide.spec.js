@@ -517,8 +517,12 @@ test('in-app WebView shows copy-link banner and fits one viewport', async ({ bro
 		await page.getByRole('button', { name: 'Copy link' }).click()
 		await expect(page.getByText('Link copied to clipboard')).toBeVisible()
 		expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
-		// The feedback line may push the guide down, so the fit is checked on a fresh page.
-		await page.reload()
+		await assertGuideFits(page, {
+			mode: 'full',
+			banner: true,
+			picture: viewport.height >= 568,
+			steps: VISITORS.iphone.steps.length
+		})
 		for (const visitor of [VISITORS.iphone, VISITORS.android, VISITORS.desktop]) {
 			await page.getByRole('tab', { name: visitor.tab }).click()
 			await assertStepsOf(page, visitor)
@@ -632,24 +636,24 @@ for (const [width, height] of FULL_SIZES) {
 	})
 }
 
-test('in-app WebView banner fits every phone size without layout shift', async ({ browser }) => {
-	for (const { ua, visitor } of [
-		{ ua: INSTAGRAM_IOS, visitor: VISITORS.iphone },
-		{ ua: ANDROID_WEBVIEW, visitor: VISITORS.android },
-		{ ua: INSTAGRAM_ANDROID, visitor: VISITORS.android }
-	]) {
-		for (const { width, height, domain, picture } of [
-			{ width: 393, height: 852, domain: 'youtube.com', picture: true },
-			{ width: 375, height: 667, domain: 'youtube.com', picture: true },
-			{ width: 390, height: 664, domain: 'chromewebstore.google.com', picture: true },
-			{ width: 360, height: 740, domain: LONG_DOMAIN, picture: true },
-			{ width: 360, height: 640, domain: 'xn--mnchen-3ya.de', picture: true },
-			{ width: 320, height: 568, domain: LONG_DOMAIN, picture: true },
-			{ width: 768, height: 660, domain: LONG_DOMAIN, picture: true },
-			{ width: 540, height: 300, domain: LONG_DOMAIN, picture: false },
-			{ width: 480, height: 300, domain: LONG_DOMAIN, picture: false },
-			{ width: 320, height: 320, domain: LONG_DOMAIN, picture: false },
-			{ width: 320, height: 300, domain: LONG_DOMAIN, picture: false }
+for (const { width, height, domain, picture } of [
+	{ width: 393, height: 852, domain: 'youtube.com', picture: true },
+	{ width: 375, height: 667, domain: 'youtube.com', picture: true },
+	{ width: 390, height: 664, domain: 'chromewebstore.google.com', picture: true },
+	{ width: 360, height: 740, domain: LONG_DOMAIN, picture: true },
+	{ width: 360, height: 640, domain: 'xn--mnchen-3ya.de', picture: true },
+	{ width: 320, height: 568, domain: LONG_DOMAIN, picture: true },
+	{ width: 768, height: 660, domain: LONG_DOMAIN, picture: true },
+	{ width: 540, height: 300, domain: LONG_DOMAIN, picture: false },
+	{ width: 480, height: 300, domain: LONG_DOMAIN, picture: false },
+	{ width: 320, height: 320, domain: LONG_DOMAIN, picture: false },
+	{ width: 320, height: 300, domain: LONG_DOMAIN, picture: false }
+]) {
+	test(`in-app WebView banner fits ${width}x${height} without layout shift`, async ({ browser }) => {
+		for (const { ua, visitor } of [
+			{ ua: INSTAGRAM_IOS, visitor: VISITORS.iphone },
+			{ ua: ANDROID_WEBVIEW, visitor: VISITORS.android },
+			{ ua: INSTAGRAM_ANDROID, visitor: VISITORS.android }
 		]) {
 			const context = await browser.newContext({
 				userAgent: ua,
@@ -668,8 +672,8 @@ test('in-app WebView banner fits every phone size without layout shift', async (
 			expect(await readSettledCls(page)).toBeLessThan(0.05)
 			await context.close()
 		}
-	}
-})
+	})
+}
 
 test('paint gate holds hydration scripts past slow document delivery until SSR paint completes', async ({
 	browser
