@@ -52,6 +52,13 @@ test('GUIDES data covers all six required topics with complete content and https
 	}
 })
 
+test('the iPhone guide says where to look when the short Share list lacks Add to Home Screen', () => {
+	const steps = getGuideBySlug('ios-safari')?.stepGroups.find(({ label }) => label.includes('iPhone'))?.steps ?? []
+	const share = steps.findIndex((step) => step.includes('then tap **Share**'))
+	assert.match(steps[share + 1], /not in the list, tap \*\*View More\*\*/)
+	assert.match(steps[share + 2], /tap \*\*Add to Home Screen\*\*/)
+})
+
 test('getGuideBySlug and getRelatedGuides resolve slugs cleanly', () => {
 	const ios = getGuideBySlug('ios-safari')
 	assert.ok(ios)

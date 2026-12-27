@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { detectDevice, deviceKey } from '../src/lib/device.js'
-import { BASE, TINY_SVG } from './helpers/paint-gate.js'
+import { BASE, stubExternal, TINY_SVG } from './helpers/paint-gate.js'
 
 const DEVICES = [
 	{
@@ -12,9 +12,7 @@ const DEVICES = [
 		platform: 'Linux armv81',
 		expectedTab: 'Android',
 		expectedDevice: 'android',
-		expectedCapture: 'width=360&height=780',
-		expectedCutout: 'android-360x780.png',
-		forbiddenImages: ['width=1024', 'width=1920', 'ios-1024x715.png', 'desktop-1920x1080.png']
+		expectedCapture: 'width=360&height=780'
 	},
 	{
 		name: 'iPhone',
@@ -23,11 +21,9 @@ const DEVICES = [
 		hasTouch: true,
 		maxTouchPoints: 5,
 		platform: 'iPhone',
-		expectedTab: 'iOS / iPadOS',
-		expectedDevice: 'ios',
-		expectedCapture: 'width=1024&height=715',
-		expectedCutout: 'ios-1024x715.png',
-		forbiddenImages: ['width=360', 'width=1920', 'android-360x780.png', 'desktop-1920x1080.png']
+		expectedTab: 'iPhone',
+		expectedDevice: 'iphone-26',
+		expectedCapture: 'width=360&height=780'
 	},
 	{
 		name: 'iPad',
@@ -36,11 +32,9 @@ const DEVICES = [
 		hasTouch: true,
 		maxTouchPoints: 5,
 		platform: 'MacIntel',
-		expectedTab: 'iOS / iPadOS',
-		expectedDevice: 'ios',
-		expectedCapture: 'width=1024&height=715',
-		expectedCutout: 'ios-1024x715.png',
-		forbiddenImages: ['width=360', 'width=1920', 'android-360x780.png', 'desktop-1920x1080.png']
+		expectedTab: 'iPad',
+		expectedDevice: 'ipad',
+		expectedCapture: 'width=1024&height=715'
 	},
 	{
 		name: 'Windows Chrome',
@@ -49,11 +43,9 @@ const DEVICES = [
 		hasTouch: false,
 		maxTouchPoints: 0,
 		platform: 'Win32',
-		expectedTab: 'Desktop',
+		expectedTab: 'Computer',
 		expectedDevice: 'desktop',
-		expectedCapture: 'width=1920&height=1080',
-		expectedCutout: 'desktop-1920x1080.png',
-		forbiddenImages: ['width=360', 'width=1024', 'android-360x780.png', 'ios-1024x715.png']
+		expectedCapture: 'width=1024&height=715'
 	},
 	{
 		name: 'Edge',
@@ -62,11 +54,9 @@ const DEVICES = [
 		hasTouch: false,
 		maxTouchPoints: 0,
 		platform: 'Win32',
-		expectedTab: 'Desktop',
+		expectedTab: 'Computer',
 		expectedDevice: 'desktop',
-		expectedCapture: 'width=1920&height=1080',
-		expectedCutout: 'desktop-1920x1080.png',
-		forbiddenImages: ['width=360', 'width=1024', 'android-360x780.png', 'ios-1024x715.png']
+		expectedCapture: 'width=1024&height=715'
 	},
 	{
 		name: 'Mac Safari',
@@ -75,11 +65,9 @@ const DEVICES = [
 		hasTouch: false,
 		maxTouchPoints: 0,
 		platform: 'MacIntel',
-		expectedTab: 'Desktop',
+		expectedTab: 'Computer',
 		expectedDevice: 'mac-safari',
-		expectedCapture: 'width=1920&height=1080',
-		expectedCutout: null,
-		forbiddenImages: ['width=360', 'width=1024', 'android-360x780.png', 'ios-1024x715.png', 'desktop-1920x1080.png']
+		expectedCapture: 'width=1024&height=715'
 	},
 	{
 		name: 'Mac Chrome',
@@ -88,11 +76,9 @@ const DEVICES = [
 		hasTouch: false,
 		maxTouchPoints: 0,
 		platform: 'MacIntel',
-		expectedTab: 'Desktop',
+		expectedTab: 'Computer',
 		expectedDevice: 'desktop',
-		expectedCapture: 'width=1920&height=1080',
-		expectedCutout: 'desktop-1920x1080.png',
-		forbiddenImages: ['width=360', 'width=1024', 'android-360x780.png', 'ios-1024x715.png']
+		expectedCapture: 'width=1024&height=715'
 	}
 ]
 
@@ -126,7 +112,7 @@ function rectDelta(a, b) {
 }
 
 /**
- * Measure visible preview, step rows, tabs, action buttons, and duplicate IDs in the page.
+ * Measure the space of the picture, step rows, tabs, action buttons, and duplicate IDs in the page.
  * @param {import('@playwright/test').Page} page
  */
 async function readSnapshot(page) {
@@ -139,23 +125,22 @@ async function readSnapshot(page) {
 			return { top: r.top, left: r.left, width: r.width, height: r.height }
 		}
 
-		const visibleFigures = Array.from(document.querySelectorAll('figure'))
-			.map((el) => toRect(el))
-			.filter(Boolean)
+		const steps = Array.from(document.querySelectorAll('ol > li'))
+			.map((el) => ({
+				rect: toRect(el),
+				text: (el instanceof HTMLElement ? el.innerText : (el.textContent ?? '')).replace(/\s+/g, ' ').trim()
+			}))
+			.filter(({ rect }) => rect !== null)
 
-		const steps = Array.from(document.querySelectorAll('ol > li')).map((el) => ({
-			rect: toRect(el),
-			text: (el instanceof HTMLElement ? el.innerText : (el.textContent ?? '')).replace(/\s+/g, ' ').trim()
-		}))
-
-		const tabs = Array.from(document.querySelectorAll('.tabs .tab')).map((el) => ({
+		const tabs = Array.from(document.querySelectorAll('.device-tab')).map((el) => ({
 			rect: toRect(el),
 			text: (el.textContent ?? '').trim(),
-			bg: getComputedStyle(el).backgroundColor
+			look: ['color', 'borderBottomColor', 'fontWeight']
+				.map((name) => getComputedStyle(el)[/** @type {any} */ (name)])
+				.join()
 		}))
 
-		const buttons = Array.from(document.querySelectorAll('main button'))
-			.filter((el) => el.getAttribute('role') !== 'tab')
+		const buttons = Array.from(document.querySelectorAll('.webview-banner button, .credit a, .guide-footer button'))
 			.map((el) => ({
 				rect: toRect(el),
 				text: (el.textContent ?? '').replace(/\s+/g, ' ').trim()
@@ -166,8 +151,7 @@ async function readSnapshot(page) {
 		const duplicateIds = ids.length - new Set(ids).size
 
 		return {
-			preview: visibleFigures[0] ?? null,
-			visibleFigureCount: visibleFigures.length,
+			preview: toRect(document.querySelector('.picture')),
 			steps,
 			tabs,
 			buttons,
@@ -213,15 +197,12 @@ function compareSnapshots(base, next) {
 }
 
 for (const device of DEVICES) {
-	test(`first-paint to settled geometry stays within 2px for ${device.name}`, async ({ browser }) => {
-		test.setTimeout(90000)
+	for (const item of CASES) {
+		const view = `${device.name} ${item.route} ${item.width}x${item.height}`
+		test(`first-paint to settled geometry stays within 2px: ${view}`, async ({ browser }) => {
+			/** @type {string[]} */
+			const failures = []
 
-		/** @type {Array<{ device: string, route: string, viewport: string, previewPx: number, stepsPx: number, tabsPx: number, buttonsPx: number, maxPx: number, unwantedImages: string[] }>} */
-		const rows = []
-		/** @type {string[]} */
-		const failures = []
-
-		for (const item of CASES) {
 			const context = await browser.newContext({
 				userAgent: device.ua,
 				viewport: { width: item.width, height: item.height },
@@ -302,22 +283,19 @@ for (const device of DEVICES) {
 					return { top: r.top, left: r.left, width: r.width, height: r.height }
 				}
 				const sample = () => {
-					const visibleFigures = Array.from(document.querySelectorAll('figure'))
-						.map((el) => toRect(el))
-						.filter(Boolean)
 					w.__geoFrames.push({
-						preview: visibleFigures[0] ?? null,
-						steps: Array.from(document.querySelectorAll('ol > li')).map((el) => ({ rect: toRect(el), text: '' })),
-						tabs: Array.from(document.querySelectorAll('.tabs .tab')).map((el) => ({
+						preview: toRect(document.querySelector('.picture')),
+						steps: Array.from(document.querySelectorAll('ol > li'))
+							.map((el) => ({ rect: toRect(el), text: '' }))
+							.filter(({ rect }) => rect !== null),
+						tabs: Array.from(document.querySelectorAll('.device-tab')).map((el) => ({
 							rect: toRect(el),
 							text: '',
-							bg: ''
+							look: ''
 						})),
-						buttons: Array.from(document.querySelectorAll('main button'))
-							.filter((el) => el.getAttribute('role') !== 'tab')
+						buttons: Array.from(document.querySelectorAll('.webview-banner button, .credit a, .guide-footer button'))
 							.map((el) => ({ rect: toRect(el), text: '' }))
 							.filter((entry) => entry.rect !== null),
-						visibleFigureCount: visibleFigures.length,
 						duplicateIds: 0,
 						datasetDevice: null
 					})
@@ -348,6 +326,9 @@ for (const device of DEVICES) {
 					})
 			)
 
+			await expect
+				.poll(() => imageRequests.length, `${device.name} ${item.width}x${item.height}: website picture`)
+				.toBe(1)
 			const settled = await readSnapshot(page)
 			/** @type {Array<Awaited<ReturnType<typeof readSnapshot>>>} */
 			const frames = await page.evaluate(() => /** @type {any} */ (window).__geoFrames ?? [])
@@ -367,7 +348,7 @@ for (const device of DEVICES) {
 			}
 
 			const maxPx = Number(Math.max(maxPreviewPx, maxStepsPx, maxTabsPx, maxButtonsPx).toFixed(1))
-			const unwantedImages = imageRequests.filter((req) => device.forbiddenImages.some((bad) => req.includes(bad)))
+			const unwantedImages = imageRequests.filter((req) => !req.includes(device.expectedCapture))
 
 			const row = {
 				device: device.name,
@@ -380,7 +361,7 @@ for (const device of DEVICES) {
 				maxPx,
 				unwantedImages
 			}
-			rows.push(row)
+			if (process.env.REPORT_GEOMETRY) console.log(`GEOMETRY_ROW:${JSON.stringify(row)}`)
 
 			if (jsRequests === 0) {
 				failures.push(`${row.device} ${row.route} ${row.viewport}: scripts were not gated`)
@@ -405,30 +386,31 @@ for (const device of DEVICES) {
 					`${row.device} ${row.route} ${row.viewport}: first-paint steps changed (${JSON.stringify(fpStepTexts)} -> ${JSON.stringify(stStepTexts)})`
 				)
 			}
-			const fpTabBgs = firstPaint.tabs.map((t) => t.bg)
-			const stTabBgs = settled.tabs.map((t) => t.bg)
-			if (JSON.stringify(fpTabBgs) !== JSON.stringify(stTabBgs)) {
+			const fpTabLooks = firstPaint.tabs.map((t) => t.look)
+			const stTabLooks = settled.tabs.map((t) => t.look)
+			if (JSON.stringify(fpTabLooks) !== JSON.stringify(stTabLooks)) {
 				failures.push(
-					`${row.device} ${row.route} ${row.viewport}: first-paint tab highlight changed (${JSON.stringify(fpTabBgs)} -> ${JSON.stringify(stTabBgs)})`
+					`${row.device} ${row.route} ${row.viewport}: first-paint tab highlight changed (${JSON.stringify(fpTabLooks)} -> ${JSON.stringify(stTabLooks)})`
 				)
 			}
 
 			await context.close()
-		}
-
-		if (process.env.REPORT_GEOMETRY) {
-			console.log(`GEOMETRY_ROWS:${JSON.stringify(rows)}`)
-		}
-
-		expect(failures, failures.join('\n')).toEqual([])
-	})
+			expect(failures, failures.join('\n')).toEqual([])
+		})
+	}
 }
 
-test('without JavaScript every tab content and preview can be reached', async ({ browser }) => {
-	for (const { route, viewport, expectPreview } of [
-		{ route: '/from/youtube.com', viewport: { width: 393, height: 852 }, expectPreview: true },
-		{ route: '/from/r34.app/embed', viewport: { width: 393, height: 852 }, expectPreview: true },
-		{ route: '/from/r34.app/embed', viewport: { width: 300, height: 180 }, expectPreview: false }
+test('without JavaScript the steps of every tab can be reached', async ({ browser }) => {
+	const guides = [
+		{ tab: 'Android', words: 'Install and create shortcut' },
+		{ tab: 'iPhone', words: 'Page Menu' },
+		{ tab: 'iPad', words: 'top right' },
+		{ tab: 'Computer', words: 'address bar' }
+	]
+	for (const { route, viewport } of [
+		{ route: '/from/youtube.com', viewport: { width: 393, height: 852 } },
+		{ route: '/from/r34.app/embed', viewport: { width: 393, height: 852 } },
+		{ route: '/from/r34.app/embed', viewport: { width: 300, height: 180 } }
 	]) {
 		const context = await browser.newContext({
 			userAgent: DEVICES[0].ua,
@@ -438,60 +420,30 @@ test('without JavaScript every tab content and preview can be reached', async ({
 			javaScriptEnabled: false
 		})
 		const page = await context.newPage()
-		await page.route('**/*', (routeObj) => {
-			const url = routeObj.request().url()
-			if (url.startsWith(BASE)) return routeObj.continue()
-			if (url.startsWith('https://screenshot.akbal.dev/')) {
-				return routeObj.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
-			}
-			return routeObj.abort()
-		})
-
+		await page.route('**/*', (routeObj) =>
+			routeObj.request().url().startsWith(BASE) ? routeObj.continue() : routeObj.abort()
+		)
 		const response = await page.goto(`${BASE}${route}`)
 		expect(response?.status()).toBe(200)
 
-		const readVisibleSteps = () =>
-			page.evaluate(() => {
-				const ids = Array.from(document.querySelectorAll('[id]')).map((el) => el.id)
-				const visibleFigures = Array.from(document.querySelectorAll('figure'))
-					.filter((el) => el.getBoundingClientRect().width > 0)
-					.map((el) => ({
-						width: el.querySelector('img')?.getAttribute('width'),
-						height: el.querySelector('img')?.getAttribute('height')
-					}))
-				const pane = document.querySelector('.steps-pane')
-				return {
-					text: pane instanceof HTMLElement ? pane.innerText : '',
-					visibleFigures,
-					duplicateIds: ids.length - new Set(ids).size
-				}
-			})
-
-		// Default: Android visible, other tabs hidden
-		const androidState = await readVisibleSteps()
-		expect(androidState.text).toContain('Install App')
-		expect(androidState.text).toContain('More')
-		expect(androidState.text).not.toContain('Find the Install button')
-		expect(androidState.text).not.toContain('Add to Dock')
-		expect(androidState.duplicateIds).toBe(0)
-		if (expectPreview) expect(androidState.visibleFigures).toEqual([{ width: '360', height: '780' }])
-
-		// Switch to iOS / iPadOS without JS
-		await page.locator('label', { hasText: 'iOS / iPadOS' }).click()
-		const iosState = await readVisibleSteps()
-		expect(iosState.text).toContain('Share')
-		expect(iosState.text).toContain('Add to Home Screen')
-		expect(iosState.text).not.toContain('Install App')
-		if (expectPreview) expect(iosState.visibleFigures).toEqual([{ width: '1024', height: '715' }])
-
-		// Switch to Desktop without JS
-		await page.locator('label', { hasText: 'Desktop' }).click()
-		const desktopState = await readVisibleSteps()
-		expect(desktopState.text).toContain('Find the Install button')
-		expect(desktopState.text).toContain('from your Desktop')
-		expect(desktopState.text).not.toContain('Install App')
-		expect(desktopState.text).not.toContain('Add to Home Screen')
-		if (expectPreview) expect(desktopState.visibleFigures).toEqual([{ width: '1920', height: '1080' }])
+		// Android is open first. Then every tab is opened with a click and again with the keyboard.
+		await expect(page.locator('.steps-pane li:visible')).toHaveCount(4)
+		for (const { tab, words } of [...guides.slice(1), guides[0]]) {
+			await page.locator('label', { hasText: tab }).click()
+			await expect(page.locator('[data-for]:visible'), tab).toHaveCount(1)
+			await expect(page.locator('[data-for]:visible'), tab).toContainText(words)
+		}
+		for (const { key, words } of [
+			{ key: 'ArrowRight', words: guides[2].words },
+			{ key: 'ArrowRight', words: guides[3].words },
+			{ key: 'ArrowRight', words: guides[1].words }
+		]) {
+			await page.keyboard.press(key)
+			await expect(page.locator('[data-for]:visible')).toHaveCount(1)
+			await expect(page.locator('[data-for]:visible')).toContainText(words)
+		}
+		const ids = await page.locator('[id]').evaluateAll((all) => all.map((el) => el.id))
+		expect(new Set(ids).size).toBe(ids.length)
 
 		await context.close()
 	}
@@ -507,54 +459,44 @@ test('tabs keyboard navigation, ARIA state, screen-reader isolation, and boot sc
 		hasTouch: true
 	})
 	const page = await context.newPage()
-	await page.route('**/*', (routeObj) => {
-		const url = routeObj.request().url()
-		if (url.startsWith(BASE)) return routeObj.continue()
-		if (url.startsWith('https://screenshot.akbal.dev/')) {
-			return routeObj.fulfill({ status: 200, contentType: 'image/svg+xml', body: TINY_SVG })
-		}
-		return routeObj.abort()
-	})
+	await stubExternal(page)
 
 	await page.goto(`${BASE}/from/youtube.com`)
-	const iosTab = page.getByRole('tab', { name: 'iOS / iPadOS' })
-	const desktopTab = page.getByRole('tab', { name: 'Desktop' })
-	const androidTab = page.getByRole('tab', { name: 'Android' })
+	/** @param {string} name */
+	const tab = (name) => page.getByRole('tab', { name })
+	const pane = page.getByRole('tabpanel')
+	/** @param {string} selected */
+	const expectSelected = async (selected) => {
+		for (const name of ['iPhone', 'Android', 'iPad', 'Computer']) {
+			await expect(tab(name)).toHaveAttribute('aria-selected', String(name === selected))
+			await expect(tab(name)).toHaveAttribute('tabindex', name === selected ? '0' : '-1')
+		}
+	}
+	await expectSelected('iPhone')
 
-	await expect(iosTab).toHaveAttribute('aria-selected', 'true')
-	await expect(androidTab).toHaveAttribute('aria-selected', 'false')
-	await expect(desktopTab).toHaveAttribute('aria-selected', 'false')
+	// Only the active guide is in the page, so a screen reader cannot announce the others.
+	await expect(page.locator('[data-for]')).toHaveCount(1)
+	await expect(pane).toContainText('Add to Home Screen')
+	await expect(pane).not.toContainText('Install and create shortcut')
+	await expect(pane).not.toContainText('Add to Dock')
+	expect(await page.evaluate(() => document.documentElement.dataset.device)).toBe('iphone-26')
+	const ids = await page.locator('[id]').evaluateAll((all) => all.map((el) => el.id))
+	expect(new Set(ids).size).toBe(ids.length)
 
-	// Only active device guide exists in DOM (hidden guides cannot be announced)
-	const iosDom = await page.evaluate(() => ({
-		figures: document.querySelectorAll('figure').length,
-		stepsText: document.querySelector('.steps-pane')?.textContent ?? '',
-		ids: (() => {
-			const list = Array.from(document.querySelectorAll('[id]')).map((el) => el.id)
-			return list.length - new Set(list).size
-		})(),
-		datasetDevice: document.documentElement.dataset.device
-	}))
-	expect(iosDom.figures).toBe(1)
-	expect(iosDom.ids).toBe(0)
-	expect(iosDom.datasetDevice).toBe('ios')
-	expect(iosDom.stepsText).toContain('Add to Home Screen')
-	expect(iosDom.stepsText).not.toContain('Install App')
-	expect(iosDom.stepsText).not.toContain('Add to Dock')
-
-	// Keyboard navigation across tabs
-	await iosTab.focus()
-	await page.keyboard.press('ArrowRight')
-	await expect(desktopTab).toHaveAttribute('aria-selected', 'true')
-	await expect(page.locator('.steps-pane')).toContainText('from your Desktop')
-	expect(await page.locator('.steps-pane').textContent()).not.toContain('Add to Home Screen')
-
-	await page.keyboard.press('Home')
-	await expect(androidTab).toHaveAttribute('aria-selected', 'true')
-	await expect(page.locator('.steps-pane')).toContainText('Install App')
-
-	await page.keyboard.press('End')
-	await expect(desktopTab).toHaveAttribute('aria-selected', 'true')
+	await tab('iPhone').focus()
+	for (const { key, name, words } of [
+		{ key: 'ArrowRight', name: 'Android', words: 'Install and create shortcut' },
+		{ key: 'ArrowLeft', name: 'iPhone', words: 'Add to Home Screen' },
+		{ key: 'ArrowLeft', name: 'Computer', words: 'address bar' },
+		{ key: 'ArrowRight', name: 'iPhone', words: 'Add to Home Screen' },
+		{ key: 'End', name: 'Computer', words: 'address bar' },
+		{ key: 'Home', name: 'iPhone', words: 'Add to Home Screen' }
+	]) {
+		await page.keyboard.press(key)
+		await expectSelected(name)
+		await expect(tab(name)).toBeFocused()
+		await expect(pane).toContainText(words)
+	}
 
 	await context.close()
 

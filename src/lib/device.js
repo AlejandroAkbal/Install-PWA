@@ -5,12 +5,13 @@
  * @property {DeviceOs} os
  * @property {DeviceBrowser} browser
  * @property {boolean} isWebView
- * @property {0 | 1 | 2} tab 0 = Android, 1 = iOS / iPadOS, 2 = Desktop
+ * @property {boolean} isIpad
+ * @property {number | null} safariVersion Major Safari version, which equals the iOS version since iOS 26
  */
 
 /**
  * Pure OS, browser, and in-app WebView detector.
- * Defaults to Android (tab 0) when no user agent is available (SSR) so
+ * Defaults to Android when no user agent is available (SSR) so
  * edge-cached HTML stays device-safe for the mobile majority.
  * Kept self-contained (no outer references) so DEVICE_INIT_SCRIPT can
  * serialize it directly into <head> for pre-first-paint detection.
@@ -60,33 +61,45 @@ export function detectDevice(input = {}) {
 		webviewMarkers.test(userAgent) ||
 		(/iPhone|iPad|iPod/i.test(userAgent) && !/Safari\//i.test(userAgent) && /AppleWebKit/i.test(userAgent))
 
-	/** @type {0 | 1 | 2} */
-	const tab = os === 'ios' ? 1 : os === 'macos' || os === 'windows' || os === 'linux' ? 2 : 0
+	const isIpad = os === 'ios' && !/iPhone|iPod/i.test(userAgent)
+	const version = browser === 'safari' ? /Version\/(\d+)/.exec(userAgent) : null
 
-	return { os, browser, isWebView, tab }
+	return { os, browser, isWebView, isIpad, safariVersion: version ? Number(version[1]) : null }
 }
 
 /**
- * Map detected device info to the CSS/DOM device key.
+ * Map detected device info to the guide that fits it.
  * @param {DeviceInfo} device
- * @returns {'android' | 'ios' | 'desktop' | 'mac-safari'}
+ * @returns {import('$lib/data/devices.js').DeviceKey}
  */
 export function deviceKey(device) {
+	if (device.isIpad) return 'ipad'
+	if (device.os === 'ios') return device.safariVersion !== null && device.safariVersion <= 26 ? 'iphone-26' : 'iphone'
 	if (device.os === 'macos' && device.browser === 'safari') return 'mac-safari'
-	if (device.tab === 1) return 'ios'
-	if (device.tab === 2) return 'desktop'
+	if (device.os === 'macos' || device.os === 'windows' || device.os === 'linux') return 'desktop'
 	return 'android'
 }
 
 /**
- * Map a CSS/DOM device key or radio tab value back to its tab index.
+ * The tab that holds a guide. Each tab key is also the key of its default guide.
  * @param {string | undefined} key
- * @returns {0 | 1 | 2}
+ * @returns {import('$lib/data/devices.js').DeviceTab}
  */
-export function tabIndexForDeviceKey(key) {
-	if (key === 'ios') return 1
-	if (key === 'desktop' || key === 'mac-safari') return 2
-	return 0
+export function tabForDeviceKey(key) {
+	if (key === 'iphone' || key === 'iphone-26') return 'iphone'
+	if (key === 'ipad') return 'ipad'
+	if (key === 'desktop' || key === 'mac-safari') return 'desktop'
+	return 'android'
+}
+
+/**
+ * The guide behind a tab: the visitor's own variant on their own tab, else the default.
+ * @param {import('$lib/data/devices.js').DeviceTab} tab
+ * @param {import('$lib/data/devices.js').DeviceKey} ownKey
+ * @returns {import('$lib/data/devices.js').DeviceKey}
+ */
+export function deviceKeyForTab(tab, ownKey) {
+	return tabForDeviceKey(ownKey) === tab ? ownKey : tab
 }
 
 /**
@@ -101,50 +114,8 @@ export function syncDeviceDataset(device, root = document.documentElement) {
 }
 
 /**
- * Inline <head> boot script derived directly from detectDevice and deviceKey so
- * CSS displays the visitor's own guide, preview, and WebView banner from the
- * first paint, and pre-hydration radio tabs still work if JS bundles fail.
+ * Inline <head> boot script derived directly from the functions above so CSS
+ * displays the visitor's own guide and WebView banner from the first paint, and
+ * pre-hydration radio tabs still work if JS bundles fail.
  */
-export const DEVICE_INIT_SCRIPT = `(function(){var d=(${detectDevice.toString()})(navigator),k=(${deviceKey.toString()})(d),r=document.documentElement,m=k==='mac-safari',u=false;r.dataset.device=k;if(d.isWebView)r.dataset.webview='1';var sync=function(){if(u)return;var el=document.getElementById('guide-tab-'+(d.tab===1?'ios':d.tab===2?'desktop':'android'));if(el)el.checked=true};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',sync,{once:true});else sync();document.addEventListener('change',function(e){var t=e.target;if(t&&t.classList&&t.classList.contains('guide-radio')&&r.dataset.hydrated!=='1'){u=true;r.dataset.device=t.value==='desktop'&&m?'mac-safari':t.value}})})()`
-
-/**
- * Screenshot and device-cutout assets for the Android, iOS, and Desktop tabs.
- * macOS Safari uses the plain website capture instead of Chrome's install dialog cutout.
- * @param {string} domainUrl
- * @param {DeviceInfo} [device]
- */
-export function previewDevices(domainUrl, device) {
-	const isMacSafari = device ? deviceKey(device) === 'mac-safari' : false
-	return [
-		{
-			key: 'android',
-			forDevices: 'android',
-			name: 'Android',
-			capture: `https://screenshot.akbal.dev/v1/capture?width=360&height=780&url=${domainUrl}`,
-			cutout: '/media/img/android-360x780.png',
-			cutoutMarginTop: 82,
-			width: 360,
-			height: 780
-		},
-		{
-			key: 'ios',
-			forDevices: 'ios',
-			name: 'iOS',
-			capture: `https://screenshot.akbal.dev/v1/capture?width=1024&height=715&url=${domainUrl}`,
-			cutout: '/media/img/ios-1024x715.png',
-			cutoutMarginTop: 68,
-			width: 1024,
-			height: 715
-		},
-		{
-			key: 'desktop',
-			forDevices: 'desktop mac-safari',
-			name: 'Desktop',
-			capture: `https://screenshot.akbal.dev/v1/capture?width=1920&height=1080&url=${domainUrl}`,
-			cutout: isMacSafari ? null : '/media/img/desktop-1920x1080.png',
-			cutoutMarginTop: isMacSafari ? 0 : 83,
-			width: 1920,
-			height: 1080
-		}
-	]
-}
+export const DEVICE_INIT_SCRIPT = `(function(){var d=(${detectDevice.toString()})(navigator),k=(${deviceKey.toString()})(d),tab=(${tabForDeviceKey.toString()})(k),r=document.documentElement,u=false;r.dataset.device=k;if(d.isWebView)r.dataset.webview='1';var sync=function(){if(u)return;var el=document.getElementById('guide-tab-'+tab);if(el)el.checked=true};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',sync,{once:true});else sync();document.addEventListener('change',function(e){var t=e.target;if(t&&t.classList&&t.classList.contains('guide-radio')&&r.dataset.hydrated!=='1'){u=true;r.dataset.device=t.value===tab?k:t.value}})})()`

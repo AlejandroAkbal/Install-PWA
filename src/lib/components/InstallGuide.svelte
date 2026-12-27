@@ -1,75 +1,101 @@
 <script>
 	import { onMount, tick } from 'svelte'
 	import { browser } from '$app/environment'
-	import { Tab, TabGroup, TabList } from '@rgossiaux/svelte-headlessui'
-	import DevicePreview from '$lib/components/DevicePreview.svelte'
-	import {
-		DEVICE_INIT_SCRIPT,
-		deviceKey,
-		previewDevices,
-		syncDeviceDataset,
-		tabIndexForDeviceKey
-	} from '$lib/device.js'
-
-	const TAB_LABELS = ['Android', 'iOS / iPadOS', 'Desktop']
+	import AppIcon from '$lib/components/AppIcon.svelte'
+	import DevicePicture from '$lib/components/DevicePicture.svelte'
+	import Glyph from '$lib/components/Glyph.svelte'
+	import { DEVICE_KEYS, DEVICE_TABS, DEVICES, iconUrl } from '$lib/data/devices.js'
+	import { DEVICE_INIT_SCRIPT, deviceKey, deviceKeyForTab, syncDeviceDataset, tabForDeviceKey } from '$lib/device.js'
 
 	/** @type {string} */
 	export let domain
-	/** @type {string} */
-	export let domainUrl
 	/** @type {import('$lib/device.js').DeviceInfo} */
 	export let device
 	/** @type {'full' | 'embed'} */
 	export let mode = 'full'
 
-	/**
-	 * 0 - Android
-	 * 1 - iOS / iPadOS
-	 * 2 - Desktop
-	 */
-	let selectedTab = device.tab
+	const ownKey = deviceKey(device)
+	let selectedKey = ownKey
 	let hydrated = browser && document.documentElement.dataset.hydrated === '1'
-	/** @type {HTMLDivElement | undefined} */
-	let tabGroupEl
+	let currentStep = 1
+	/** @type {string | null} */
+	let icon = null
+	/** @type {HTMLElement | undefined} */
+	let tabList
+	/** @type {DevicePicture | undefined} */
+	let picture
 
 	onMount(async () => {
+		const root = document.documentElement
+		/** @type {import('$lib/data/devices.js').DeviceTab | null} */
+		let focusedTab = null
 		if (!hydrated) {
 			const active = document.activeElement
-			const focusedRadioTab =
-				active instanceof HTMLInputElement && active.classList.contains('guide-radio')
-					? tabIndexForDeviceKey(active.value)
-					: null
-			if (document.documentElement.dataset.device) {
-				selectedTab = tabIndexForDeviceKey(document.documentElement.dataset.device)
+			if (active instanceof HTMLInputElement && active.classList.contains('guide-radio')) {
+				focusedTab = tabForDeviceKey(active.value)
 			}
+			// A tab picked before hydration stays picked.
+			if (root.dataset.device) selectedKey = deviceKeyForTab(tabForDeviceKey(root.dataset.device), ownKey)
 			hydrated = true
-			syncDeviceDataset(device)
-			document.documentElement.dataset.hydrated = '1'
-			if (focusedRadioTab !== null) {
-				await tick()
-				const target = tabGroupEl?.querySelectorAll('[role="tab"]')[focusedRadioTab]
-				if (target instanceof HTMLElement) target.focus({ preventScroll: true })
-			}
-			return
 		}
 		syncDeviceDataset(device)
-		document.documentElement.dataset.hydrated = '1'
+		root.dataset.hydrated = '1'
+		if (focusedTab) {
+			await tick()
+			focusTab(focusedTab)
+		}
 	})
 
-	$: devices = previewDevices(domainUrl, device)
-	$: isMacSafari = selectedTab === 2 && deviceKey(device) === 'mac-safari'
-	$: selectedKey = selectedTab === 0 ? 'android' : selectedTab === 1 ? 'ios' : isMacSafari ? 'mac-safari' : 'desktop'
+	$: icon = iconUrl(domain)
+	$: if (browser) checkIcon(icon)
 	$: isEmbed = mode === 'embed'
-	$: stepOffset = isEmbed ? 0 : 1
-	$: stepHeadingClass = isEmbed
-		? 'whitespace-nowrap text-[13px] font-semibold'
-		: 'whitespace-nowrap text-[13px] font-semibold leading-5 md:text-base'
+	$: selectedTab = tabForDeviceKey(selectedKey)
 
 	/**
-	 * @param {{ selected: boolean }} state
+	 * Google answers with a 16px globe when a website has no icon. Show a letter tile then.
+	 * @param {string | null} url
 	 */
-	function tabClass({ selected }) {
-		return selected ? 'tab tab-active h-7 min-h-0 px-2.5 text-xs' : 'tab h-7 min-h-0 px-2.5 text-xs'
+	function checkIcon(url) {
+		if (!url) return
+		const probe = new Image()
+		const replaceIcon = () => {
+			if (icon === url) icon = null
+		}
+		probe.onerror = replaceIcon
+		probe.onload = () => {
+			if (probe.naturalWidth <= 16) replaceIcon()
+		}
+		probe.src = url
+	}
+
+	/** @param {string} tab */
+	function focusTab(tab) {
+		const target = tabList?.querySelector(`[data-tab="${tab}"]`)
+		if (target instanceof HTMLElement) target.focus({ preventScroll: true })
+	}
+
+	/** @param {import('$lib/data/devices.js').DeviceTab} tab */
+	function selectTab(tab) {
+		selectedKey = deviceKeyForTab(tab, ownKey)
+	}
+
+	/** @param {KeyboardEvent} event */
+	async function handleTabKey(event) {
+		const last = DEVICE_TABS.length - 1
+		const index = DEVICE_TABS.findIndex(({ key }) => key === selectedTab)
+		/** @type {Record<string, number>} */
+		const targets = {
+			ArrowRight: index === last ? 0 : index + 1,
+			ArrowLeft: index === 0 ? last : index - 1,
+			Home: 0,
+			End: last
+		}
+		if (!(event.key in targets)) return
+		event.preventDefault()
+		const { key } = DEVICE_TABS[targets[event.key]]
+		selectTab(key)
+		await tick()
+		focusTab(key)
 	}
 </script>
 
@@ -78,625 +104,688 @@
 </svelte:head>
 
 <div
-	class="guide-root contents"
+	class="guide"
 	class:is-embed={isEmbed}
 	class:is-full={!isEmbed}
 >
-	<div
-		bind:this={tabGroupEl}
-		class={isEmbed
-			? 'embed-tabgroup mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1'
-			: 'guide-tabgroup mt-1 flex min-h-0 w-full flex-1 flex-col items-center gap-1 md:mt-2 md:gap-3'}
-	>
+	{#if !isEmbed}
+		<header class="logo-bar">
+			<a href="/">
+				<span class="sr-only">Install PWA</span>
+				<img
+					alt=""
+					height="193"
+					src="/favicon.svg"
+					width="512"
+				/>
+			</a>
+		</header>
+	{/if}
+
+	<main class="contents">
+		<slot name="banner" />
+
+		<div class="head">
+			<AppIcon
+				{domain}
+				src={icon}
+			/>
+			<h1 title={domain}><span>Install</span> <b>{domain}</b></h1>
+		</div>
+
 		{#if !hydrated}
-			<input
-				checked
-				class="guide-radio sr-only"
-				id="guide-tab-android"
-				name="guide-device-tab"
-				type="radio"
-				value="android"
-			/>
-			<input
-				class="guide-radio sr-only"
-				id="guide-tab-ios"
-				name="guide-device-tab"
-				type="radio"
-				value="ios"
-			/>
-			<input
-				class="guide-radio sr-only"
-				id="guide-tab-desktop"
-				name="guide-device-tab"
-				type="radio"
-				value="desktop"
-			/>
-			<div class="guide-nojs-tablist tabs-boxed tabs max-w-fit shrink-0 p-0">
-				<label
-					class="tab h-7 min-h-0 px-2.5 text-xs"
-					data-tab="android"
-					for="guide-tab-android">Android</label
-				>
-				<label
-					class="tab h-7 min-h-0 px-2.5 text-xs"
-					data-tab="ios"
-					for="guide-tab-ios">iOS / iPadOS</label
-				>
-				<label
-					class="tab h-7 min-h-0 px-2.5 text-xs"
-					data-tab="desktop"
-					for="guide-tab-desktop">Desktop</label
-				>
+			{#each DEVICE_TABS as { key } (key)}
+				<input
+					checked={key === 'android'}
+					class="guide-radio sr-only"
+					id="guide-tab-{key}"
+					name="guide-device-tab"
+					type="radio"
+					value={key}
+				/>
+			{/each}
+			<div class="device-tabs guide-nojs-tablist">
+				{#each DEVICE_TABS as { key, label } (key)}
+					<label
+						class="device-tab"
+						data-tab={key}
+						for="guide-tab-{key}">{label}</label
+					>
+				{/each}
 			</div>
 		{:else}
-			<TabGroup
-				class="contents"
-				defaultIndex={selectedTab}
-				on:change={(e) => (selectedTab = e.detail)}
+			<!-- svelte-ignore a11y-interactive-supports-focus -->
+			<div
+				bind:this={tabList}
+				aria-label="Your device"
+				class="device-tabs"
+				on:keydown={handleTabKey}
+				role="tablist"
 			>
-				<TabList class="tabs-boxed tabs max-w-fit shrink-0 p-0">
-					{#each TAB_LABELS as label}
-						<Tab class={tabClass}>{label}</Tab>
-					{/each}
-				</TabList>
-			</TabGroup>
+				{#each DEVICE_TABS as { key, label } (key)}
+					<button
+						aria-controls="guide-steps"
+						aria-selected={key === selectedTab}
+						class="device-tab"
+						data-tab={key}
+						on:click={() => selectTab(key)}
+						role="tab"
+						tabindex={key === selectedTab ? 0 : -1}
+						type="button">{label}</button
+					>
+				{/each}
+			</div>
 		{/if}
 
-		<div
-			class={isEmbed
-				? 'embed-grid grid min-h-0 w-full max-w-4xl flex-1 gap-1'
-				: 'guide-grid grid min-h-0 w-full max-w-5xl flex-1 gap-1'}
-			class:has-banner={!isEmbed && device.isWebView}
+		<section
+			aria-label="Installation steps"
+			class="steps-pane"
+			id="guide-steps"
+			role={hydrated ? 'tabpanel' : undefined}
 		>
-			<div class="preview-column flex h-full min-h-0 w-full flex-col items-center justify-center gap-1 self-stretch">
-				<slot name="banner" />
-				<div class="preview-stage flex h-full min-h-0 w-full flex-1 items-center justify-center self-stretch">
-					{#each devices as item, i (item.key)}
-						{#if !hydrated || selectedTab === i}
-							<DevicePreview
-								alt={`Capture of ${domain} on ${item.name}`}
-								cutout={item.cutout}
-								cutoutMarginTop={item.cutoutMarginTop}
-								deviceFor={item.forDevices}
-								{domain}
-								height={item.height}
-								isDesktop={i === 2}
-								lazy={!hydrated}
-								src={item.capture}
-								width={item.width}
-							/>
-						{/if}
-					{/each}
-				</div>
-			</div>
-
-			<section
-				aria-label="Installation steps"
-				class="steps-pane min-w-0"
-				class:embed-steps={isEmbed}
-				class:guide-steps={!isEmbed}
-			>
-				<ol
-					class={isEmbed
-						? 'guide-list space-y-1 text-[13px] leading-[1.3]'
-						: 'guide-list space-y-1 text-sm leading-[1.3] md:space-y-4 md:text-base md:leading-snug'}
-				>
-					{#if !isEmbed}
-						<li class="step-row">
-							<h3 class={stepHeadingClass}>Step 1</h3>
-
-							<div>
-								{#if !hydrated || selectedKey === 'android'}
-									<span data-for="android">Connect to a WiFi network and</span>
-								{/if}
-
+			{#each DEVICE_KEYS as key (key)}
+				{#if !hydrated || key === selectedKey}
+					{@const { browser: browserName, note, steps } = DEVICES[key]}
+					<div data-for={key}>
+						{#if !isEmbed}
+							<p class="open-first">
+								<span>First, open</span>
 								<a
-									class="link link-info whitespace-nowrap"
-									href={domainUrl}
+									href="https://{domain}/"
 									rel="noopener noreferrer"
-									target="_blank"
+									target="_blank"><span>{domain}</span><Glyph name="external" /></a
 								>
-									Open the website
-								</a>
-
-								{#if !hydrated || selectedKey === 'android'}
-									<span data-for="android">in Google Chrome</span>
-								{/if}
-								{#if !hydrated || selectedKey === 'mac-safari'}
-									<span data-for="mac-safari">in Safari</span>
-								{/if}
-								{#if !hydrated || selectedKey === 'desktop'}
-									<span data-for="desktop">in Chrome, Edge, or Brave</span>
-								{/if}
-							</div>
-						</li>
-					{/if}
-
-					<li class="step-row">
-						<h3 class={stepHeadingClass}>
-							Step {1 + stepOffset}
-						</h3>
-
-						<div>
-							{#if !hydrated || selectedKey === 'android'}
-								<span data-for="android">Click the <kbd class="kbd kbd-sm">More</kbd> button</span>
-							{/if}
-							{#if !hydrated || selectedKey === 'ios'}
-								<span data-for="ios">Click the <kbd class="kbd kbd-sm">Share</kbd> button</span>
-							{/if}
-							{#if !hydrated || selectedKey === 'mac-safari'}
-								<span data-for="mac-safari">Click the <kbd class="kbd kbd-sm">Share</kbd> button in the toolbar</span>
-							{/if}
-							{#if !hydrated || selectedKey === 'desktop'}
-								<span data-for="desktop">Find the <kbd class="kbd kbd-sm">Install</kbd> button</span>
-							{/if}
-						</div>
-					</li>
-
-					<li class="step-row">
-						<h3 class={stepHeadingClass}>
-							Step {2 + stepOffset}
-						</h3>
-
-						<div>
-							{#if !hydrated || selectedKey === 'android'}
-								<span data-for="android">Click <kbd class="kbd kbd-sm">Install App</kbd></span>
-
-								<div
-									class="hint-tooltip tooltip tooltip-top tooltip-primary mt-0.5 block w-fit text-left"
-									data-for="android"
-									data-tip="Try again later! Or just continue, it will still work"
-								>
+								<span>in {browserName}</span>
+							</p>
+						{/if}
+						<ol>
+							{#each steps as parts, i}
+								<li>
 									<button
-										class={isEmbed
-											? 'link-hover link text-left text-[13px] font-normal text-base-content/75'
-											: 'link-hover link text-left text-sm font-normal text-base-content/75'}
+										aria-current={currentStep === i + 1 ? 'step' : undefined}
+										class="step"
+										on:click={() => picture?.goToStep(i + 1)}
 										type="button"
 									>
-										Only see "Add to Home Screen"?
+										<span class="step-number">{i + 1}</span>
+										<span class="step-text">
+											{#each parts as part}
+												{#if typeof part === 'string'}{part}{:else if 'icon' in part}<span class="key"
+														><Glyph name={part.icon} />{#if part.name}<span class="sr-only">{part.name}</span
+															>{/if}</span
+													>{:else if 'strong' in part}<b>{part.strong}</b>{:else}<small>{part.hint}</small>{/if}
+											{/each}
+										</span>
 									</button>
-								</div>
-							{/if}
-							{#if !hydrated || selectedKey === 'ios'}
-								<span data-for="ios">Click <kbd class="kbd kbd-sm">Add to Home Screen</kbd></span>
-							{/if}
-							{#if !hydrated || selectedKey === 'mac-safari'}
-								<span data-for="mac-safari">Choose <kbd class="kbd kbd-sm">Add to Dock</kbd></span>
-							{/if}
-							{#if !hydrated || selectedKey === 'desktop'}
-								<span data-for="desktop">Click <kbd class="kbd kbd-sm">Install</kbd></span>
-							{/if}
-						</div>
-					</li>
+								</li>
+							{/each}
+						</ol>
+						{#if note}
+							<p class="note">
+								{#each note as part}{#if typeof part === 'string'}{part}{:else if 'icon' in part}<span class="key"
+											><Glyph name={part.icon} />{#if part.name}<span class="sr-only">{part.name}</span>{/if}</span
+										>{:else if 'strong' in part}<b>{part.strong}</b>{/if}{/each}
+							</p>
+						{/if}
+					</div>
+				{/if}
+			{/each}
+		</section>
 
-					<li class="step-row">
-						<h3 class={stepHeadingClass}>Done! ✨</h3>
-
-						<div>
-							Open the <code
-								class="domain-code"
-								title={domain}>{domain}</code
-							>
-							app
-							{#if !hydrated || selectedKey === 'android' || selectedKey === 'ios'}
-								<span data-for="android ios">from your Home Screen</span>
-							{/if}
-							{#if !hydrated || selectedKey === 'mac-safari'}
-								<span data-for="mac-safari">from Launchpad or your Applications folder</span>
-							{/if}
-							{#if !hydrated || selectedKey === 'desktop'}
-								<span data-for="desktop">from your Desktop</span>
-							{/if}
-						</div>
-					</li>
-				</ol>
-			</section>
+		<div class="picture">
+			{#if hydrated}
+				{#key `${selectedKey} ${domain}`}
+					<DevicePicture
+						bind:step={currentStep}
+						bind:this={picture}
+						deviceKey={selectedKey}
+						{domain}
+						{icon}
+					/>
+				{/key}
+			{/if}
 		</div>
-	</div>
+	</main>
+
+	<p class="credit">
+		<a
+			href="https://www.installpwa.com/embed?ref=embed"
+			rel="noopener nofollow"
+			target="_blank">Add this to your site <Glyph name="external" /></a
+		>
+	</p>
 </div>
 
 <style>
 	/*
 	 * Pre-hydration (JS boot script in <head>) and no-JS (CSS radio inputs) device filtering.
-	 * Once Svelte hydrates and sets data-hydrated="1", Svelte owns active tab/preview/steps.
+	 * Once Svelte hydrates and sets data-hydrated="1", Svelte owns the active tab and steps.
 	 */
-	:global(html[data-device='android']:not([data-hydrated='1']))
-		.guide-root
-		:global([data-for]:not([data-for~='android'])),
-	:global(html[data-device='ios']:not([data-hydrated='1'])) .guide-root :global([data-for]:not([data-for~='ios'])),
-	:global(html[data-device='desktop']:not([data-hydrated='1']))
-		.guide-root
-		:global([data-for]:not([data-for~='desktop'])),
-	:global(html[data-device='mac-safari']:not([data-hydrated='1']))
-		.guide-root
-		:global([data-for]:not([data-for~='mac-safari'])),
+	:global(html[data-device='iphone']:not([data-hydrated='1'])) [data-for]:not([data-for='iphone']),
+	:global(html[data-device='iphone-26']:not([data-hydrated='1'])) [data-for]:not([data-for='iphone-26']),
+	:global(html[data-device='android']:not([data-hydrated='1'])) [data-for]:not([data-for='android']),
+	:global(html[data-device='ipad']:not([data-hydrated='1'])) [data-for]:not([data-for='ipad']),
+	:global(html[data-device='desktop']:not([data-hydrated='1'])) [data-for]:not([data-for='desktop']),
+	:global(html[data-device='mac-safari']:not([data-hydrated='1'])) [data-for]:not([data-for='mac-safari']),
+	:global(html:not([data-device]))
+		.guide-radio[value='iphone']:checked
+		~ .steps-pane
+		[data-for]:not([data-for='iphone']),
 	:global(html:not([data-device]))
 		.guide-radio[value='android']:checked
-		~ .guide-grid
-		:global([data-for]:not([data-for~='android'])),
-	:global(html:not([data-device]))
-		.guide-radio[value='android']:checked
-		~ .embed-grid
-		:global([data-for]:not([data-for~='android'])),
-	:global(html:not([data-device]))
-		.guide-radio[value='ios']:checked
-		~ .guide-grid
-		:global([data-for]:not([data-for~='ios'])),
-	:global(html:not([data-device]))
-		.guide-radio[value='ios']:checked
-		~ .embed-grid
-		:global([data-for]:not([data-for~='ios'])),
+		~ .steps-pane
+		[data-for]:not([data-for='android']),
+	:global(html:not([data-device])) .guide-radio[value='ipad']:checked ~ .steps-pane [data-for]:not([data-for='ipad']),
 	:global(html:not([data-device]))
 		.guide-radio[value='desktop']:checked
-		~ .guide-grid
-		:global([data-for]:not([data-for~='desktop'])),
-	:global(html:not([data-device]))
-		.guide-radio[value='desktop']:checked
-		~ .embed-grid
-		:global([data-for]:not([data-for~='desktop'])) {
-		display: none !important;
+		~ .steps-pane
+		[data-for]:not([data-for='desktop']) {
+		display: none;
 	}
 
-	:global(html[data-device='mac-safari']:not([data-hydrated='1'])) .guide-root :global(.preview-desktop-cutout) {
-		display: none !important;
-	}
-
-	:global(html[data-device='mac-safari']:not([data-hydrated='1'])) .guide-root :global(.preview-desktop-capture) {
-		margin-top: 0 !important;
-	}
-
-	:global(html[data-device='android']:not([data-hydrated='1'])) .guide-nojs-tablist [data-tab='android'],
-	:global(html[data-device='ios']:not([data-hydrated='1'])) .guide-nojs-tablist [data-tab='ios'],
-	:global(html[data-device='desktop']:not([data-hydrated='1'])) .guide-nojs-tablist [data-tab='desktop'],
-	:global(html[data-device='mac-safari']:not([data-hydrated='1'])) .guide-nojs-tablist [data-tab='desktop'],
+	.device-tab[aria-selected='true'],
+	:global(html[data-device^='iphone']) .guide-nojs-tablist [data-tab='iphone'],
+	:global(html[data-device='android']) .guide-nojs-tablist [data-tab='android'],
+	:global(html[data-device='ipad']) .guide-nojs-tablist [data-tab='ipad'],
+	:global(html[data-device='desktop']) .guide-nojs-tablist [data-tab='desktop'],
+	:global(html[data-device='mac-safari']) .guide-nojs-tablist [data-tab='desktop'],
+	:global(html:not([data-device])) .guide-radio[value='iphone']:checked ~ .guide-nojs-tablist [data-tab='iphone'],
 	:global(html:not([data-device])) .guide-radio[value='android']:checked ~ .guide-nojs-tablist [data-tab='android'],
-	:global(html:not([data-device])) .guide-radio[value='ios']:checked ~ .guide-nojs-tablist [data-tab='ios'],
+	:global(html:not([data-device])) .guide-radio[value='ipad']:checked ~ .guide-nojs-tablist [data-tab='ipad'],
 	:global(html:not([data-device])) .guide-radio[value='desktop']:checked ~ .guide-nojs-tablist [data-tab='desktop'] {
-		--tw-bg-opacity: 1;
-		background-color: var(--fallback-p, oklch(var(--p) / var(--tw-bg-opacity)));
-		--tw-text-opacity: 1;
-		color: var(--fallback-pc, oklch(var(--pc) / var(--tw-text-opacity)));
+		border-color: var(--ink);
+		color: var(--ink);
+		font-weight: 600;
 	}
 
-	:global(html:not([data-hydrated='1']))
-		.guide-radio[value='android']:focus-visible
-		~ .guide-nojs-tablist
-		[data-tab='android'],
-	:global(html:not([data-hydrated='1'])) .guide-radio[value='ios']:focus-visible ~ .guide-nojs-tablist [data-tab='ios'],
-	:global(html:not([data-hydrated='1']))
-		.guide-radio[value='desktop']:focus-visible
-		~ .guide-nojs-tablist
-		[data-tab='desktop'] {
-		outline: 2px solid currentColor;
-		outline-offset: -5px;
+	.guide-radio[value='iphone']:focus-visible ~ .guide-nojs-tablist [data-tab='iphone'],
+	.guide-radio[value='android']:focus-visible ~ .guide-nojs-tablist [data-tab='android'],
+	.guide-radio[value='ipad']:focus-visible ~ .guide-nojs-tablist [data-tab='ipad'],
+	.guide-radio[value='desktop']:focus-visible ~ .guide-nojs-tablist [data-tab='desktop'],
+	.guide a:focus-visible,
+	.guide :global(button:focus-visible) {
+		border-radius: 8px;
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
 	}
 
 	/*
-	 * The preview fills whatever vertical space the surrounding flex/grid layout
-	 * leaves for it, and the frame derives its width from the container's height
-	 * and width through container query units so it never overflows.
+	 * The guide fills the window: words first, then a picture in the space that is left.
+	 * It only grows past the window when the words alone need more room.
 	 */
-	.preview-stage {
-		container-type: size;
+	.guide {
+		--ink: #161614;
+		--muted: #62625c;
+		--line: #e4e4df;
+		--soft: #f3f3f0;
+		--accent: #0369a1;
+		position: relative;
+		display: grid;
+		grid-template:
+			'logo' auto
+			'banner' auto
+			'head' auto
+			'tabs' auto
+			'steps' auto
+			'picture' minmax(0, 1fr)
+			'credit' auto / minmax(0, 1fr);
+		column-gap: 28px;
+		width: 100%;
+		height: 100vh;
+		height: 100dvh;
+		min-height: max-content;
+		padding: 12px 16px 0;
+		background: #fff;
+		color: var(--ink);
+		line-height: 1.2;
 	}
 
-	/* Shared base grid: stacked preview over steps with safe centering so steps never spill over siblings. */
-	.embed-grid,
-	.guide-grid {
-		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: minmax(0, 1fr) auto;
+	.is-embed {
+		padding: 10px 12px 0;
+	}
+
+	.logo-bar {
+		grid-area: logo;
+		display: flex;
 		align-items: center;
-		align-items: safe center;
+		height: 38px;
+		padding-bottom: 10px;
+	}
+
+	.logo-bar img {
+		width: auto;
+		height: 17px;
+	}
+
+	.head {
+		--icon-size: 30px;
+		--icon-radius: 7px;
+		--icon-letter: 16px;
+		grid-area: head;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+	}
+
+	h1 {
+		display: flex;
+		gap: 0.28em;
+		min-width: 0;
+		font-size: 21px;
+		font-weight: 700;
+		letter-spacing: -0.02em;
+		line-height: 1.2;
+		white-space: nowrap;
+	}
+
+	h1 b {
+		overflow: hidden;
+		font-weight: inherit;
+		text-overflow: ellipsis;
+	}
+
+	.is-embed .head {
+		--icon-size: 26px;
+	}
+
+	.is-embed h1 {
+		font-size: 18px;
+	}
+
+	.device-tabs {
+		grid-area: tabs;
+		display: flex;
+		gap: 18px;
+		margin-top: 2px;
+		border-bottom: 1px solid var(--line);
+	}
+
+	.device-tab {
+		display: flex;
+		align-items: center;
+		min-height: 40px;
+		margin-bottom: -1px;
+		border-bottom: 2px solid transparent;
+		color: var(--muted);
+		cursor: pointer;
+		font-size: 13.5px;
 	}
 
 	.steps-pane {
-		align-self: center;
-		align-self: safe center;
+		grid-area: steps;
+		min-width: 0;
+		padding-top: 6px;
 	}
 
-	.step-row {
-		display: grid;
-		grid-template-columns: 3.5rem minmax(0, 1fr);
-		align-items: baseline;
-		column-gap: 0.5rem;
+	.open-first {
+		display: flex;
+		align-items: center;
+		gap: 0.3em;
+		min-height: 36px;
+		color: var(--muted);
+		font-size: 14px;
+		white-space: nowrap;
 	}
 
-	@media (min-width: 390px) {
-		.guide-steps .step-row {
-			grid-template-columns: 4rem minmax(0, 1fr);
-		}
+	.open-first a {
+		--glyph: 11px;
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		min-width: 0;
+		color: var(--accent);
+		font-weight: 600;
 	}
 
-	.domain-code {
-		display: inline-block;
-		max-width: 100%;
+	.open-first a span {
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	ol {
+		display: grid;
+		gap: 1px;
+	}
+
+	.step {
+		display: grid;
+		grid-template-columns: 22px minmax(0, 1fr);
+		align-items: center;
+		column-gap: 9px;
+		width: 100%;
+		min-height: 34px;
+		padding: 4px 9px 4px 7px;
+		overflow: hidden;
+		border-radius: 9px;
+		text-align: left;
+		transition: transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
+	}
+
+	.step:active {
+		transform: scale(0.985);
+	}
+
+	.step-number {
+		display: grid;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		border-radius: 50%;
+		background: var(--soft);
+		color: var(--muted);
+		font-size: 12.5px;
+		font-weight: 700;
+	}
+
+	.step-text {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		min-width: 0;
+		color: #44443f;
+		font-size: 15.5px;
+		line-height: 1.25;
 		white-space: nowrap;
-		vertical-align: bottom;
 	}
 
-	/* Keep the hint's tooltip inside the viewport without overflowing right edges. */
-	.hint-tooltip:before {
-		max-width: min(14rem, calc(100vw - 5.5rem));
-		right: 0;
-		left: auto;
-		transform: none;
+	.step-text b,
+	.note b {
+		color: var(--ink);
+		font-weight: 650;
 	}
 
-	/*
-	 * Embed layout partition (zero dead zones):
-	 * - height <= 299px OR (width <= 479px and height <= 359px): hide preview, single-column steps
-	 * - width >= 480px and height >= 300px: side-by-side preview and steps
-	 * - width <= 479px and height >= 360px: stacked preview over steps (base)
-	 */
-	@media (min-width: 480px) and (min-height: 300px) {
-		.embed-grid {
-			grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
-			grid-template-rows: minmax(min-content, 1fr);
-			gap: 0.75rem;
-		}
+	.step-text small {
+		overflow: hidden;
+		color: var(--muted);
+		font-size: 12.5px;
+		text-overflow: ellipsis;
+	}
 
-		.embed-steps .step-row {
-			display: block;
-		}
+	.step[aria-current] {
+		background: #eaf4fb;
+	}
 
-		.embed-steps .step-row h3 {
-			margin-bottom: 0.125rem;
+	.step[aria-current] .step-number {
+		background: var(--accent);
+		color: #fff;
+	}
+
+	.step[aria-current] .step-text {
+		color: var(--ink);
+	}
+
+	.key {
+		--glyph: 16px;
+		position: relative;
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		width: 26px;
+		height: 24px;
+		border: 1px solid #d6d6d0;
+		border-radius: 7px;
+		background: #fff;
+		color: #111;
+		vertical-align: middle;
+	}
+
+	.note {
+		padding: 8px 18px;
+		color: var(--muted);
+		font-size: 13px;
+		line-height: 1.9;
+	}
+
+	.picture {
+		position: relative;
+		grid-area: picture;
+		min-height: 0;
+		margin-top: 8px;
+		container-type: size;
+	}
+
+	.credit {
+		grid-area: credit;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		min-height: 32px;
+		font-size: 12px;
+	}
+
+	.credit a {
+		--glyph: 11px;
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		min-height: 32px;
+		padding: 0 10px;
+		color: var(--muted);
+	}
+
+	@media (hover: hover) and (pointer: fine) {
+		.credit a:hover {
+			color: var(--accent);
+			text-decoration: underline;
 		}
 	}
 
-	/* Spacious embed typography and spacing require both width and height headroom. */
-	@media (min-width: 640px) and (min-height: 360px) {
-		.is-embed :global(.embed-tabgroup) {
-			margin-top: 0.5rem;
-			gap: 0.625rem;
+	/* Wide: words on the left, picture on the right. */
+	@media (min-width: 600px) {
+		.guide {
+			grid-template:
+				'logo logo' auto
+				'banner banner' auto
+				'head picture' auto
+				'tabs picture' auto
+				'steps picture' minmax(0, 1fr)
+				'credit credit' auto / minmax(304px, 5fr) minmax(0, 6fr);
 		}
 
-		.is-embed :global(.tabs) {
-			padding: 0.125rem;
+		.picture {
+			margin-top: 0;
 		}
 
-		.is-embed :global(.tab) {
-			height: 2rem;
-			padding-left: 0.75rem;
-			padding-right: 0.75rem;
-			font-size: 0.875rem;
-		}
-
-		.embed-grid {
-			gap: 1rem;
-		}
-
-		.embed-steps .guide-list {
-			font-size: 0.875rem;
-			line-height: 1.375;
-		}
-
-		.embed-steps .guide-list > li + li {
-			margin-top: 0.625rem;
-		}
-
-		.embed-steps .guide-list h3,
-		.embed-steps .guide-list button {
-			font-size: 0.875rem;
+		.is-full {
+			max-width: 980px;
+			margin: 0 auto;
 		}
 	}
 
-	@media (max-height: 299px), (max-width: 479px) and (max-height: 359px) {
-		.embed-grid {
-			grid-template-columns: minmax(0, 1fr);
-			grid-template-rows: minmax(min-content, 1fr);
+	@media (min-width: 600px) and (min-height: 540px) {
+		.is-full {
+			padding: 18px 28px 0;
 		}
 
-		.embed-grid .preview-column,
-		.embed-grid .preview-stage {
+		.is-full h1 {
+			font-size: 26px;
+		}
+
+		.is-full .steps-pane {
+			padding-top: 14px;
+		}
+
+		.is-full .step {
+			min-height: 46px;
+		}
+	}
+
+	@media (min-width: 860px) and (min-height: 540px) {
+		.is-full .step-text {
+			font-size: 16.5px;
+		}
+	}
+
+	@media (min-width: 600px) and (max-width: 679px) {
+		.step {
+			padding-right: 4px;
+		}
+
+		.step-text {
+			gap: 4px;
+			font-size: 15px;
+		}
+	}
+
+	/* A phone on its side: tighter rows keep all steps next to the picture. */
+	@media (min-width: 600px) and (max-height: 379px) {
+		.is-full .device-tab {
+			min-height: 30px;
+		}
+
+		.is-full .steps-pane {
+			padding-top: 2px;
+		}
+
+		.is-full .open-first {
+			min-height: 26px;
+		}
+
+		.is-full .step {
+			min-height: 29px;
+			padding-block: 2px;
+		}
+
+		.is-full .credit,
+		.is-full .credit a {
+			min-height: 24px;
+		}
+	}
+
+	@media (min-width: 600px) and (max-height: 319px) {
+		.is-full {
+			padding-top: 4px;
+		}
+
+		.is-full .logo-bar {
+			height: 24px;
+			padding-bottom: 4px;
+		}
+
+		.is-full .step {
+			min-height: 26px;
+		}
+	}
+
+	/* Small frames: the words alone do the job. */
+	@media (max-width: 599px) and (max-height: 439px), (max-height: 259px) {
+		.guide {
+			grid-template:
+				'banner' auto
+				'head' auto
+				'tabs' auto
+				'steps' minmax(0, 1fr)
+				'credit' auto / minmax(0, 1fr);
+			max-width: none;
+		}
+
+		.logo-bar,
+		.picture {
+			display: none;
+		}
+
+		.device-tab {
+			min-height: 30px;
+		}
+
+		.steps-pane {
+			padding-top: 3px;
+		}
+
+		.step {
+			min-height: 29px;
+			padding-block: 2px;
+		}
+
+		.step-text {
+			font-size: 14.5px;
+		}
+
+		.credit,
+		.credit a {
+			min-height: 24px;
+		}
+	}
+
+	@media (max-width: 599px) and (max-height: 339px) {
+		.is-full {
+			padding-top: 4px;
+		}
+
+		.is-full .open-first {
+			min-height: 24px;
+		}
+
+		.is-full .step {
+			min-height: 26px;
+		}
+
+		/* The free corner next to the last, short step. */
+		.is-full .credit {
+			position: absolute;
+			right: 4px;
+			bottom: 2px;
+		}
+	}
+
+	@media (max-height: 259px) {
+		.guide {
+			padding-top: 0;
+		}
+
+		.is-embed .head {
+			display: none;
+		}
+
+		.device-tab {
+			min-height: 28px;
+		}
+
+		.step {
+			min-height: 26px;
+		}
+
+		.step-text small {
+			display: none;
+		}
+
+		.credit {
+			position: absolute;
+			right: 4px;
+			bottom: 2px;
+		}
+	}
+
+	@media (max-width: 359px) {
+		.device-tabs {
+			gap: 14px;
+		}
+
+		.step {
+			column-gap: 7px;
+			padding-inline: 5px 4px;
+		}
+
+		.step-text {
+			gap: 4px;
+			font-size: 14px;
+		}
+
+		.step-text small {
+			font-size: 12px;
+		}
+	}
+
+	@media (max-width: 359px) and (max-height: 339px) {
+		.is-full li:last-child small {
 			display: none;
 		}
 	}
 
-	/* Tiny embed heights (any width): keep tabs, steps, hint, and Done inside the frame. */
-	@media (max-height: 220px) {
-		.is-embed :global(.embed-tabgroup) {
-			margin-top: 0.125rem;
-			gap: 0.125rem;
-		}
-
-		.is-embed :global(.tabs) {
-			padding: 0;
-		}
-
-		.is-embed :global(.tab) {
-			height: 1.5rem;
-			padding-left: 0.5rem;
-			padding-right: 0.5rem;
-			font-size: 0.75rem;
-		}
-
-		.embed-steps .guide-list {
-			font-size: 0.8125rem;
-			line-height: 1.2;
-		}
-
-		.embed-steps .guide-list > li + li {
-			margin-top: 0.125rem;
-		}
-
-		.embed-steps .guide-list kbd {
-			height: 1.25rem;
-			min-height: 0;
-		}
-	}
-
-	@media (max-width: 479px) and (max-height: 220px) {
-		.embed-steps .domain-code {
-			max-width: 14ch;
-		}
-	}
-
-	/*
-	 * Full-guide layout partition (zero dead zones):
-	 * - height <= 359px OR (width <= 599px and height <= 459px): hide preview, single-column steps
-	 * - width >= 600px and 360px <= height <= 659px: compact landscape side-by-side
-	 * - width >= 768px and height >= 660px: desktop side-by-side
-	 * - (width <= 599px and height >= 460px) OR (600px <= width <= 767px and height >= 660px):
-	 *   stacked preview over steps (base)
-	 */
-	@media (min-width: 640px) and (min-height: 660px) {
-		.is-full :global(.tabs) {
-			padding: 0.25rem;
-		}
-
-		.is-full :global(.tab) {
-			height: 2rem;
-			padding-left: 0.75rem;
-			padding-right: 0.75rem;
-			font-size: 0.875rem;
-		}
-	}
-
-	@media (min-width: 768px) and (min-height: 660px) {
-		.guide-grid {
-			grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-			grid-template-rows: minmax(min-content, 1fr);
-			gap: 2rem;
-		}
-
-		.guide-steps .step-row {
-			display: block;
-		}
-
-		.guide-steps .step-row h3 {
-			margin-bottom: 0.125rem;
-		}
-	}
-
-	@media (min-width: 600px) and (min-height: 360px) and (max-height: 659px) {
-		.guide-grid {
-			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-			grid-template-rows: minmax(min-content, 1fr);
-			gap: 0.75rem;
-		}
-
-		.is-full :global(.guide-tabgroup) {
-			margin-top: 0.25rem;
-			gap: 0.375rem;
-		}
-
-		.is-full :global(.tabs) {
-			padding: 0.125rem;
-		}
-
-		.guide-steps .guide-list {
-			font-size: 0.875rem;
-			line-height: 1.25;
-		}
-
-		.guide-steps .guide-list > li + li {
-			margin-top: 0.125rem;
-		}
-
-		.guide-steps .guide-list h3,
-		.guide-steps .guide-list button {
-			font-size: 0.875rem;
-			line-height: 1.25;
-		}
-	}
-
-	@media (max-height: 359px), (max-width: 599px) and (max-height: 459px) {
-		.guide-grid {
-			grid-template-columns: minmax(0, 1fr);
-			grid-template-rows: minmax(min-content, 1fr);
-		}
-
-		.guide-grid.has-banner,
-		:global(html[data-webview='1']:not([data-hydrated='1'])) .guide-grid {
-			grid-template-rows: auto minmax(min-content, 1fr);
-		}
-
-		:global(html:not([data-hydrated='1']):not([data-webview='1'])) .guide-grid .preview-column,
-		:global(html[data-hydrated='1']) .guide-grid:not(.has-banner) .preview-column {
-			display: none;
-		}
-
-		.guide-grid.has-banner .preview-column,
-		:global(html[data-webview='1']:not([data-hydrated='1'])) .guide-grid .preview-column {
-			height: auto;
-			justify-content: flex-start;
-		}
-
-		.guide-grid .preview-stage {
-			display: none;
-		}
-
-		.is-full :global(.guide-tabgroup) {
-			margin-top: 0.125rem;
-			gap: 0.25rem;
-		}
-
-		.is-full :global(.tabs) {
-			padding: 0;
-		}
-
-		.is-full :global(.tab) {
-			height: 1.625rem;
-			padding-left: 0.625rem;
-			padding-right: 0.625rem;
-			font-size: 0.75rem;
-		}
-
-		.guide-steps .guide-list {
-			font-size: 0.875rem;
-			line-height: 1.2;
-		}
-
-		.guide-steps .guide-list > li + li {
-			margin-top: 0;
-		}
-
-		.guide-steps .guide-list h3,
-		.guide-steps .guide-list button {
-			font-size: 0.875rem;
-			line-height: 1.2;
-		}
-
-		.guide-steps .guide-list kbd {
-			height: 1.125rem;
-			min-height: 0;
-		}
-	}
-
-	/*
-	 * Short landscape guide viewports: place the Android hint inline with Step 3 so
-	 * Row 3 stays single-line across every OS.
-	 */
-	@media (min-width: 480px) and (max-height: 359px) {
-		.guide-steps .hint-tooltip {
-			display: inline-block;
-			margin-top: 0;
-			margin-left: 0.5rem;
-		}
-	}
-
-	/* Very narrow + short guide viewports: tighten step copy to >=12px so all 4 steps fit. */
-	@media (max-width: 479px) and (max-height: 399px) {
-		.guide-steps .guide-list,
-		.guide-steps .guide-list h3,
-		.guide-steps .guide-list button {
-			font-size: 0.75rem;
-			line-height: 1.15;
-		}
-
-		.guide-steps .guide-list kbd {
-			font-size: 0.75rem;
-		}
-
-		.guide-steps .hint-tooltip {
-			margin-top: 0;
-		}
-
-		.guide-steps .domain-code {
-			max-width: 14ch;
-		}
+	/* Without JavaScript there is no picture, so the words take the whole width. */
+	:global(html:not([data-device]):not([data-hydrated='1'])) .picture {
+		display: none;
 	}
 </style>

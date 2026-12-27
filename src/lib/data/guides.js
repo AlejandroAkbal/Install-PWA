@@ -50,6 +50,7 @@ export const GUIDES = [
 				steps: [
 					'Open the **Safari** app on your iPhone and go to the website.',
 					'Tap the **Page Menu** button (or the **More** button on iOS 26), then tap **Share**. If your Safari Tabs layout is set to Bottom or Top, tap the **Share** button directly.',
+					'If **Add to Home Screen** is not in the list, tap **View More** to open the full list.',
 					'Scroll down the list of options and tap **Add to Home Screen**.',
 					'Make sure **Open as Web App** is turned on (Safari 26 and later turn it on by default).',
 					'Tap **Add**.'
