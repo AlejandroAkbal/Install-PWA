@@ -276,11 +276,12 @@
 				<a
 					class={GUIDE_LINK}
 					href="/guides/android-chrome">Android Chrome</a
-				>. On computers, uninstall from the app window menu or browser apps list in
+				>. On computers, uninstall from the app window menu or browser apps list in Chrome or Edge, or use the web apps
+				button in Windows Firefox (see the
 				<a
 					class={GUIDE_LINK}
-					href="/guides/windows-mac-chrome-edge">Chrome, Edge, or Windows Firefox</a
-				>, or drag the app from Home &gt; Applications to the Trash on
+					href="/guides/windows-mac-chrome-edge">Windows and Mac guide</a
+				>), or drag the app from Home &gt; Applications to the Trash on
 				<a
 					class={GUIDE_LINK}
 					href="/guides/macos-safari">Mac Safari</a

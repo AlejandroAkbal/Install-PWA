@@ -189,7 +189,7 @@
 					<p class="text-sm font-semibold text-sky-900">2. Show each visitor their device steps</p>
 					<p class="mt-2 text-sm leading-relaxed text-gray-700">
 						The page detects iPhone, iPad, Android, Windows, and Mac and shows step-by-step instructions for their
-						browser.
+						device.
 					</p>
 				</li>
 				<li class="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
