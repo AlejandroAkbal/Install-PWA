@@ -1,4 +1,5 @@
 import { redirect } from '@sveltejs/kit'
+import { shouldOmitTitleSuffix } from '../../../lib/data/guides.js'
 import { domainFromUrlInput, SITE_ORIGIN } from '../../../lib/domain.js'
 
 const CANONICAL_URL = `${SITE_ORIGIN}/guides`
@@ -19,6 +20,7 @@ export function load({ url, setHeaders }) {
 
 		return {
 			title: TITLE,
+			omitTitleSuffix: shouldOmitTitleSuffix(TITLE),
 			description: DESCRIPTION,
 			canonicalUrl: CANONICAL_URL,
 			imageUrl: IMAGE_URL,
@@ -32,6 +34,7 @@ export function load({ url, setHeaders }) {
 
 	return {
 		title: TITLE,
+		omitTitleSuffix: shouldOmitTitleSuffix(TITLE),
 		description: DESCRIPTION,
 		canonicalUrl: CANONICAL_URL,
 		imageUrl: IMAGE_URL,

@@ -285,14 +285,16 @@ test('robots.txt, favicon.ico, manifest.webmanifest and sitemap.xml are served',
 	const locations = [...sitemapXml.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1])
 	expect(locations).toContain('https://www.installpwa.com/')
 	expect(locations).toContain('https://www.installpwa.com/from/youtube.com')
-	expect(sitemapXml).not.toMatch(/pornhub|xvideos|xnxx|xhamster|r34|rule34|sankaku|kurosearch|r-34/i)
+	expect(locations).toContain('https://www.installpwa.com/from/r34.app')
+	expect(locations).toContain('https://www.installpwa.com/from/hentaiporn.app')
+	expect(sitemapXml).not.toMatch(/pornhub|xvideos|xnxx|xhamster|rule34|sankaku|kurosearch|r-34/i)
 	expect(sitemapXml).not.toMatch(/twitter\.com|debenhams\.com/i)
 	const lastmods = [...sitemapXml.matchAll(/<lastmod>(.*?)<\/lastmod>/g)].map((match) => match[1])
 	expect(lastmods.length).toBe(locations.length)
 	for (const date of lastmods) {
 		expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
 	}
-	expect(new Set(lastmods)).toEqual(new Set(['2026-12-20', '2026-12-22']))
+	expect(new Set(lastmods)).toEqual(new Set(['2026-12-20', '2026-12-22', '2026-12-28']))
 })
 
 test('invalid domain returns HTTP 400 with no-store and a friendly message', async ({ page, request }) => {

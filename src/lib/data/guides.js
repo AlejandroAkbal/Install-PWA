@@ -804,3 +804,25 @@ export function buildGuideStructuredData(guide, imageUrl) {
 		}
 	]).replace(/</g, '\\u003c')
 }
+
+export const TITLE_SUFFIX = ' – Install PWA'
+export const MAX_SUFFIXED_TITLE_LENGTH = 60
+
+/**
+ * Omit the site-name suffix when a guide title plus " – Install PWA" exceeds 60 characters.
+ * @param {string} title
+ */
+export function shouldOmitTitleSuffix(title) {
+	return `${title}${TITLE_SUFFIX}`.length > MAX_SUFFIXED_TITLE_LENGTH
+}
+
+export const POPULAR_GUIDE_DOMAINS = [
+	'youtube.com',
+	'instagram.com',
+	'open.spotify.com',
+	'web.telegram.org',
+	'whatsapp.com',
+	'pinterest.com',
+	'starbucks.com',
+	'hulu.com'
+]

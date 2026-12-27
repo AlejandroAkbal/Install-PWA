@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { GUIDES, GUIDES_LAST_VERIFIED } from '../src/lib/data/guides.js'
+import { GUIDES, GUIDES_LAST_VERIFIED, POPULAR_GUIDE_DOMAINS, shouldOmitTitleSuffix } from '../src/lib/data/guides.js'
 import { SITE_ORIGIN } from '../src/lib/domain.js'
 import { BASE, installClsObserver, readSettledCls, stubExternal } from './helpers/paint-gate.js'
 
@@ -38,7 +38,8 @@ test('/guides and all six guide pages return 200 with title, canonical, social t
 	expect(hubRes.headers()['cache-control']).toContain('public, max-age=3600')
 
 	await page.goto(`${BASE}/guides`)
-	await expect(page).toHaveTitle(/How to install a website as an app.*Install PWA/)
+	await expect(page).toHaveTitle('How to install a website as an app — Device guides')
+	await expect(page.locator('meta[property="og:site_name"]')).toHaveAttribute('content', 'Install PWA')
 	await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${SITE_ORIGIN}/guides`)
 	await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', `${SITE_ORIGIN}/guides`)
 	await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', /screenshot\.akbal\.dev/)
@@ -57,7 +58,9 @@ test('/guides and all six guide pages return 200 with title, canonical, social t
 		expect(res.headers()['cache-control']).toContain('public, max-age=3600')
 
 		await page.goto(url)
-		await expect(page).toHaveTitle(new RegExp(`${guide.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} – Install PWA`))
+		const expectedTitle = shouldOmitTitleSuffix(guide.title) ? guide.title : `${guide.title} – Install PWA`
+		await expect(page).toHaveTitle(expectedTitle)
+		await expect(page.locator('meta[property="og:site_name"]')).toHaveAttribute('content', 'Install PWA')
 		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${SITE_ORIGIN}/guides/${guide.slug}`)
 		await expect(page.locator('meta[property="og:url"]')).toHaveAttribute(
 			'content',
@@ -128,11 +131,15 @@ test('internal linking connects homepage, hub, guides, and /check without touchi
 		await expect(page.locator(`a[href="/guides/${other.slug}"]`)).toBeVisible()
 	}
 
-	// Ensure /from/<domain> and /from/<domain>/embed have no /guides link added
+	// /from/<domain> links to all device guides below the first screen; /from/<domain>/embed adds none
 	await page.goto(`${BASE}/from/youtube.com`)
-	await expect(page.locator('a[href*="/guides"]')).toHaveCount(0)
+	await expect(page.locator('a[href="/guides"]')).toHaveCount(1)
+	for (const guide of GUIDES) {
+		await expect(page.locator(`a[href="/guides/${guide.slug}"]`).first()).toBeAttached()
+	}
 	await page.goto(`${BASE}/from/youtube.com/embed`)
 	await expect(page.locator('a[href*="/guides"]')).toHaveCount(0)
+	await expect(page.locator('.guide-questions')).toHaveCount(0)
 })
 
 test('guide website input works with and without JavaScript and rejects bad input', async ({ browser }) => {
@@ -809,4 +816,56 @@ test('error pages render styled site layout, real messages, links back, no-store
 			})
 		}
 	}
+})
+
+test('homepage and /from/<domain> serve new SEO text, links, and structured data without JavaScript', async ({
+	browser,
+	request
+}) => {
+	const homeHtml = await (await request.get(`${BASE}/`)).text()
+	expect(homeHtml).toContain('How it works')
+	expect(homeHtml).toContain('What is a PWA?')
+	expect(homeHtml).toContain('Popular install guides')
+	for (const domain of POPULAR_GUIDE_DOMAINS) {
+		expect(homeHtml).toContain(`href="/from/${domain}"`)
+	}
+	expect(homeHtml).not.toMatch(/r34\.app|hentaiporn\.app|pornhub/i)
+	for (const guide of GUIDES) {
+		expect(homeHtml).toContain(`href="/guides/${guide.slug}"`)
+	}
+
+	const guideHtml = await (await request.get(`${BASE}/from/r34.app`)).text()
+	expect(guideHtml).toContain('Questions about installing')
+	expect(guideHtml).toContain('Do I need an app store or a file?')
+	expect(guideHtml).toContain('Is it the same as the website?')
+	expect(guideHtml).toContain('I do not see the install option.')
+	expect(guideHtml).toContain('How do I remove it?')
+	expect(guideHtml).toContain('href="/guides/in-app-browsers"')
+	for (const guide of GUIDES) {
+		expect(guideHtml).toContain(`href="/guides/${guide.slug}"`)
+	}
+	expect(guideHtml).not.toContain('does not require any permissions')
+	expect(guideHtml).not.toContain('does not take up any space')
+
+	const embedHtml = await (await request.get(`${BASE}/from/r34.app/embed`)).text()
+	expect(embedHtml).not.toContain('Questions about installing')
+	expect(embedHtml).not.toContain('/guides/')
+
+	const noJsCtx = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 393, height: 852 } })
+	const noJsPage = await noJsCtx.newPage()
+	await stubExternal(noJsPage)
+
+	await noJsPage.goto(`${BASE}/`)
+	await expect(noJsPage.getByRole('heading', { name: 'How it works' })).toBeVisible()
+	await expect(noJsPage.getByRole('heading', { name: 'What is a PWA?' })).toBeVisible()
+	await expect(noJsPage.getByRole('heading', { name: 'Popular install guides' })).toBeVisible()
+	await expect(noJsPage.getByRole('heading', { name: 'Device install guides' })).toBeVisible()
+	const noJsOverflow = await noJsPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+	expect(noJsOverflow).toBeLessThanOrEqual(1)
+
+	await noJsPage.goto(`${BASE}/from/r34.app`)
+	await expect(noJsPage.getByRole('heading', { name: 'Questions about installing r34.app' })).toBeVisible()
+	const guideOverflow = await noJsPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+	expect(guideOverflow).toBeLessThanOrEqual(1)
+	await noJsCtx.close()
 })

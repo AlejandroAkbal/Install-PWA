@@ -1,5 +1,5 @@
 import { error, redirect } from '@sveltejs/kit'
-import { getGuideBySlug, getRelatedGuides } from '../../../../lib/data/guides.js'
+import { getGuideBySlug, getRelatedGuides, shouldOmitTitleSuffix } from '../../../../lib/data/guides.js'
 import { domainFromUrlInput, SITE_ORIGIN } from '../../../../lib/domain.js'
 
 /** @type {import('./$types').PageServerLoad} */
@@ -25,6 +25,7 @@ export function load({ params, url, setHeaders }) {
 			guide,
 			relatedGuides: getRelatedGuides(guide.slug),
 			title: guide.title,
+			omitTitleSuffix: shouldOmitTitleSuffix(guide.title),
 			description: guide.metaDescription,
 			canonicalUrl,
 			imageUrl,
@@ -40,6 +41,7 @@ export function load({ params, url, setHeaders }) {
 		guide,
 		relatedGuides: getRelatedGuides(guide.slug),
 		title: guide.title,
+		omitTitleSuffix: shouldOmitTitleSuffix(guide.title),
 		description: guide.metaDescription,
 		canonicalUrl,
 		imageUrl,
