@@ -1,5 +1,5 @@
 <script>
-	import { onDestroy } from 'svelte'
+	import { onDestroy, onMount } from 'svelte'
 	import CopyField from '$lib/components/CopyField.svelte'
 	import { buildToolStructuredData, domainFromUrlInput } from '$lib/domain.js'
 	import { buildEmbedSnippets, DEFAULT_PREVIEW_DOMAIN, EMBED_PRESETS } from '$lib/embed.js'
@@ -22,6 +22,38 @@
 	let domainInputEl = null
 	/** @type {HTMLElement | null} */
 	let errorEl = null
+	/** @type {HTMLElement | null} */
+	let previewContainerEl = null
+	let previewReady = false
+	/** @type {IntersectionObserver | null} */
+	let previewObserver = null
+
+	function activatePreview() {
+		if (previewReady) return
+		previewReady = true
+		previewObserver?.disconnect()
+		previewObserver = null
+	}
+
+	onMount(() => {
+		if (typeof IntersectionObserver !== 'function') {
+			activatePreview()
+			return
+		}
+
+		previewObserver = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) activatePreview()
+			},
+			{ rootMargin: '120px 0px' }
+		)
+
+		if (previewContainerEl) previewObserver.observe(previewContainerEl)
+	})
+
+	$: if (previewObserver && previewContainerEl && !previewReady) {
+		previewObserver.observe(previewContainerEl)
+	}
 	/** @type {Record<string, HTMLTextAreaElement | null>} */
 	const textareaRefs = { iframe: null, badgeHtml: null, badgeMarkdown: null, qrSvg: null }
 	/** @type {Record<string, 'idle' | 'copied' | 'blocked'>} */
@@ -32,6 +64,8 @@
 
 	onDestroy(() => {
 		for (const timer of Object.values(resetTimers)) clearTimeout(timer)
+		previewObserver?.disconnect()
+		previewObserver = null
 	})
 
 	let lastData = data
@@ -54,6 +88,7 @@
 
 	/** @param {string} rawDomain @param {string} nextPresetId */
 	async function applyDomain(rawDomain, nextPresetId) {
+		activatePreview()
 		const trimmed = rawDomain.trim()
 		presetId = nextPresetId
 		if (!trimmed) {
@@ -85,6 +120,7 @@
 
 	/** @param {string} nextPresetId */
 	function selectPreset(nextPresetId) {
+		activatePreview()
 		presetId = nextPresetId
 		if (snippets) snippets = buildEmbedSnippets(snippets.domain, nextPresetId)
 		else if (!inputValue.trim()) snippets = buildEmbedSnippets(DEFAULT_PREVIEW_DOMAIN, nextPresetId)
@@ -326,16 +362,47 @@
 					<p class="mt-2 text-sm text-gray-600">{snippets.preset.summary}</p>
 				</fieldset>
 
-				<div class="mt-5 overflow-hidden rounded-xl border border-gray-300 bg-base-100">
-					<iframe
-						class="block w-full border-0"
-						height={snippets.preset.height}
-						loading="lazy"
-						src={snippets.embedPath}
-						style={`height: ${snippets.preset.height}px;`}
-						title={`Live install guide preview for ${snippets.domain}`}
-						width="100%"
-					/>
+				<div
+					bind:this={previewContainerEl}
+					class="relative mt-5 overflow-hidden rounded-xl border border-gray-300 bg-base-100"
+					style={`height: ${snippets.preset.height}px;`}
+				>
+					{#if previewReady}
+						<iframe
+							class="block h-full w-full border-0"
+							height={snippets.preset.height}
+							loading="lazy"
+							src={snippets.embedPath}
+							style={`height: ${snippets.preset.height}px;`}
+							title={`Live install guide preview for ${snippets.domain}`}
+							width="100%"
+						/>
+					{:else}
+						<div class="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
+							<p class="text-sm text-gray-700">
+								Live preview for <strong class="[overflow-wrap:anywhere]">{snippets.domain}</strong> loads when you scroll
+								here.
+							</p>
+							<button
+								class={`inline-flex min-h-[44px] items-center justify-center rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-900 hover:bg-gray-50 ${FOCUS_RING}`}
+								on:click={activatePreview}
+								type="button"
+							>
+								Load live preview
+							</button>
+						</div>
+						<noscript class="absolute inset-0 block bg-base-100">
+							<iframe
+								class="block h-full w-full border-0"
+								height={snippets.preset.height}
+								loading="lazy"
+								src={snippets.embedPath}
+								style={`height: ${snippets.preset.height}px;`}
+								title={`Live install guide preview for ${snippets.domain}`}
+								width="100%"
+							/>
+						</noscript>
+					{/if}
 				</div>
 
 				<CopyField

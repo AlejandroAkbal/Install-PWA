@@ -976,4 +976,32 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 			await ctx.close()
 		}
 	})
+
+	test('/embed defers the below-the-fold preview iframe on mobile while keeping reserved space and no-JS fallback', async ({
+		browser,
+		request
+	}) => {
+		const ssrHtml = await (await request.get(`${APP_BASE}/embed`)).text()
+		expect(ssrHtml).toContain('<noscript')
+		expect(ssrHtml).toContain('/from/youtube.com/embed')
+
+		const mobileCtx = await browser.newContext({ viewport: { width: 393, height: 852 }, isMobile: true })
+		const mobilePage = await mobileCtx.newPage()
+		await stubExternalAssets(mobilePage)
+		await installClsObserver(mobilePage)
+		await mobilePage.goto(`${APP_BASE}/embed`)
+
+		const loadBtn = mobilePage.getByRole('button', { name: 'Load live preview' })
+		await expect(loadBtn).toBeAttached()
+		await expect(mobilePage.locator('iframe')).toHaveCount(0)
+
+		const boxBefore = await loadBtn.locator('..').locator('..').boundingBox()
+		expect(boxBefore && Math.round(boxBefore.height)).toBeGreaterThanOrEqual(360)
+
+		await loadBtn.scrollIntoViewIfNeeded()
+		await expect(mobilePage.locator('iframe')).toHaveCount(1)
+		await expect(mobilePage.frameLocator('iframe').locator('h1')).toContainText('youtube.com')
+		expect(await readSettledCls(mobilePage)).toBeLessThan(0.05)
+		await mobileCtx.close()
+	})
 })
