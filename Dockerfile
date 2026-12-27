@@ -28,7 +28,7 @@ RUN apk add --no-cache tini
 
 # Copy SvelteKit build output alongside pruned production dependencies
 COPY --from=builder --chown=node:node /app/build ./build
-COPY --from=builder --chown=node:node /app/package.json ./package.json
+COPY --from=builder --chown=node:node /app/package.json /app/server.js ./
 COPY --from=builder --chown=node:node /app/node_modules ./node_modules
 
 USER node
@@ -38,4 +38,4 @@ EXPOSE 3000
 HEALTHCHECK CMD wget --no-verbose --spider http://127.0.0.1:3000/ || exit 1
 
 ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["node", "build"]
+CMD ["node", "server.js"]

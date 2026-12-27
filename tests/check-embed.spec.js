@@ -355,7 +355,7 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		if (upstreamServer) await new Promise((r) => upstreamServer?.close(() => r(null)))
 	})
 
-	test('homepage and full guide link to /check and /embed, while /from/<domain>/embed has neither link', async ({
+	test('homepage and full guide link to /check and /embed, while /from/<domain>/embed has only its credit link', async ({
 		page
 	}) => {
 		await stubExternalAssets(page)
@@ -365,8 +365,8 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 			await expect(page.locator('a[href="/embed"]')).toBeVisible()
 		}
 		await page.goto(`${APP_BASE}/from/youtube.com/embed`)
-		await expect(page.locator('a[href*="/check"]')).toHaveCount(0)
-		await expect(page.locator('a[href="/embed"], a[href*="/embed?"]')).toHaveCount(0)
+		await expect(page.locator('a')).toHaveCount(1)
+		await expect(page.locator('a')).toHaveAttribute('href', 'https://www.installpwa.com/embed?ref=embed')
 	})
 
 	test('empty /check, /embed, tracking-param URLs, /badge.svg, and /sitemap.xml expose SEO metadata cleanly', async ({
