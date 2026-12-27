@@ -28,48 +28,44 @@ const SIZES = [
 ]
 
 /**
- * Compare the ring with the button it points at, and with the edges of the picture.
- * @param {import('@playwright/test').Page} page
- * @param {string} targetName
- * @returns {Promise<string[]>}
+ * Runs in the page. Compares the ring with the button it points at, and with the edges of the picture.
+ * @param {string} name
  */
-const ringProblems = (page, targetName) =>
-	page.evaluate((name) => {
-		const stage = /** @type {HTMLElement} */ (document.querySelector('.stage'))
-		const body = /** @type {HTMLElement} */ (stage.firstElementChild)
-		const ring = /** @type {HTMLElement} */ (stage.querySelector('.target-ring'))
-		const target = /** @type {HTMLElement} */ (stage.querySelector(`[data-target="${name}"]`))
-		// The pulse makes the ring breathe. Measure it at rest.
-		ring.style.animation = 'none'
-		const [frame, drawn, circle, button] = [stage, body, ring, target].map((el) => el.getBoundingClientRect())
-		ring.style.animation = ''
+function findRingProblems(name) {
+	const stage = /** @type {HTMLElement} */ (document.querySelector('.stage'))
+	const body = /** @type {HTMLElement} */ (stage.firstElementChild)
+	const ring = /** @type {HTMLElement} */ (stage.querySelector('.target-ring'))
+	const target = /** @type {HTMLElement} */ (stage.querySelector(`[data-target="${name}"]`))
+	// The pulse makes the ring breathe. Measure it at rest.
+	ring.style.animation = 'none'
+	const [frame, drawn, circle, button] = [stage, body, ring, target].map((el) => el.getBoundingClientRect())
+	ring.style.animation = ''
 
-		/** @type {string[]} */
-		const problems = []
-		if (!target.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
-			problems.push('button is not shown')
-		if (getComputedStyle(ring).opacity !== '1') problems.push('ring is not shown')
-		const gaps = [
-			button.left - circle.left,
-			button.top - circle.top,
-			circle.right - button.right,
-			circle.bottom - button.bottom
-		]
-		if (gaps.some((gap) => gap < 0 || gap > 8)) problems.push(`ring is off the button: ${gaps.map(Math.round)}`)
-		const inside = [
-			circle.left - frame.left,
-			circle.top - frame.top,
-			frame.right - circle.right,
-			frame.bottom - circle.bottom
-		]
-		if (inside.some((gap, i) => gap < (i % 2 ? -2 : -6)))
-			problems.push(`button is outside the picture: ${inside.map(Math.round)}`)
-		// An edge only fades when the drawing goes on behind it.
-		if (frame.height > 200 && drawn.top < frame.top - 2 && inside[1] < 14) problems.push('button is in the top fade')
-		if (frame.height > 200 && drawn.bottom > frame.bottom + 2 && inside[3] < 14)
-			problems.push('button is in the bottom fade')
-		return problems
-	}, targetName)
+	/** @type {string[]} */
+	const problems = []
+	if (!target.checkVisibility({ opacityProperty: true, visibilityProperty: true })) problems.push('button is not shown')
+	if (getComputedStyle(ring).opacity !== '1') problems.push('ring is not shown')
+	const gaps = [
+		button.left - circle.left,
+		button.top - circle.top,
+		circle.right - button.right,
+		circle.bottom - button.bottom
+	]
+	if (gaps.some((gap) => gap < 0 || gap > 8)) problems.push(`ring is off the button: ${gaps.map(Math.round)}`)
+	const inside = [
+		circle.left - frame.left,
+		circle.top - frame.top,
+		frame.right - circle.right,
+		frame.bottom - circle.bottom
+	]
+	if (inside.some((gap, i) => gap < (i % 2 ? -2 : -6)))
+		problems.push(`button is outside the picture: ${inside.map(Math.round)}`)
+	// An edge only fades when the drawing goes on behind it.
+	if (frame.height > 200 && drawn.top < frame.top - 2 && inside[1] < 14) problems.push('button is in the top fade')
+	if (frame.height > 200 && drawn.bottom > frame.bottom + 2 && inside[3] < 14)
+		problems.push('button is in the bottom fade')
+	return problems
+}
 
 /**
  * Open another website that shows our embed. The embed's own requests stay untouched,
@@ -112,7 +108,7 @@ for (const [mode, width, height] of SIZES) {
 						.nth(step - 1)
 						.click()
 					await expect(page.locator('.step').nth(step - 1)).toHaveAttribute('aria-current', 'step')
-					expect(await ringProblems(page, target), `${view} step ${step}`).toEqual([])
+					expect(await page.evaluate(findRingProblems, target), `${view} step ${step}`).toEqual([])
 				}
 			}
 			await context.close()
@@ -135,19 +131,40 @@ for (const visitor of ALL_VISITORS) {
 		await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
 		await page.goto(`${BASE}/from/squoosh.app/embed`)
 
-		const stage = page.locator('.stage')
-		for (const [i, { step, target }] of DEVICES[visitor.key].phases.entries()) {
-			await expect(stage).toHaveAttribute('data-phase', String(i), { timeout: 20000 })
-			await expect(stage.locator('.screen.pointing')).toBeAttached({ timeout: 20000 })
-			await expect.poll(() => page.locator('.target-ring').evaluate((el) => getComputedStyle(el).opacity)).toBe('1')
-			expect(await ringProblems(page, target), `step ${step}`).toEqual([])
-			await expect(stage, 'measured before the next picture').toHaveAttribute('data-phase', String(i))
-			const lit = page.locator('.step[aria-current="step"]')
-			if (target === 'app') await expect(lit).toHaveCount(0)
-			else await expect(lit.locator('.step-number')).toHaveText(String(step))
+		await expect(page.locator('.stage')).toBeAttached()
+
+		// Look ten times a second inside the page, because a slow test runner would miss short pictures.
+		const { phases } = DEVICES[visitor.key]
+		await page.evaluate(([source, list]) => {
+			const problemsOf = /** @type {typeof findRingProblems} */ (new Function(`return ${source}`)())
+			const w = /** @type {any} */ (window)
+			w.__seen = {}
+			const look = () => {
+				const stage = /** @type {HTMLElement} */ (document.querySelector('.stage'))
+				const ring = /** @type {HTMLElement} */ (stage.querySelector('.target-ring'))
+				const index = Number(stage.dataset.phase)
+				if (stage.querySelector('.pointing') && getComputedStyle(ring).opacity === '1') {
+					const lit = document.querySelector('.step[aria-current] .step-number')?.textContent ?? 'none'
+					const seen = w.__seen[index] ?? { lit: [], problems: [] }
+					w.__seen[index] = seen
+					if (!seen.lit.includes(lit)) seen.lit.push(lit)
+					for (const problem of problemsOf(list[index].target)) {
+						if (!seen.problems.includes(problem)) seen.problems.push(problem)
+					}
+				}
+			}
+			setInterval(look, 100)
+		}, /** @type {[string, typeof phases]} */ ([findRingProblems.toString(), phases]))
+
+		// Every picture comes by, and after the last one it starts again.
+		const seen = () => page.evaluate(() => /** @type {any} */ (window).__seen)
+		await expect.poll(async () => Object.keys(await seen()).length, { timeout: 80000 }).toBe(phases.length)
+		await expect(page.locator('.stage')).toHaveAttribute('data-phase', '0', { timeout: 20000 })
+		const result = await seen()
+		for (const [i, { step, target }] of phases.entries()) {
+			expect(result[i].problems, `picture ${i + 1}`).toEqual([])
+			expect(result[i].lit, `picture ${i + 1}`).toEqual([target === 'app' ? 'none' : String(step)])
 		}
-		// After the last picture it starts again.
-		await expect(stage).toHaveAttribute('data-phase', '0', { timeout: 20000 })
 		await context.close()
 	})
 }
