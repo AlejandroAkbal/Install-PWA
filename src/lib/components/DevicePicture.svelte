@@ -1,5 +1,5 @@
 <script>
-	import { onMount } from 'svelte'
+	import { onMount, tick } from 'svelte'
 	import { browser } from '$app/environment'
 	import DeviceScreen from '$lib/components/DeviceScreen.svelte'
 	import { captureUrl, DEVICES } from '$lib/data/devices.js'
@@ -20,7 +20,8 @@
 	let stage
 	/** @type {ReturnType<typeof createPicturePlayer> | undefined} */
 	let player
-	const still = browser && matchMedia('(prefers-reduced-motion: reduce)').matches
+	const lessMotion = browser ? matchMedia('(prefers-reduced-motion: reduce)') : undefined
+	let still = Boolean(lessMotion?.matches)
 	let playing = !still
 
 	/** @param {number} target */
@@ -28,13 +29,31 @@
 		player?.goToStep(target)
 	}
 
-	onMount(() => {
+	function start() {
 		player = createPicturePlayer(stage, device, {
 			still,
 			onStep: (value) => (step = value),
 			onPlaying: (value) => (playing = value)
 		})
-		return player.destroy
+	}
+
+	/** The visitor can turn reduced motion on or off while the page is open. */
+	async function restart() {
+		const current = step
+		player?.destroy()
+		still = Boolean(lessMotion?.matches)
+		await tick()
+		start()
+		if (still) goToStep(current)
+	}
+
+	onMount(() => {
+		start()
+		lessMotion?.addEventListener('change', restart)
+		return () => {
+			lessMotion?.removeEventListener('change', restart)
+			player?.destroy()
+		}
 	})
 </script>
 
