@@ -273,6 +273,29 @@ test('reduced motion shows still pictures that change only on request', async ({
 	await context.close()
 })
 
+test('reduced motion can be turned on and off while the page is open', async ({ browser }) => {
+	const context = await visitorContext(browser, VISITORS.iphone, { viewport: { width: 393, height: 852 } })
+	const page = await context.newPage()
+	await stubExternal(page)
+	await page.goto(`${BASE}/from/youtube.com`)
+	const stage = page.locator('.stage')
+	await expect(stage).toHaveAttribute('data-phase', '1', { timeout: 10000 })
+
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	await expect(page.locator('.play-button')).toHaveCount(0)
+	const phase = await stage.getAttribute('data-phase')
+	const step = await page.locator('.step[aria-current]').textContent()
+	await page.waitForTimeout(3500)
+	await expect(stage).toHaveAttribute('data-phase', String(phase))
+	await expect(page.locator('.step[aria-current]')).toHaveText(String(step))
+	expect(await stage.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0)
+
+	await page.emulateMedia({ reducedMotion: 'no-preference' })
+	await expect(page.getByRole('button', { name: 'Pause the pictures' })).toBeVisible()
+	await expect(stage).toHaveAttribute('data-phase', '1', { timeout: 10000 })
+	await context.close()
+})
+
 test('the drawing follows the dark colors of the phone', async ({ browser }) => {
 	for (const visitor of ALL_VISITORS.filter(({ tab }) => tab !== 'Computer')) {
 		/** @type {string[]} */
@@ -363,6 +386,11 @@ test.describe('on another website', () => {
 			const popup = context.waitForEvent('page')
 			await embed.getByRole('link', { name: 'Add this to your site' }).tap()
 			await expect(await popup).toHaveURL('https://www.installpwa.com/embed?ref=embed')
+			// Text shows in a fallback font when the font is blocked, so ask for it by name.
+			const inter = await embed
+				.locator('html')
+				.evaluate(async () => (await document.fonts.load('16px "Inter var"')).map((font) => font.status))
+			expect(inter).toEqual(['loaded'])
 			expect(errors).toEqual([])
 			await context.close()
 		})
