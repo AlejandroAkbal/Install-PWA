@@ -171,7 +171,7 @@ export const CAPTURE_SIZES = { phone: { width: 360, height: 780 }, wide: { width
  */
 export function captureUrl(domain, size) {
 	const { width, height } = CAPTURE_SIZES[size]
-	return `https://screenshot.akbal.dev/v1/capture?width=${width}&height=${height}&url=https://${domain}/`
+	return `https://screenshot.akbal.dev/v1/capture?width=${width}&height=${height}&scale=2&url=https://${domain}/`
 }
 
 /** @param {string} domain */

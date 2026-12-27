@@ -202,7 +202,26 @@ test('homepage is prerendered with absolute metadata and structured data', async
 	expect(canonical).toBe(`${SITE_ORIGIN}/`)
 
 	const jsonLd = await page.locator('script[type="application/ld+json"]').textContent()
-	expect(JSON.parse(jsonLd ?? '')).toMatchObject({ '@type': 'WebApplication', name: 'Install PWA' })
+	const structured = JSON.parse(jsonLd ?? '')
+	expect(Array.isArray(structured)).toBe(true)
+	expect(structured).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				'@type': 'WebSite',
+				name: 'Install PWA',
+				alternateName: ['InstallPWA', 'installpwa.com'],
+				url: `${SITE_ORIGIN}/`
+			}),
+			expect.objectContaining({
+				'@type': 'WebApplication',
+				name: 'Install PWA',
+				url: `${SITE_ORIGIN}/`,
+				offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }
+			})
+		])
+	)
+	expect(jsonLd).not.toContain('FAQPage')
+	expect(jsonLd).not.toContain('HowTo')
 })
 
 test('homepage form validates input and accepts bare domains', async ({ page }) => {
@@ -396,8 +415,13 @@ for (const visitor of ALL_VISITORS) {
 		await assertCaptureVisible(page)
 		await expect(page.locator('.website-capture')).toHaveAttribute(
 			'src',
-			`https://screenshot.akbal.dev/v1/capture?${isPhone ? 'width=360&height=780' : 'width=1024&height=715'}&url=https://youtube.com/`
+			`https://screenshot.akbal.dev/v1/capture?${isPhone ? 'width=360&height=780' : 'width=1024&height=715'}&scale=2&url=https://youtube.com/`
 		)
+		await expect(page).toHaveTitle('Install the youtube.com web app – Install PWA')
+		const expectedDescription =
+			'How to install youtube.com as an app on iPhone, iPad, Android and computer. Follow the moving picture step by step. No app store and no file to download.'
+		await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', expectedDescription)
+		await expect(page.locator('meta[property="og:description"]')).toHaveAttribute('content', expectedDescription)
 		await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${SITE_ORIGIN}/from/youtube.com`)
 		await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', `${SITE_ORIGIN}/from/youtube.com`)
 		expect(await page.locator('canvas').count()).toBe(0)

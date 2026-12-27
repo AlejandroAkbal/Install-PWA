@@ -1,6 +1,6 @@
 <script>
 	import { goto } from '$app/navigation'
-	import { domainFromUrlInput, SITE_ORIGIN } from '$lib/domain.js'
+	import { buildHomeStructuredData, domainFromUrlInput } from '$lib/domain.js'
 	import { revealFormError } from '$lib/form-error.js'
 
 	let urlInput = ''
@@ -10,15 +10,7 @@
 	/** @type {HTMLElement | null} */
 	let formErrorEl = null
 
-	const jsonLd = JSON.stringify({
-		'@context': 'https://schema.org',
-		'@type': 'WebApplication',
-		name: 'Install PWA',
-		url: `${SITE_ORIGIN}/`,
-		applicationCategory: 'UtilitiesApplication',
-		operatingSystem: 'Android, iOS, Windows, macOS',
-		description: 'Learn how to install any website as an app on Android, iPhone, iPad, Windows, and Mac.'
-	})
+	const jsonLd = buildHomeStructuredData()
 
 	/**
 	 * Form submit event
