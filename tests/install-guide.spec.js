@@ -836,6 +836,7 @@ test('homepage to guide shows in-app WebView banner for Instagram on iPhone and 
 			a.id = 'test-spa-guide-link'
 			a.href = '/from/paste.photos'
 			a.textContent = 'paste.photos'
+			a.style.cssText = 'position:fixed;top:0;left:0;z-index:9999'
 			document.body.appendChild(a)
 		})
 		await page.locator('#test-spa-guide-link').click()
@@ -981,6 +982,7 @@ test('navigation paths preserve guide, tabs, preview, and banner state across iP
 			a.id = 'test-spa-guide-link'
 			a.href = '/from/paste.photos'
 			a.textContent = 'paste.photos'
+			a.style.cssText = 'position:fixed;top:0;left:0;z-index:9999'
 			document.body.appendChild(a)
 		})
 		await page.locator('#test-spa-guide-link').click()
