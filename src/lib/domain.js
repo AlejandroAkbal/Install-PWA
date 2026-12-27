@@ -70,3 +70,33 @@ export function domainFromUrlInput(value) {
 
 	return normalizeDomain(parsed.hostname)
 }
+
+/**
+ * Build WebSite + WebApplication JSON-LD for the homepage, safely escaped for inline <script>.
+ * @returns {string}
+ */
+export function buildHomeStructuredData() {
+	return JSON.stringify([
+		{
+			'@context': 'https://schema.org',
+			'@type': 'WebSite',
+			name: 'Install PWA',
+			alternateName: ['InstallPWA', 'installpwa.com'],
+			url: `${SITE_ORIGIN}/`
+		},
+		{
+			'@context': 'https://schema.org',
+			'@type': 'WebApplication',
+			name: 'Install PWA',
+			url: `${SITE_ORIGIN}/`,
+			applicationCategory: 'UtilitiesApplication',
+			operatingSystem: 'Android, iOS, Windows, macOS',
+			description: 'Learn how to install any website as an app on Android, iPhone, iPad, Windows, and Mac.',
+			offers: {
+				'@type': 'Offer',
+				price: '0',
+				priceCurrency: 'USD'
+			}
+		}
+	]).replace(/</g, '\\u003c')
+}
