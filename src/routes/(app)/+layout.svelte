@@ -16,7 +16,9 @@
 	}
 
 	$: pageTitle = $page.data.title
-		? `${$page.data.title} – Install PWA`
+		? $page.data.omitTitleSuffix
+			? $page.data.title
+			: `${$page.data.title} – Install PWA`
 		: 'Install PWA – Easy App installation instructions'
 	$: pageDescription = $page.data.description ?? 'Easily explain how to install your PWA to your end users. For free!'
 	$: canonicalUrl = $page.data.canonicalUrl ?? `${SITE_ORIGIN}${$page.url.pathname}`

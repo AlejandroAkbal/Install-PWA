@@ -1,4 +1,4 @@
-import { SITE_ORIGIN } from '$lib/domain.js'
+import { SITE_ORIGIN } from '../../lib/domain.js'
 
 export const prerender = true
 

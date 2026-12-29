@@ -163,7 +163,7 @@ function cutPointsForRoute(route, html) {
 			{ label: 'after-h1', pattern: '</h1>', occurrence: 1, waitSelector: 'main h1' },
 			{ label: 'after-form', pattern: '</form>', occurrence: 1, waitSelector: 'main form' },
 			{ label: 'after-main', pattern: '</main>', occurrence: 1, waitSelector: 'main img' },
-			{ label: 'after-wave-svg', pattern: '</svg>', occurrence: 1, waitSelector: 'main + svg' }
+			{ label: 'after-wave-svg', pattern: /<\/main>[\s\S]*?<\/svg>/, waitSelector: 'main + svg' }
 		])
 	}
 

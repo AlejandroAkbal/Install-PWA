@@ -1,5 +1,5 @@
 import { error, redirect } from '@sveltejs/kit'
-import { normalizeDomain, SITE_ORIGIN } from '$lib/domain.js'
+import { normalizeDomain, SITE_ORIGIN } from '../../../../lib/domain.js'
 
 /** @type {import('./$types').PageLoad} */
 export function load({ url, params, setHeaders }) {

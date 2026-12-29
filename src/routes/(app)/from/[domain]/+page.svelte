@@ -2,6 +2,10 @@
 	import { onDestroy, onMount } from 'svelte'
 	import { browser } from '$app/environment'
 	import InstallGuide from '$lib/components/InstallGuide.svelte'
+	import { GUIDES } from '$lib/data/guides.js'
+
+	const GUIDE_LINK =
+		'font-medium text-sky-900 underline decoration-sky-900/40 hover:decoration-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2'
 	import { detectDevice } from '$lib/device.js'
 
 	/** @type {import('./$types').PageData} */
@@ -217,6 +221,97 @@
 	>
 		{feedback}
 	</p>
+</section>
+
+<section
+	aria-labelledby="guide-questions-heading"
+	class="guide-questions mx-auto w-full max-w-3xl border-t border-base-200 px-4 pb-10 pt-8 text-left text-gray-800 sm:px-6"
+>
+	<h2
+		class="text-lg font-semibold tracking-tight text-gray-900 sm:text-xl"
+		id="guide-questions-heading"
+	>
+		Questions about installing <span class="[overflow-wrap:anywhere]">{domain}</span>
+	</h2>
+
+	<dl class="mt-5 space-y-5 text-sm leading-relaxed text-gray-700 sm:text-base">
+		<div>
+			<dt class="font-semibold text-gray-900">Do I need an app store or a file?</dt>
+			<dd class="mt-1">
+				No. These steps add the website itself to your device. You do not have to download an APK or another file.
+			</dd>
+		</div>
+
+		<div>
+			<dt class="font-semibold text-gray-900">Is it the same as the website?</dt>
+			<dd class="mt-1">Yes. It opens the same website in its own window, so there is nothing to update yourself.</dd>
+		</div>
+
+		<div>
+			<dt class="font-semibold text-gray-900">I do not see the install option.</dt>
+			<dd class="mt-1">
+				Open the page in Safari on iPhone and iPad, or in Chrome on Android and computers. Apps like Instagram open
+				links in their own browser, where the option is missing.
+				<a
+					class={GUIDE_LINK}
+					href="/guides/in-app-browsers">See the in-app browser guide</a
+				>.
+			</dd>
+		</div>
+
+		<div>
+			<dt class="font-semibold text-gray-900">How do I remove it?</dt>
+			<dd class="mt-1">
+				On phones, touch and hold the icon on
+				<a
+					class={GUIDE_LINK}
+					href="/guides/ios-safari">iPhone and iPad</a
+				>
+				(Remove App) or
+				<a
+					class={GUIDE_LINK}
+					href="/guides/samsung-browser">Samsung Galaxy</a
+				>
+				(Apps screen &gt; Uninstall), or open Settings &gt; Apps on
+				<a
+					class={GUIDE_LINK}
+					href="/guides/android-chrome">Android Chrome</a
+				>. On computers, uninstall from the app window menu or browser apps list in Chrome or Edge, or use the web apps
+				button in Windows Firefox (see the
+				<a
+					class={GUIDE_LINK}
+					href="/guides/windows-mac-chrome-edge">Windows and Mac guide</a
+				>), or drag the app from Home &gt; Applications to the Trash on
+				<a
+					class={GUIDE_LINK}
+					href="/guides/macos-safari">Mac Safari</a
+				>.
+			</dd>
+		</div>
+	</dl>
+
+	<nav
+		aria-label="Device install guides"
+		class="mt-6 border-t border-base-200 pt-5 text-sm text-gray-700"
+	>
+		<p class="font-semibold text-gray-900">Step-by-step device guides</p>
+		<ul class="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+			<li>
+				<a
+					class={`inline-flex min-h-[44px] items-center ${GUIDE_LINK}`}
+					href="/guides">All guides</a
+				>
+			</li>
+			{#each GUIDES as guide (guide.slug)}
+				<li>
+					<a
+						class={`inline-flex min-h-[44px] items-center ${GUIDE_LINK}`}
+						href={`/guides/${guide.slug}`}>{guide.shortTitle}</a
+					>
+				</li>
+			{/each}
+		</ul>
+	</nav>
 </section>
 
 <style>
