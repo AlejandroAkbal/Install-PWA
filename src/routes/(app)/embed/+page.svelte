@@ -74,6 +74,7 @@
 	}
 
 	onDestroy(() => {
+		snippetGeneration += 1
 		for (const timer of Object.values(resetTimers)) clearTimeout(timer)
 		previewObserver?.disconnect()
 		previewObserver = null

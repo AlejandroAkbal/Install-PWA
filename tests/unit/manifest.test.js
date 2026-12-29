@@ -4,6 +4,7 @@ import net from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import zlib from 'node:zlib'
 import {
+	createHtmlHeadParser,
 	createManifestInspector,
 	extractHtmlMeta,
 	HTML_MAX_BYTES,
@@ -1383,6 +1384,43 @@ describe('createManifestInspector against real local servers', () => {
 	})
 
 	test('enforces the body challenge scan budget within the transition chunk before stalling', async () => {
+		// Deterministic direct parser check without socket chunking variance.
+		const singleChunkParser = createHtmlHeadParser('https://stall.example/', 'text/html')
+		assert.equal(
+			singleChunkParser.write(Buffer.from(`<html><head></head><body>${' '.repeat(20000)}`)),
+			false
+		)
+		assert.equal(singleChunkParser.finish().isBotChallenge, false)
+
+		// Challenge input straddling the 16,384-char body boundary must classify identically across chunkings.
+		const head = '<html><head></head><body>'
+		const pad = ' '.repeat(16360)
+		const challenge = '<form><input type="hidden" name="js_challenge" value="1"></form>'
+		const fullHtml = `${head}${pad}${challenge}`
+
+		const oneChunk = createHtmlHeadParser('https://challenge.example/', 'text/html')
+		oneChunk.write(Buffer.from(fullHtml))
+		assert.equal(oneChunk.finish().isBotChallenge, true)
+
+		const splitBeforeTag = createHtmlHeadParser('https://challenge.example/', 'text/html')
+		splitBeforeTag.write(Buffer.from(head))
+		splitBeforeTag.write(Buffer.from(pad))
+		splitBeforeTag.write(Buffer.from(challenge.slice(0, 20)))
+		splitBeforeTag.write(Buffer.from(challenge.slice(20)))
+		assert.equal(splitBeforeTag.finish().isBotChallenge, true)
+
+		// Challenge starting past the 16,384-char budget must not trigger regardless of chunking.
+		const pastBudgetHtml = `${head}${' '.repeat(16390)}${challenge}`
+		const pastOneChunk = createHtmlHeadParser('https://late.example/', 'text/html')
+		pastOneChunk.write(Buffer.from(pastBudgetHtml))
+		assert.equal(pastOneChunk.finish().isBotChallenge, false)
+
+		const pastSplit = createHtmlHeadParser('https://late.example/', 'text/html')
+		pastSplit.write(Buffer.from(head))
+		pastSplit.write(Buffer.from(' '.repeat(16390)))
+		pastSplit.write(Buffer.from(challenge))
+		assert.equal(pastSplit.finish().isBotChallenge, false)
+
 		const inspector = makeInspector({ timeoutMs: 400, domainCooldownMs: 0 })
 		const res = await inspector.inspect('stall-single-chunk-body.example')
 		assert.equal(res.status, 'fallback')

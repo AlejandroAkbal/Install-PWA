@@ -567,22 +567,34 @@ describe('re-check TTL/refresh and path inspection with SSRF redirect protection
 			assert.equal(failedRefresh.status, 'fallback')
 			assert.equal(failedRefresh.reason, 'http_error')
 			assert.equal(failedRefresh.httpStatus, 404)
-			assert.equal(inspector.getCached('fail-404.example/missing'), null)
+			assert.equal(inspector.getCacheSize(), 0)
 
 			fakeNow += 2000
-			const limiter = createRateLimiter({ maxRequests: 10, windowMs: 60000 })
+			const cachedFailure = inspector.getCached('fail-404.example/missing')
+			assert.equal(cachedFailure?.status, 'fallback')
+			assert.equal(cachedFailure?.reason, 'http_error')
+			assert.equal(cachedFailure?.httpStatus, 404)
+			assert.equal(cachedFailure?.refreshCooldownSeconds, 3)
+
+			// Even with an exhausted visitor bucket, cache-first lookup returns the saved 404 + cooldown with 0 upstream calls.
+			const exhaustedLimiter = createRateLimiter({ maxRequests: 1, windowMs: 60000 })
+			exhaustedLimiter.consume('unknown')
+			const hitsBeforeRepeat = hits['fail-404.example/missing'] || 0
 			const normalLookup = await inspectWithRateLimit({
 				target: 'fail-404.example/missing',
 				bypassCache: false,
 				getCached: (t) => inspector.getCached(t),
 				inspect: (t, opts) => inspector.inspect(t, opts),
-				rateLimiter: limiter
+				rateLimiter: exhaustedLimiter
 			})
+			assert.equal(hits['fail-404.example/missing'] || 0, hitsBeforeRepeat)
 			assert.equal(normalLookup.kind, 'ok')
 			assert.equal(normalLookup.result.status, 'fallback')
 			assert.equal(normalLookup.result.reason, 'http_error')
 			assert.equal(normalLookup.result.httpStatus, 404)
 			assert.equal(normalLookup.result.refreshCooldownSeconds, 3)
+
+			const limiter = createRateLimiter({ maxRequests: 10, windowMs: 60000 })
 
 			const explicitRefresh = await inspectWithRateLimit({
 				target: 'fail-404.example/missing',
@@ -596,6 +608,10 @@ describe('re-check TTL/refresh and path inspection with SSRF redirect protection
 			assert.equal(explicitRefresh.result.reason, 'http_error')
 			assert.equal(explicitRefresh.result.httpStatus, 404)
 			assert.equal(explicitRefresh.result.refreshCooldownSeconds, 3)
+
+			// Once cooldown expires, getCached returns null again so retries fetch fresh upstream state.
+			fakeNow += 4000
+			assert.equal(inspector.getCached('fail-404.example/missing'), null)
 		} finally {
 			await new Promise((r) => server.close(() => r(null)))
 		}

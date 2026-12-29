@@ -31,6 +31,7 @@ const MAX_TITLE_BUFFER = 512
 const MAX_HEAD_TAGS = 1500
 const MAX_TAGS_AFTER_MANIFEST = 256
 const MAX_BODY_CHALLENGE_CHARS = 16384
+const MAX_BODY_CHALLENGE_TAG_TAIL = 2048
 const MAX_BODY_CHALLENGE_TAGS = 256
 const PRESCAN_MAX_BYTES = 1024
 
@@ -503,7 +504,7 @@ function sniffBom(bytes) {
  * @param {string} pageUrl
  * @param {string | string[] | undefined} [contentType]
  */
-function createHtmlHeadParser(pageUrl, contentType) {
+export function createHtmlHeadParser(pageUrl, contentType) {
 	/** @type {string[]} */
 	let chunks = []
 	let chunkHead = 0
@@ -532,7 +533,6 @@ function createHtmlHeadParser(pageUrl, contentType) {
 	let inBodyChallengeScan = false
 	let totalDecodedChars = 0
 	let bodyScanStart = -1
-	let bodyScanChars = 0
 	let bodyScanTags = 0
 	let inBodyForm = false
 	let isBotChallenge = false
@@ -654,11 +654,19 @@ function createHtmlHeadParser(pageUrl, contentType) {
 				}
 			}
 		}
+		if (!done && inBodyChallengeScan && bodyScanStart >= 0 && end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) {
+			stopParsing()
+		}
 		resetTag()
 	}
 
 	/** @param {number} _s @param {number} end */
-	const drop = (_s, end) => discardBefore(end)
+	const drop = (_s, end) => {
+		discardBefore(end)
+		if (!done && inBodyChallengeScan && bodyScanStart >= 0 && end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) {
+			stopParsing()
+		}
+	}
 
 	const tokenizer = new Tokenizer(
 		{ decodeEntities: true },
@@ -746,6 +754,14 @@ function createHtmlHeadParser(pageUrl, contentType) {
 					}
 				}
 				discardBefore(end)
+				if (
+					!done &&
+					inBodyChallengeScan &&
+					bodyScanStart >= 0 &&
+					end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS + MAX_BODY_CHALLENGE_TAG_TAIL
+				) {
+					stopParsing()
+				}
 			},
 			onattribentity(cp) {
 				if (done || !capturingAttr) return
@@ -810,6 +826,7 @@ function createHtmlHeadParser(pageUrl, contentType) {
 				if (inBodyChallengeScan) {
 					if (name === 'form') inBodyForm = false
 					else if (name === 'body' || name === 'html') stopParsing()
+					if (!done && bodyScanStart >= 0 && end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) stopParsing()
 					return
 				}
 				if (textContainer !== null && name === textContainer) {
@@ -875,26 +892,16 @@ function createHtmlHeadParser(pageUrl, contentType) {
 				}
 			}
 			if (str) {
-				if (inBodyChallengeScan) {
-					const remaining = MAX_BODY_CHALLENGE_CHARS - bodyScanChars
-					if (remaining <= 0) {
-						stopParsing()
-						return false
-					}
-					const piece = str.length > remaining ? str.slice(0, remaining) : str
-					bodyScanChars += piece.length
-					totalDecodedChars += piece.length
-					chunks.push(piece)
-					tokenizer.write(piece)
-					if (bodyScanChars >= MAX_BODY_CHALLENGE_CHARS) stopParsing()
-				} else {
-					totalDecodedChars += str.length
-					chunks.push(str)
-					tokenizer.write(str)
-					if (!done && inBodyChallengeScan && bodyScanStart >= 0) {
-						bodyScanChars = Math.max(bodyScanChars, totalDecodedChars - bodyScanStart)
-						if (bodyScanChars >= MAX_BODY_CHALLENGE_CHARS) stopParsing()
-					}
+				totalDecodedChars += str.length
+				chunks.push(str)
+				tokenizer.write(str)
+				if (
+					!done &&
+					inBodyChallengeScan &&
+					bodyScanStart >= 0 &&
+					totalDecodedChars - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS + MAX_BODY_CHALLENGE_TAG_TAIL
+				) {
+					stopParsing()
 				}
 			}
 			return !done
@@ -1584,7 +1591,20 @@ export function createManifestInspector(options = {}) {
 	/** @param {string} rawTarget */
 	function lookupCached(rawTarget) {
 		const parsedTarget = normalizeInspectTarget(rawTarget)
-		return parsedTarget ? getCached(parsedTarget.target) : null
+		if (!parsedTarget) return null
+		const cached = getCached(parsedTarget.target)
+		if (cached) return cached
+		if (domainCooldownMs > 0) {
+			const attempt = lastTargetFetchAt.get(parsedTarget.target)
+			const currentTime = now()
+			if (attempt?.fallback && currentTime - attempt.at < domainCooldownMs) {
+				return {
+					...attempt.fallback,
+					refreshCooldownSeconds: Math.max(1, Math.ceil((domainCooldownMs - (currentTime - attempt.at)) / 1000))
+				}
+			}
+		}
+		return null
 	}
 
 	return { inspect, getCached: lookupCached, getCacheSize: () => cache.size }
