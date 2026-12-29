@@ -1313,4 +1313,33 @@ describe('createManifestInspector against real local servers', () => {
 		assert.equal(secondAttempt.status, 'ok')
 		assert.equal(secondAttempt.manifest.name, 'Recovered')
 	})
+
+	test('maps pending DNS lookup cap to busy without caching it', async () => {
+		/** @type {Array<() => void>} */
+		const releases = []
+		const stalledLookup = () =>
+			new Promise((resolve) => {
+				releases.push(() => resolve([{ address: PUBLIC_IP, family: 4 }]))
+			})
+		const stalledInspector = makeInspector({ lookup: stalledLookup, timeoutMs: 15, domainCooldownMs: 0 })
+		try {
+			let sawBusy = false
+			for (let i = 0; i < 20; i++) {
+				const res = await stalledInspector.inspect(`stalled-dns-${i}.example`)
+				assert.equal(res.status, 'fallback')
+				if (res.reason === 'busy') {
+					sawBusy = true
+					break
+				}
+				assert.equal(res.reason, 'timeout')
+			}
+			assert.equal(sawBusy, true)
+			assert.equal(stalledInspector.getCacheSize(), 0)
+		} finally {
+			for (const release of releases) release()
+			await new Promise((resolve) => setTimeout(resolve, 10))
+		}
+		const recovered = await makeInspector({ domainCooldownMs: 0 }).inspect('valid.example')
+		assert.equal(recovered.status, 'ok')
+	})
 })

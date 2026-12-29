@@ -81,7 +81,8 @@ const ERROR_REASON_MAP = {
 	RESPONSE_TOO_LARGE: 'response_too_large',
 	TOO_MANY_REDIRECTS: 'too_many_redirects',
 	REDIRECT_LOOP: 'too_many_redirects',
-	DNS_LOOKUP_FAILED: 'dns_error'
+	DNS_LOOKUP_FAILED: 'dns_error',
+	TOO_MANY_PENDING_LOOKUPS: 'busy'
 }
 const UNKNOWN_CHECKS = Object.freeze({
 	https: null,
