@@ -51,6 +51,13 @@ pnpm build
 
 You can preview the production build with `pnpm preview`.
 
+### `/api/inspect` endpoint
+
+`GET /api/inspect?domain=<hostname>` fetches static HTML (without running page JavaScript) and parses any linked web app manifest:
+
+- **`status: "ok"`**: a manifest link was found and parsed as valid JSON. `checks.*` (including `checks.installable`, `checks.prefersRelatedAndroidApp`, and `checks.prefersRelatedDesktopApp`) are booleans.
+- **`status: "fallback"`**: no valid manifest was retrieved (for example `reason: "no_manifest"`, `"bot_challenge"`, `"invalid_manifest"`, `"http_error"`, `"timeout"`, `"blocked"`, or `"rate_limited"`). Every field in `checks`, including `checks.installable`, is `null` (never `false`) because failing to find a manifest link in static HTML does not prove a site has no manifest when scripts or bot protection may hide it.
+
 ### Reverse proxy configuration
 
 This app uses [`@sveltejs/adapter-node`](https://svelte.dev/docs/kit/adapter-node). Per-client rate limiting on `/api/inspect` uses `event.getClientAddress()`:

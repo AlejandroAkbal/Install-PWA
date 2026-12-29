@@ -1,26 +1,25 @@
 import { MIMEType } from 'node:util'
 import { Tokenizer } from 'htmlparser2'
-import { normalizeDomain } from '../domain.js'
+import { normalizeInspectTarget } from '../domain.js'
+import { createRateLimiter } from './inspect-limit.js'
 import { BOT_USER_AGENT, DEFAULT_TIMEOUT_MS, MOBILE_USER_AGENT, safeFetch, SsrfError } from './ssrf.js'
 
 export const HTML_MAX_BYTES = 1536 * 1024
 const MANIFEST_MAX_BYTES = 128 * 1024
 const DEFAULT_MAX_ENTRIES = 1000
 const DEFAULT_HIT_TTL_MS = 6 * 60 * 60 * 1000
+const DEFAULT_NOT_INSTALLABLE_TTL_MS = 60 * 1000
 const MISS_TTL_MS = 5 * 60 * 1000
 const DEFAULT_DOMAIN_COOLDOWN_MS = 5 * 1000
+const DEFAULT_DOMAIN_MAX_BURST = 3
 const DEFAULT_MAX_CONCURRENT_FETCHES = 10
-const CACHEABLE_FALLBACK_REASONS = new Set([
-	'no_manifest',
-	'invalid_manifest',
-	'blocked',
-	'response_too_large',
-	'too_many_redirects'
-])
+const NOT_INSTALLABLE_FALLBACK_REASONS = new Set(['no_manifest', 'invalid_manifest'])
+const CACHEABLE_FALLBACK_REASONS = new Set(['blocked', 'response_too_large', 'too_many_redirects'])
 
 const MAX_ICONS = 32
 const MAX_SCREENSHOTS = 16
 const MAX_DISPLAY_OVERRIDE = 8
+const MAX_RELATED_APPS = 16
 const MIN_INSTALLABLE_ICON_PX = 144
 const MIN_SCREENSHOT_EDGE = 320
 const MAX_SCREENSHOT_EDGE = 3840
@@ -31,6 +30,9 @@ const MAX_ATTR_BUFFER = 512
 const MAX_TITLE_BUFFER = 512
 const MAX_HEAD_TAGS = 1500
 const MAX_TAGS_AFTER_MANIFEST = 256
+const MAX_BODY_CHALLENGE_CHARS = 16384
+const MAX_BODY_CHALLENGE_TAG_TAIL = 2048
+const MAX_BODY_CHALLENGE_TAGS = 256
 const PRESCAN_MAX_BYTES = 1024
 
 const HEAD_ALLOWED_TAGS = new Set([
@@ -55,6 +57,7 @@ const CAPTURED_TAG_ATTRS = {
 	link: new Set(['rel', 'href', 'sizes']),
 	meta: new Set(['name', 'content', 'media'])
 }
+const CHALLENGE_INPUT_ATTRS = new Set(['type', 'name'])
 const DISPLAY_MODES = new Set(['fullscreen', 'standalone', 'minimal-ui', 'browser'])
 const INSTALLABLE_DISPLAY_MODES = new Set([
 	'fullscreen',
@@ -97,6 +100,8 @@ const UNKNOWN_CHECKS = Object.freeze({
 	hasNarrowScreenshot: null,
 	hasWideScreenshot: null,
 	hasRichInstallScreenshots: null,
+	prefersRelatedAndroidApp: null,
+	prefersRelatedDesktopApp: null,
 	installable: null
 })
 
@@ -318,16 +323,23 @@ function extractMetaContentCharset(value) {
 /**
  * Prescan up to the first 1024 bytes for <meta charset> or <meta http-equiv="Content-Type">
  * per WHATWG HTML "prescan a byte stream to determine its encoding".
+ * Also stops once </head> or a non-<head> start tag (e.g. <body>) arrives so short
+ * streaming responses without an explicit charset can decide their encoding immediately.
  * @param {Uint8Array} bytes
- * @returns {string | null}
+ * @returns {{ charset: string | null, headEnded: boolean }}
  */
 function prescanMetaCharset(bytes) {
 	const limit = Math.min(bytes.length, PRESCAN_MAX_BYTES)
-	if (limit === 0) return null
+	if (limit === 0) return { charset: null, headEnded: false }
 	const sample = Buffer.from(bytes.buffer, bytes.byteOffset, limit).toString('latin1')
 
 	/** @type {string | null} */
 	let detected = null
+	let headEnded = false
+	let templateDepth = 0
+	let inNoscript = false
+	/** @type {string | null} */
+	let textContainer = null
 	let inMeta = false
 	/** @type {Set<string> | null} */
 	let seenAttrs = null
@@ -350,7 +362,7 @@ function prescanMetaCharset(bytes) {
 	}
 
 	const finishMetaTag = () => {
-		if (inMeta && !detected && needPragma !== null && (!needPragma || gotPragma) && tagCharset) {
+		if (inMeta && !detected && !headEnded && needPragma !== null && (!needPragma || gotPragma) && tagCharset) {
 			detected = tagCharset
 			tokenizer.pause()
 		}
@@ -362,9 +374,28 @@ function prescanMetaCharset(bytes) {
 		{ decodeEntities: false },
 		{
 			onopentagname(start, end) {
-				if (detected) return
+				if (detected || headEnded) return
 				resetMeta()
-				if (end - start === 4 && sample.slice(start, end).toLowerCase() === 'meta') {
+				const name = end - start <= MAX_TAG_OR_ATTR_NAME ? sample.slice(start, end).toLowerCase() : ''
+				if (inNoscript) return
+				if (templateDepth > 0 || name === 'template') {
+					if (name === 'template') templateDepth += 1
+					return
+				}
+				if (name === 'noscript') {
+					inNoscript = true
+					return
+				}
+				if (!HEAD_ALLOWED_TAGS.has(name)) {
+					headEnded = true
+					tokenizer.pause()
+					return
+				}
+				if (HEAD_TEXT_CONTAINERS.has(name)) {
+					textContainer = name
+					return
+				}
+				if (name === 'meta') {
 					inMeta = true
 					seenAttrs = new Set()
 				}
@@ -407,7 +438,26 @@ function prescanMetaCharset(bytes) {
 			onselfclosingtag: finishMetaTag,
 			ontext: noop,
 			ontextentity: noop,
-			onclosetag: noop,
+			onclosetag(start, end) {
+				if (detected || headEnded) return
+				const name = end - start <= MAX_TAG_OR_ATTR_NAME ? sample.slice(start, end).toLowerCase() : ''
+				if (inNoscript) {
+					if (name === 'noscript') inNoscript = false
+					return
+				}
+				if (templateDepth > 0) {
+					if (name === 'template') templateDepth -= 1
+					return
+				}
+				if (textContainer !== null) {
+					if (name === textContainer) textContainer = null
+					return
+				}
+				if (name === 'head') {
+					headEnded = true
+					tokenizer.pause()
+				}
+			},
 			oncomment: noop,
 			ondeclaration: noop,
 			oncdata: noop,
@@ -417,8 +467,8 @@ function prescanMetaCharset(bytes) {
 	)
 
 	tokenizer.write(sample)
-	if (!detected) tokenizer.end()
-	return detected
+	if (!detected && !headEnded) tokenizer.end()
+	return { charset: detected, headEnded }
 }
 
 /**
@@ -454,7 +504,7 @@ function sniffBom(bytes) {
  * @param {string} pageUrl
  * @param {string | string[] | undefined} [contentType]
  */
-function createHtmlHeadParser(pageUrl, contentType) {
+export function createHtmlHeadParser(pageUrl, contentType) {
 	/** @type {string[]} */
 	let chunks = []
 	let chunkHead = 0
@@ -480,6 +530,12 @@ function createHtmlHeadParser(pageUrl, contentType) {
 	let inNoscript = false
 	let headTagCount = 0
 	let tagsAfterManifest = 0
+	let inBodyChallengeScan = false
+	let totalDecodedChars = 0
+	let bodyScanStart = -1
+	let bodyScanTags = 0
+	let inBodyForm = false
+	let isBotChallenge = false
 	let done = false
 
 	let currentTag = ''
@@ -499,6 +555,18 @@ function createHtmlHeadParser(pageUrl, contentType) {
 	function stopParsing() {
 		done = true
 		tokenizer.pause()
+	}
+
+	/** @param {number} absIndex */
+	function endHeadOrScanBody(absIndex) {
+		resetTag()
+		textContainer = null
+		if (manifestHref) {
+			stopParsing()
+			return
+		}
+		inBodyChallengeScan = true
+		bodyScanStart = absIndex
 	}
 
 	/** @param {number} absIndex */
@@ -548,7 +616,7 @@ function createHtmlHeadParser(pageUrl, contentType) {
 	/** @param {number} end */
 	function finishOpenTag(end) {
 		discardBefore(end)
-		if (!done && currentAttrs) {
+		if (!done && !inBodyChallengeScan && currentAttrs) {
 			if (currentTag === 'base') {
 				if (!seenBaseHref && Object.hasOwn(currentAttrs, 'href')) {
 					seenBaseHref = true
@@ -575,17 +643,57 @@ function createHtmlHeadParser(pageUrl, contentType) {
 				}
 			}
 		}
+		if (!done && inBodyChallengeScan && bodyScanStart >= 0 && end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) {
+			stopParsing()
+		}
 		resetTag()
 	}
 
 	/** @param {number} _s @param {number} end */
-	const drop = (_s, end) => discardBefore(end)
+	const drop = (_s, end) => {
+		discardBefore(end)
+		if (!done && inBodyChallengeScan && bodyScanStart >= 0 && end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) {
+			stopParsing()
+		}
+	}
 
 	const tokenizer = new Tokenizer(
 		{ decodeEntities: true },
 		{
 			onopentagname(start, end) {
 				if (done) return discardBefore(end)
+				if (inBodyChallengeScan) {
+					if (bodyScanStart >= 0 && start - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) {
+						discardBefore(end)
+						stopParsing()
+						return
+					}
+					bodyScanTags += 1
+					if (bodyScanTags > MAX_BODY_CHALLENGE_TAGS) {
+						discardBefore(end)
+						stopParsing()
+						return
+					}
+					const name = readShortLower(start, end)
+					resetTag()
+					if (inNoscript) return
+					if (templateDepth > 0 || name === 'template') {
+						if (name === 'template') templateDepth += 1
+						return
+					}
+					if (name === 'noscript') {
+						inNoscript = true
+						return
+					}
+					if (name === 'form') {
+						inBodyForm = true
+					} else if (name === 'input' && inBodyForm) {
+						currentTag = 'input'
+						wantedAttrs = CHALLENGE_INPUT_ATTRS
+						currentAttrs = {}
+					}
+					return
+				}
 				headTagCount += 1
 				if (manifestHref) tagsAfterManifest += 1
 				if (headTagCount > MAX_HEAD_TAGS || tagsAfterManifest > MAX_TAGS_AFTER_MANIFEST) {
@@ -605,7 +713,8 @@ function createHtmlHeadParser(pageUrl, contentType) {
 					return
 				}
 				if (!HEAD_ALLOWED_TAGS.has(name)) {
-					stopParsing()
+					endHeadOrScanBody(start)
+					if (inBodyChallengeScan && name === 'form') inBodyForm = true
 					return
 				}
 				if (HEAD_TEXT_CONTAINERS.has(name)) {
@@ -634,6 +743,14 @@ function createHtmlHeadParser(pageUrl, contentType) {
 					}
 				}
 				discardBefore(end)
+				if (
+					!done &&
+					inBodyChallengeScan &&
+					bodyScanStart >= 0 &&
+					end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS + MAX_BODY_CHALLENGE_TAG_TAIL
+				) {
+					stopParsing()
+				}
 			},
 			onattribentity(cp) {
 				if (done || !capturingAttr) return
@@ -642,16 +759,41 @@ function createHtmlHeadParser(pageUrl, contentType) {
 			},
 			onattribend(_quote, end) {
 				discardBefore(end)
-				if (done || !capturingAttr || !currentAttrs) return
+				if (done || !currentAttrs) return
+				if (
+					inBodyChallengeScan &&
+					bodyScanStart >= 0 &&
+					end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS + MAX_BODY_CHALLENGE_TAG_TAIL
+				) {
+					stopParsing()
+					return
+				}
+				if (!capturingAttr) return
 				currentAttrs[currentAttrName] = currentAttrVal
 				currentAttrName = ''
 				currentAttrVal = ''
 				capturingAttr = false
+				if (inBodyChallengeScan && currentTag === 'input') {
+					const inputType = (currentAttrs.type || '').trim().toLowerCase()
+					const inputName = (currentAttrs.name || '').trim().toLowerCase()
+					// Verified on live HTTP 200 bot challenge pages (e.g. www.reddit.com):
+					// <form hidden><input type="hidden" name="js_challenge" value="1"/>
+					if (inputType === 'hidden' && inputName === 'js_challenge') {
+						isBotChallenge = true
+						stopParsing()
+					}
+				}
 			},
 			onopentagend: finishOpenTag,
 			onselfclosingtag: finishOpenTag,
 			ontext(start, end) {
-				if (done || templateDepth > 0 || inNoscript) return discardBefore(end)
+				if (done) return discardBefore(end)
+				if (inBodyChallengeScan) {
+					discardBefore(end)
+					if (bodyScanStart >= 0 && end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) stopParsing()
+					return
+				}
+				if (templateDepth > 0 || inNoscript) return discardBefore(end)
 				if (textContainer === 'title') {
 					if (hasTitle || titleText.length >= MAX_TITLE_BUFFER) return discardBefore(end)
 					const normalized = getSlice(start, end).replace(/[ \t\r\n\f]+/g, ' ')
@@ -662,11 +804,16 @@ function createHtmlHeadParser(pageUrl, contentType) {
 				if (textContainer !== null) return discardBefore(end)
 				const text = getSlice(start, end)
 				discardBefore(end)
-				if (/[^\t\n\f\r ]/.test(text)) stopParsing()
+				if (/[^\t\n\f\r ]/.test(text)) endHeadOrScanBody(start)
 			},
 			ontextentity(cp, end) {
 				discardBefore(end)
-				if (done || templateDepth > 0 || inNoscript) return
+				if (done) return
+				if (inBodyChallengeScan) {
+					if (bodyScanStart >= 0 && end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) stopParsing()
+					return
+				}
+				if (templateDepth > 0 || inNoscript) return
 				const isAsciiWs = cp === 32 || cp === 9 || cp === 10 || cp === 12 || cp === 13
 				if (textContainer === 'title') {
 					if (hasTitle || titleText.length >= MAX_TITLE_BUFFER) return
@@ -677,7 +824,7 @@ function createHtmlHeadParser(pageUrl, contentType) {
 					}
 					return
 				}
-				if (textContainer === null && !isAsciiWs) stopParsing()
+				if (textContainer === null && !isAsciiWs) endHeadOrScanBody(end)
 			},
 			onclosetag(start, end) {
 				if (done) return discardBefore(end)
@@ -690,11 +837,17 @@ function createHtmlHeadParser(pageUrl, contentType) {
 					if (name === 'template') templateDepth -= 1
 					return
 				}
+				if (inBodyChallengeScan) {
+					if (name === 'form') inBodyForm = false
+					else if (name === 'body' || name === 'html') stopParsing()
+					if (!done && bodyScanStart >= 0 && end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) stopParsing()
+					return
+				}
 				if (textContainer !== null && name === textContainer) {
 					if (name === 'title') hasTitle = true
 					textContainer = null
 				} else if (name === 'head') {
-					stopParsing()
+					endHeadOrScanBody(end)
 				}
 			},
 			oncomment: drop,
@@ -724,11 +877,24 @@ function createHtmlHeadParser(pageUrl, contentType) {
 						pendingBytes = pendingBytes.length > 0 ? combined : Buffer.from(chunk)
 						return !done
 					}
-					const resolved =
-						bom ||
-						headerEncoding ||
-						(combined.length >= PRESCAN_MAX_BYTES || chunk.includes(0x3e) ? prescanMetaCharset(combined) : null)
-					if (!resolved && combined.length < PRESCAN_MAX_BYTES) {
+					let resolved = bom || headerEncoding
+					let decided = Boolean(resolved) || combined.length >= PRESCAN_MAX_BYTES
+					const canPrescan =
+						decided ||
+						(combined.includes(0x3c) &&
+							(chunk.includes(0x3e) ||
+								chunk.includes(0x20) ||
+								chunk.includes(0x09) ||
+								chunk.includes(0x0a) ||
+								chunk.includes(0x0c) ||
+								chunk.includes(0x0d) ||
+								chunk.includes(0x2f)))
+					if (!resolved && canPrescan) {
+						const prescan = prescanMetaCharset(combined)
+						resolved = prescan.charset
+						if (resolved || prescan.headEnded) decided = true
+					}
+					if (!decided) {
 						pendingBytes = pendingBytes.length > 0 ? combined : Buffer.from(chunk)
 						return !done
 					}
@@ -740,8 +906,17 @@ function createHtmlHeadParser(pageUrl, contentType) {
 				}
 			}
 			if (str) {
+				totalDecodedChars += str.length
 				chunks.push(str)
 				tokenizer.write(str)
+				if (
+					!done &&
+					inBodyChallengeScan &&
+					bodyScanStart >= 0 &&
+					totalDecodedChars - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS + MAX_BODY_CHALLENGE_TAG_TAIL
+				) {
+					stopParsing()
+				}
 			}
 			return !done
 		},
@@ -751,7 +926,7 @@ function createHtmlHeadParser(pageUrl, contentType) {
 				let tail = ''
 				if (!decoder && pendingBytes.length > 0) {
 					const bom = sniffBom(pendingBytes)
-					const resolved = (bom !== 'more' ? bom : null) || headerEncoding || prescanMetaCharset(pendingBytes)
+					const resolved = (bom !== 'more' ? bom : null) || headerEncoding || prescanMetaCharset(pendingBytes).charset
 					decoder = createHtmlDecoder(resolved)
 					tail = decoder.decode(pendingBytes)
 					pendingBytes = Buffer.alloc(0)
@@ -789,7 +964,8 @@ function createHtmlHeadParser(pageUrl, contentType) {
 						.replace(/[ \t\r\n\f]+/g, ' ')
 						.trim()
 						.slice(0, 120) || null,
-				description
+				description,
+				isBotChallenge
 			}
 		}
 	}
@@ -914,6 +1090,36 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 	const displayOverride = allDisplayOverrides.slice(0, MAX_DISPLAY_OVERRIDE)
 	const preferRelatedApplications = obj.prefer_related_applications === true
 
+	// Per Chromium ManifestParser::ParseRelatedApplications and AppBannerManager::ShouldDeferToRelatedNonWebApp:
+	// an entry requires non-empty platform plus at least one of valid url or non-empty id.
+	// Android defers on platform === "play" (app_banner_manager_android.cc); desktop defers on "chrome_web_store".
+	/** @type {Array<{ platform: string, url: string | null, id: string | null }>} */
+	const relatedApplications = []
+	let hasRelatedPlayApp = false
+	let hasRelatedChromeWebStoreApp = false
+	if (Array.isArray(obj.related_applications)) {
+		for (const item of obj.related_applications) {
+			if (!item || typeof item !== 'object') continue
+			const appObj = /** @type {Record<string, unknown>} */ (item)
+			const platform = typeof appObj.platform === 'string' ? appObj.platform.trim() : ''
+			if (!platform) continue
+			const appId = typeof appObj.id === 'string' ? appObj.id.trim() || null : null
+			const appUrl = typeof appObj.url === 'string' ? resolveHttpUrl(appObj.url, manifestUrl) : null
+			if (!appId && !appUrl) continue
+			if (platform === 'play') hasRelatedPlayApp = true
+			if (platform === 'chrome_web_store') hasRelatedChromeWebStoreApp = true
+			if (relatedApplications.length < MAX_RELATED_APPS) {
+				relatedApplications.push({
+					platform: platform.slice(0, 64),
+					url: appUrl,
+					id: appId ? appId.slice(0, 120) : null
+				})
+			}
+		}
+	}
+	const prefersRelatedAndroidApp = preferRelatedApplications && hasRelatedPlayApp
+	const prefersRelatedDesktopApp = preferRelatedApplications && hasRelatedChromeWebStoreApp
+
 	/** @type {Array<{ src: string, sizes: string | null, type: string | null, purpose: string[] }>} */
 	const icons = []
 	/** @type {string | null} */
@@ -1022,8 +1228,10 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			startUrl,
 			scope,
 			display,
+			effectiveDisplay,
 			displayOverride,
 			preferRelatedApplications,
+			relatedApplications,
 			themeColor,
 			backgroundColor,
 			bestIcon,
@@ -1043,10 +1251,19 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			hasNarrowScreenshot,
 			hasWideScreenshot,
 			hasRichInstallScreenshots: hasNarrowScreenshot || hasWideScreenshot,
+			prefersRelatedAndroidApp,
+			prefersRelatedDesktopApp,
 			installable: isHttps && hasName && hasValidStartUrl && hasInstallableDisplay && hasInstallableIcon
 		},
 		recommendations: { hasIcon192, hasIcon512 }
 	}
+}
+
+/** @param {import('node:http').IncomingHttpHeaders} headers */
+function hasBotChallengeHeader(headers) {
+	const raw = headers['x-amzn-waf-action']
+	const values = Array.isArray(raw) ? raw : raw ? [raw] : []
+	return values.some((v) => v.split(',').some((part) => part.trim().toLowerCase() === 'challenge'))
 }
 
 /**
@@ -1057,6 +1274,8 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
  * @param {{
  *   pageUrl?: string | null,
  *   manifestUrl?: string | null,
+ *   httpStatus?: number,
+ *   retryAfterSeconds?: number,
  *   meta?: { title: string | null, description: string | null, themeColor: string | null, appleTouchIcon: string | null }
  * }} [extra]
  */
@@ -1068,6 +1287,15 @@ function buildFallbackRecord(domain, reason, fetchedAt, extra = {}) {
 		fetchedAt,
 		pageUrl: extra.pageUrl || null,
 		manifestUrl: extra.manifestUrl || null,
+		...(typeof extra.httpStatus === 'number' &&
+		Number.isInteger(extra.httpStatus) &&
+		extra.httpStatus >= 100 &&
+		extra.httpStatus <= 599
+			? { httpStatus: extra.httpStatus }
+			: {}),
+		...(typeof extra.retryAfterSeconds === 'number' && extra.retryAfterSeconds > 0
+			? { retryAfterSeconds: extra.retryAfterSeconds }
+			: {}),
 		manifest: null,
 		meta: extra.meta || { title: null, description: null, themeColor: null, appleTouchIcon: null },
 		checks: { ...UNKNOWN_CHECKS },
@@ -1081,6 +1309,7 @@ function buildFallbackRecord(domain, reason, fetchedAt, extra = {}) {
  * @param {{
  *   maxEntries?: number,
  *   hitTtlMs?: number,
+ *   notInstallableTtlMs?: number,
  *   domainCooldownMs?: number,
  *   maxConcurrentFetches?: number,
  *   timeoutMs?: number,
@@ -1093,6 +1322,7 @@ function buildFallbackRecord(domain, reason, fetchedAt, extra = {}) {
 export function createManifestInspector(options = {}) {
 	const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES
 	const hitTtlMs = options.hitTtlMs ?? DEFAULT_HIT_TTL_MS
+	const notInstallableTtlMs = options.notInstallableTtlMs ?? DEFAULT_NOT_INSTALLABLE_TTL_MS
 	const domainCooldownMs = options.domainCooldownMs ?? DEFAULT_DOMAIN_COOLDOWN_MS
 	const maxConcurrentFetches = options.maxConcurrentFetches ?? DEFAULT_MAX_CONCURRENT_FETCHES
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
@@ -1103,8 +1333,20 @@ export function createManifestInspector(options = {}) {
 	const cache = new Map()
 	/** @type {Map<string, Promise<any>>} */
 	const inFlight = new Map()
-	/** @type {Map<string, number>} */
-	const lastFetchAt = new Map()
+	/** @type {Map<string, { at: number, fallback: any }>} */
+	const lastTargetFetchAt = new Map()
+	const maxTrackedTargets = Math.max(maxEntries * 2, 100)
+	// Allow a small burst of distinct paths on the same domain (default 3) while keeping the
+	// sustained per-domain rate capped at 1 upstream fetch per domainCooldownMs.
+	const domainBurstLimiter =
+		domainCooldownMs > 0
+			? createRateLimiter({
+					maxRequests: DEFAULT_DOMAIN_MAX_BURST,
+					windowMs: domainCooldownMs * DEFAULT_DOMAIN_MAX_BURST,
+					maxClients: maxTrackedTargets,
+					now
+				})
+			: null
 
 	/** @param {string} key */
 	function getCached(key) {
@@ -1127,11 +1369,11 @@ export function createManifestInspector(options = {}) {
 		while (cache.size > maxEntries) cache.delete(/** @type {string} */ (cache.keys().next().value))
 	}
 
-	/** @param {string} domain @param {number} deadline @param {string} userAgent */
-	async function fetchHtmlHead(domain, deadline, userAgent) {
+	/** @param {string} domain @param {string} pathname @param {number} deadline @param {string} userAgent */
+	async function fetchHtmlHead(domain, pathname, deadline, userAgent) {
 		/** @type {ReturnType<typeof createHtmlHeadParser> | null} */
 		let headParser = null
-		const htmlRes = await safeFetch(`${protocol}//${domain}/`, {
+		const htmlRes = await safeFetch(`${protocol}//${domain}${pathname}`, {
 			maxBytes: HTML_MAX_BYTES,
 			timeoutMs: Math.max(1, deadline - Date.now()),
 			accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
@@ -1139,6 +1381,7 @@ export function createManifestInspector(options = {}) {
 			lookup: options.lookup,
 			agent: options.agent,
 			onChunk: (chunk, { finalUrl, headers }) => {
+				if (hasBotChallengeHeader(headers)) return false
 				if (!headParser) headParser = createHtmlHeadParser(finalUrl, headers['content-type'])
 				return headParser.write(chunk)
 			}
@@ -1146,6 +1389,16 @@ export function createManifestInspector(options = {}) {
 
 		if (htmlRes.status < 200 || htmlRes.status >= 400) {
 			return { ok: /** @type {const} */ (false), htmlRes, htmlMeta: null, meta: null }
+		}
+
+		if (hasBotChallengeHeader(htmlRes.headers)) {
+			const emptyMeta = { title: null, description: null, themeColor: null, appleTouchIcon: null }
+			return {
+				ok: /** @type {const} */ (true),
+				htmlRes,
+				htmlMeta: { manifestUrl: null, ...emptyMeta, isBotChallenge: true },
+				meta: emptyMeta
+			}
 		}
 
 		if (!headParser) headParser = createHtmlHeadParser(htmlRes.finalUrl, htmlRes.headers['content-type'])
@@ -1159,23 +1412,28 @@ export function createManifestInspector(options = {}) {
 		return { ok: /** @type {const} */ (true), htmlRes, htmlMeta, meta }
 	}
 
-	/** @param {string} domain */
-	async function fetchAndInspect(domain) {
+	/** @param {string} domain @param {string} pathname */
+	async function fetchAndInspect(domain, pathname) {
 		const fetchedAt = new Date(now()).toISOString()
 		const deadline = Date.now() + timeoutMs
 		/** @type {{ pageUrl?: string | null, manifestUrl?: string | null, meta?: { title: string | null, description: string | null, themeColor: string | null, appleTouchIcon: string | null } }} */
 		let fallbackExtra = {}
 		try {
 			let activeUserAgent = MOBILE_USER_AGENT
-			let page = await fetchHtmlHead(domain, deadline, activeUserAgent)
+			let page = await fetchHtmlHead(domain, pathname, deadline, activeUserAgent)
 
 			// Some sites omit <link rel="manifest"> or reject requests on mobile/Chrome UAs without
 			// full browser headers (e.g. youtube.com -> m.youtube.com, instagram.com, whatsapp.com).
 			// Retry once with the plain bot UA when no manifest was found and budget remains.
 			if ((!page.ok || !page.htmlMeta.manifestUrl) && deadline - Date.now() > 500) {
 				try {
-					const fallbackPage = await fetchHtmlHead(domain, deadline, BOT_USER_AGENT)
-					if (fallbackPage.ok && (fallbackPage.htmlMeta.manifestUrl || !page.ok)) {
+					const fallbackPage = await fetchHtmlHead(domain, pathname, deadline, BOT_USER_AGENT)
+					if (
+						fallbackPage.ok &&
+						(fallbackPage.htmlMeta.manifestUrl ||
+							!page.ok ||
+							(page.htmlMeta.isBotChallenge && !fallbackPage.htmlMeta.isBotChallenge))
+					) {
 						page = fallbackPage
 						activeUserAgent = BOT_USER_AGENT
 					}
@@ -1185,12 +1443,16 @@ export function createManifestInspector(options = {}) {
 			}
 
 			if (!page.ok) {
-				return buildFallbackRecord(domain, 'http_error', fetchedAt, { pageUrl: page.htmlRes.finalUrl })
+				return buildFallbackRecord(domain, 'http_error', fetchedAt, {
+					pageUrl: page.htmlRes.finalUrl,
+					httpStatus: page.htmlRes.status
+				})
 			}
 
 			const { htmlRes, htmlMeta, meta } = page
 			if (!htmlMeta.manifestUrl) {
-				return buildFallbackRecord(domain, 'no_manifest', fetchedAt, { pageUrl: htmlRes.finalUrl, meta })
+				const reason = htmlMeta.isBotChallenge ? 'bot_challenge' : 'no_manifest'
+				return buildFallbackRecord(domain, reason, fetchedAt, { pageUrl: htmlRes.finalUrl, meta })
 			}
 
 			fallbackExtra = { pageUrl: htmlRes.finalUrl, manifestUrl: htmlMeta.manifestUrl, meta }
@@ -1219,7 +1481,13 @@ export function createManifestInspector(options = {}) {
 
 			const parsed = parseManifest(manifestRes.body.toString('utf8'), manifestRes.finalUrl, htmlRes.finalUrl, htmlMeta)
 			if (!parsed) {
-				return buildFallbackRecord(domain, 'invalid_manifest', fetchedAt, {
+				const manifestCt = String(manifestRes.headers['content-type'] || '').toLowerCase()
+				const isChallenge =
+					hasBotChallengeHeader(manifestRes.headers) ||
+					(manifestCt.includes('text/html') &&
+						extractHtmlMeta(manifestRes.body, manifestRes.finalUrl, undefined, manifestRes.headers['content-type'])
+							.isBotChallenge)
+				return buildFallbackRecord(domain, isChallenge ? 'bot_challenge' : 'invalid_manifest', fetchedAt, {
 					pageUrl: htmlRes.finalUrl,
 					manifestUrl: manifestRes.finalUrl,
 					meta
@@ -1244,47 +1512,113 @@ export function createManifestInspector(options = {}) {
 		}
 	}
 
-	/** @param {string} rawDomain */
-	async function inspect(rawDomain) {
-		const domain = normalizeDomain(rawDomain)
-		if (!domain) throw new SsrfError('DISALLOWED_HOST', 'Invalid domain')
+	/**
+	 * @param {string} rawTarget
+	 * @param {{ bypassCache?: boolean }} [inspectOptions]
+	 */
+	async function inspect(rawTarget, inspectOptions = {}) {
+		const parsedTarget = normalizeInspectTarget(rawTarget)
+		if (!parsedTarget) throw new SsrfError('DISALLOWED_HOST', 'Invalid domain')
 
-		const cached = getCached(domain)
-		if (cached) return cached
+		const { domain, pathname, target } = parsedTarget
+		const bypassCache = Boolean(inspectOptions.bypassCache)
 
-		const existing = inFlight.get(domain)
+		const cached = getCached(target)
+		if (cached && !bypassCache) return cached
+
+		const existing = inFlight.get(target)
 		if (existing) return existing
 
 		const currentTime = now()
-		const previousAttempt = lastFetchAt.get(domain)
-		if (domainCooldownMs > 0 && previousAttempt !== undefined && currentTime - previousAttempt < domainCooldownMs) {
-			return buildFallbackRecord(domain, 'rate_limited', new Date(currentTime).toISOString())
+		const previousTargetAttempt = lastTargetFetchAt.get(target)
+		if (
+			domainCooldownMs > 0 &&
+			previousTargetAttempt !== undefined &&
+			currentTime - previousTargetAttempt.at < domainCooldownMs
+		) {
+			const waitSeconds = Math.max(1, Math.ceil((domainCooldownMs - (currentTime - previousTargetAttempt.at)) / 1000))
+			const previous = previousTargetAttempt.fallback || cached
+			if (previous) {
+				return {
+					...previous,
+					refreshCooldownSeconds: waitSeconds
+				}
+			}
+			return buildFallbackRecord(domain, 'rate_limited', new Date(currentTime).toISOString(), {
+				retryAfterSeconds: waitSeconds
+			})
 		}
 		if (inFlight.size >= maxConcurrentFetches) {
-			return buildFallbackRecord(domain, 'busy', new Date(currentTime).toISOString())
+			return cached || buildFallbackRecord(domain, 'busy', new Date(currentTime).toISOString())
+		}
+		if (domainBurstLimiter) {
+			const burst = domainBurstLimiter.consume(domain)
+			if (!burst.allowed) {
+				const recentFallback =
+					previousTargetAttempt?.fallback &&
+					currentTime - previousTargetAttempt.at < domainCooldownMs * DEFAULT_DOMAIN_MAX_BURST
+						? previousTargetAttempt.fallback
+						: null
+				const previous = recentFallback || cached
+				if (previous) {
+					return {
+						...previous,
+						refreshCooldownSeconds: burst.retryAfterSeconds
+					}
+				}
+				return buildFallbackRecord(domain, 'rate_limited', new Date(currentTime).toISOString(), {
+					retryAfterSeconds: burst.retryAfterSeconds
+				})
+			}
 		}
 
-		lastFetchAt.delete(domain)
-		lastFetchAt.set(domain, currentTime)
-		const maxTracked = Math.max(maxEntries * 2, 100)
-		while (lastFetchAt.size > maxTracked) lastFetchAt.delete(/** @type {string} */ (lastFetchAt.keys().next().value))
+		const attempt = { at: currentTime, fallback: /** @type {any} */ (null) }
+		lastTargetFetchAt.delete(target)
+		lastTargetFetchAt.set(target, attempt)
+		while (lastTargetFetchAt.size > maxTrackedTargets) {
+			lastTargetFetchAt.delete(/** @type {string} */ (lastTargetFetchAt.keys().next().value))
+		}
 
-		const promise = fetchAndInspect(domain)
+		const promise = fetchAndInspect(domain, pathname)
 			.then((record) => {
-				if (record.status === 'ok') setCached(domain, record, hitTtlMs)
-				else if (CACHEABLE_FALLBACK_REASONS.has(record.reason)) setCached(domain, record, MISS_TTL_MS)
+				if (record.status === 'ok') {
+					setCached(target, record, record.checks.installable ? hitTtlMs : notInstallableTtlMs)
+				} else if (NOT_INSTALLABLE_FALLBACK_REASONS.has(record.reason)) {
+					setCached(target, record, notInstallableTtlMs)
+				} else if (CACHEABLE_FALLBACK_REASONS.has(record.reason)) {
+					setCached(target, record, MISS_TTL_MS)
+				} else {
+					cache.delete(target)
+					if (domainCooldownMs > 0) {
+						attempt.at = now()
+						attempt.fallback = record
+					}
+				}
 				return record
 			})
-			.finally(() => inFlight.delete(domain))
+			.finally(() => inFlight.delete(target))
 
-		inFlight.set(domain, promise)
+		inFlight.set(target, promise)
 		return promise
 	}
 
-	/** @param {string} rawDomain */
-	function lookupCached(rawDomain) {
-		const domain = normalizeDomain(rawDomain)
-		return domain ? getCached(domain) : null
+	/** @param {string} rawTarget */
+	function lookupCached(rawTarget) {
+		const parsedTarget = normalizeInspectTarget(rawTarget)
+		if (!parsedTarget) return null
+		const cached = getCached(parsedTarget.target)
+		if (cached) return cached
+		if (domainCooldownMs > 0) {
+			const attempt = lastTargetFetchAt.get(parsedTarget.target)
+			const currentTime = now()
+			if (attempt?.fallback && currentTime - attempt.at < domainCooldownMs) {
+				return {
+					...attempt.fallback,
+					refreshCooldownSeconds: Math.max(1, Math.ceil((domainCooldownMs - (currentTime - attempt.at)) / 1000))
+				}
+			}
+		}
+		return null
 	}
 
 	return { inspect, getCached: lookupCached, getCacheSize: () => cache.size }
@@ -1292,12 +1626,15 @@ export function createManifestInspector(options = {}) {
 
 const defaultInspector = createManifestInspector()
 
-/** @param {string} rawDomain */
-export function inspectDomain(rawDomain) {
-	return defaultInspector.inspect(rawDomain)
+/**
+ * @param {string} rawTarget
+ * @param {{ bypassCache?: boolean }} [inspectOptions]
+ */
+export function inspectDomain(rawTarget, inspectOptions) {
+	return defaultInspector.inspect(rawTarget, inspectOptions)
 }
 
-/** @param {string} rawDomain */
-export function getCachedInspection(rawDomain) {
-	return defaultInspector.getCached(rawDomain)
+/** @param {string} rawTarget */
+export function getCachedInspection(rawTarget) {
+	return defaultInspector.getCached(rawTarget)
 }

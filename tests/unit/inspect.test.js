@@ -73,6 +73,67 @@ describe('/api/inspect GET handler', () => {
 		assert.equal((await fbRes.json()).reason, 'timeout')
 	})
 
+	test('returns installable: null (never false) on no_manifest, script-inserted manifest, and 200 bot challenge pages', async () => {
+		const server = http.createServer((req, res) => {
+			const host = String(req.headers.host || '').split(':')[0]
+			res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+			if (host === 'challenge200.example') {
+				return res.end(
+					'<!doctype html><html><head><title>Reddit</title></head><body><form hidden method="GET" action="/"><input type="hidden" name="solution" /><input type="hidden" name="js_challenge" value="1"/></form></body></html>'
+				)
+			}
+			if (host === 'script-manifest.example') {
+				return res.end(
+					'<!doctype html><html><head><title>SPA</title><script>document.head.appendChild(Object.assign(document.createElement("link"),{rel:"manifest",href:"/manifest.json"}))</script></head><body></body></html>'
+				)
+			}
+			res.end('<!doctype html><html><head><title>Plain</title></head><body>Hi</body></html>')
+		})
+		await new Promise((resolve) => server.listen(HOSTILE_PORT, '127.0.0.1', () => resolve(undefined)))
+
+		class LocalAgent extends http.Agent {
+			constructor() {
+				super({ keepAlive: false })
+			}
+			/** @param {any} _opts @param {(err: Error | null, socket?: any) => void} [cb] */
+			createConnection(_opts, cb) {
+				cb?.(null, net.connect({ host: '127.0.0.1', port: HOSTILE_PORT }))
+				return undefined
+			}
+		}
+
+		const inspector = createManifestInspector({
+			protocol: 'http:',
+			lookup: async () => [{ address: PUBLIC_IP, family: 4 }],
+			agent: new LocalAgent(),
+			maxEntries: 0,
+			domainCooldownMs: 0
+		})
+		const handler = _createInspectGetHandler({
+			inspect: (domain) => inspector.inspect(domain),
+			getCached: (domain) => inspector.getCached(domain),
+			rateLimiter: _createRateLimiter({ maxRequests: 10, windowMs: 60000 })
+		})
+
+		try {
+			for (const [host, expectedReason] of [
+				['plain-nomanifest.example', 'no_manifest'],
+				['script-manifest.example', 'no_manifest'],
+				['challenge200.example', 'bot_challenge']
+			]) {
+				const res = await handler(makeEvent(`?domain=${host}`, { ip: '198.51.100.77' }))
+				assert.equal(res.status, 200)
+				const body = await res.json()
+				assert.equal(body.status, 'fallback')
+				assert.equal(body.reason, expectedReason)
+				assert.equal(body.checks.installable, null)
+				assert.notEqual(body.checks.installable, false)
+			}
+		} finally {
+			await new Promise((resolve) => server.close(() => resolve(undefined)))
+		}
+	})
+
 	test('serves cache hits before the rate limiter without consuming tokens', async () => {
 		/** @type {Map<string, any>} */
 		const cache = new Map()
