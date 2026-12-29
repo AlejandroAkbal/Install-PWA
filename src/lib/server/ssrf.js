@@ -148,7 +148,7 @@ async function resolveAndPin(hostname, lookup, remainingMs) {
 			timer = setTimeout(() => reject(new SsrfError('TIMEOUT', 'DNS lookup timed out')), remainingMs)
 		})
 		if (pendingLookups >= MAX_PENDING_LOOKUPS) {
-			throw new SsrfError('DNS_LOOKUP_FAILED', 'Too many pending DNS lookups')
+			throw new SsrfError('TOO_MANY_PENDING_LOOKUPS', 'Too many pending DNS lookups')
 		}
 		pendingLookups++
 		const pending = Promise.resolve()

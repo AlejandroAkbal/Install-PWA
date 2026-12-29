@@ -502,13 +502,13 @@ describe('safeFetch against real local servers', () => {
 			new Promise((resolve) => {
 				releases.push(() => resolve([{ address: PUBLIC_IP, family: 4 }]))
 			})
-		// Wait for the prior slowLookup or stay within the remaining slots by filling until DNS_LOOKUP_FAILED.
+		// Wait for the prior slowLookup or stay within the remaining slots by filling until TOO_MANY_PENDING_LOOKUPS.
 		let overflowed = false
 		for (let i = 0; i < 20; i++) {
 			try {
 				await safeFetch('http://public.example/ok', { lookup: stalledLookup, agent, timeoutMs: 15 })
 			} catch (err) {
-				if (err instanceof SsrfError && err.code === 'DNS_LOOKUP_FAILED') {
+				if (err instanceof SsrfError && err.code === 'TOO_MANY_PENDING_LOOKUPS') {
 					overflowed = true
 					break
 				}
