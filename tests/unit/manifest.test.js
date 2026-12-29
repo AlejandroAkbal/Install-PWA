@@ -351,19 +351,20 @@ describe('extractHtmlMeta & parseManifest', () => {
 		// Display & display_override rules.
 		assert.equal(evalManifest({ ...VALID_MANIFEST, display: undefined }).checks.installable, false)
 		assert.equal(evalManifest({ ...VALID_MANIFEST, display: 'window-controls-overlay' }).checks.installable, false)
-		assert.equal(
-			evalManifest({ ...VALID_MANIFEST, display_override: ['browser', 'standalone'] }).checks.installable,
-			false
-		)
+		const overrideToBrowser = evalManifest({ ...VALID_MANIFEST, display_override: ['browser', 'standalone'] })
+		assert.equal(overrideToBrowser.checks.installable, false)
+		assert.equal(overrideToBrowser.manifest.effectiveDisplay, 'browser')
 		assert.equal(
 			evalManifest({ ...VALID_MANIFEST, display_override: ['future', 'browser', 'standalone'] }).checks.installable,
 			false
 		)
-		assert.equal(
-			evalManifest({ ...VALID_MANIFEST, display: 'browser', display_override: ['window-controls-overlay', 'browser'] })
-				.checks.installable,
-			true
-		)
+		const overrideToWco = evalManifest({
+			...VALID_MANIFEST,
+			display: 'browser',
+			display_override: ['window-controls-overlay', 'browser']
+		})
+		assert.equal(overrideToWco.checks.installable, true)
+		assert.equal(overrideToWco.manifest.effectiveDisplay, 'window-controls-overlay')
 		assert.equal(
 			evalManifest({ ...VALID_MANIFEST, display: 'browser', display_override: ['tabbed'] }).checks.installable,
 			true
@@ -1023,6 +1024,19 @@ describe('createManifestInspector against real local servers', () => {
 				)
 			}
 
+			if (host === 'stall-single-chunk-body.example') {
+				res.socket?.setNoDelay(true)
+				res.writeHead(200, { 'content-type': 'text/html' })
+				// One chunk enters body scanning and exceeds the 16,384-char budget, then stalls without closing.
+				res.write(`<html><head></head><body>${' '.repeat(20000)}`)
+				const t = setTimeout(() => {
+					if (!res.destroyed) res.end('</body></html>')
+				}, 1500)
+				t.unref()
+				res.on('close', () => clearTimeout(t))
+				return
+			}
+
 			if (
 				host === 'short-open-head.example' ||
 				host === 'short-open-body.example' ||
@@ -1366,6 +1380,13 @@ describe('createManifestInspector against real local servers', () => {
 		assert.equal(decoyMeta.status, 'ok')
 		assert.equal(decoyMeta.manifest.name, 'App for short-open-meta-decoy.example')
 		assert.equal(decoyMeta.meta.title, '価格')
+	})
+
+	test('enforces the body challenge scan budget within the transition chunk before stalling', async () => {
+		const inspector = makeInspector({ timeoutMs: 400, domainCooldownMs: 0 })
+		const res = await inspector.inspect('stall-single-chunk-body.example')
+		assert.equal(res.status, 'fallback')
+		assert.equal(res.reason, 'no_manifest')
 	})
 
 	test('preserves parsed page data when manifest fetch throws (timeout, DNS error, oversized manifest)', async () => {

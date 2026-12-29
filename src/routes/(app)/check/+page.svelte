@@ -185,7 +185,7 @@
 		pendingAnnouncement = false
 
 		if (data.state === 'result' && data.report) {
-			liveAnnouncement = `Check complete for ${data.report.target}: ${verdictBadgeLabel}. ${data.report.headline}.`
+			liveAnnouncement = `Check complete for ${data.report.targetLabel || data.report.target}: ${verdictBadgeLabel}. ${data.report.headline}.`
 		} else if (data.state === 'rate_limited') {
 			liveAnnouncement = `Rate limit reached. Wait ${data.retryAfterSeconds} seconds and try again.`
 		} else {
@@ -440,7 +440,7 @@
 					>
 						{verdictBadgeLabel}
 					</span>
-					<span class="font-mono text-sm font-medium text-gray-900 [overflow-wrap:anywhere]">{report.target}</span>
+					<span class="font-mono text-sm font-medium text-gray-900 [overflow-wrap:anywhere]">{report.targetLabel || report.target}</span>
 				</div>
 
 				<h2
@@ -498,7 +498,7 @@
 							</div>
 						{/each}
 					</div>
-				{:else if report.preferRelatedApplications}
+				{:else if report.preferRelatedApplications && !report.prefersRelatedAndroidApp && !report.prefersRelatedDesktopApp}
 					<div class="mt-3 rounded-xl border border-sky-300 bg-sky-50 px-4 py-3 text-sm text-sky-950">
 						<strong>Note:</strong> This manifest sets <code>prefer_related_applications: true</code>, but lists no
 						Google Play or Chrome Web Store app in <code>related_applications</code>, so Chrome still allows the web app

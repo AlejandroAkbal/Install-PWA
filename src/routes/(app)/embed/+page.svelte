@@ -61,6 +61,17 @@
 	let liveAnnouncement = ''
 	/** @type {Record<string, ReturnType<typeof setTimeout> | undefined>} */
 	const resetTimers = {}
+	let snippetGeneration = 0
+
+	function resetCopyFeedback() {
+		snippetGeneration += 1
+		for (const key of Object.keys(resetTimers)) {
+			clearTimeout(resetTimers[key])
+			resetTimers[key] = undefined
+		}
+		copyState = { iframe: 'idle', badgeHtml: 'idle', badgeMarkdown: 'idle', qrSvg: 'idle' }
+		liveAnnouncement = ''
+	}
 
 	onDestroy(() => {
 		for (const timer of Object.values(resetTimers)) clearTimeout(timer)
@@ -76,6 +87,7 @@
 		errorMessage = data.errorMessage
 		isSample = data.isSample
 		snippets = data.snippets
+		resetCopyFeedback()
 	}
 
 	const structuredData = buildToolStructuredData({
@@ -96,6 +108,7 @@
 			isSample = true
 			inputValue = ''
 			snippets = buildEmbedSnippets(DEFAULT_PREVIEW_DOMAIN, nextPresetId)
+			resetCopyFeedback()
 			return
 		}
 
@@ -105,6 +118,7 @@
 				'Enter a valid public website domain, such as youtube.com or https://youtube.com. Invalid, local, or private addresses cannot be embedded.'
 			isSample = false
 			snippets = null
+			resetCopyFeedback()
 			await revealFormError(
 				() => errorEl,
 				() => domainInputEl
@@ -116,18 +130,25 @@
 		isSample = false
 		inputValue = normalized
 		snippets = buildEmbedSnippets(normalized, nextPresetId)
+		resetCopyFeedback()
 	}
 
 	/** @param {string} nextPresetId */
 	function selectPreset(nextPresetId) {
 		activatePreview()
 		presetId = nextPresetId
-		if (snippets) snippets = buildEmbedSnippets(snippets.domain, nextPresetId)
-		else if (!inputValue.trim()) snippets = buildEmbedSnippets(DEFAULT_PREVIEW_DOMAIN, nextPresetId)
+		if (snippets) {
+			snippets = buildEmbedSnippets(snippets.domain, nextPresetId)
+			resetCopyFeedback()
+		} else if (!inputValue.trim()) {
+			snippets = buildEmbedSnippets(DEFAULT_PREVIEW_DOMAIN, nextPresetId)
+			resetCopyFeedback()
+		}
 	}
 
 	/** @param {'iframe' | 'badgeHtml' | 'badgeMarkdown' | 'qrSvg'} key @param {string} label @param {string} text */
 	async function copySnippet(key, label, text) {
+		const generation = snippetGeneration
 		let copied = false
 		if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
 			try {
@@ -138,8 +159,11 @@
 			}
 		}
 
+		if (generation !== snippetGeneration) return
+
 		if (!copied && textareaRefs[key]) {
 			const ta = textareaRefs[key]
+			if (ta.value !== text) return
 			ta.focus()
 			ta.select()
 			ta.setSelectionRange(0, text.length)
@@ -150,11 +174,16 @@
 			}
 		}
 
+		if (generation !== snippetGeneration) return
+
 		clearTimeout(resetTimers[key])
 		if (copied) {
 			copyState = { ...copyState, [key]: 'copied' }
 			liveAnnouncement = `${label} copied to clipboard.`
-			resetTimers[key] = setTimeout(() => (copyState = { ...copyState, [key]: 'idle' }), 3000)
+			resetTimers[key] = setTimeout(() => {
+				if (generation !== snippetGeneration) return
+				copyState = { ...copyState, [key]: 'idle' }
+			}, 3000)
 		} else {
 			copyState = { ...copyState, [key]: 'blocked' }
 			liveAnnouncement = `Clipboard access is blocked. ${label} is selected — press Ctrl+C or Cmd+C to copy.`

@@ -530,6 +530,8 @@ function createHtmlHeadParser(pageUrl, contentType) {
 	let headTagCount = 0
 	let tagsAfterManifest = 0
 	let inBodyChallengeScan = false
+	let totalDecodedChars = 0
+	let bodyScanStart = -1
 	let bodyScanChars = 0
 	let bodyScanTags = 0
 	let inBodyForm = false
@@ -555,7 +557,8 @@ function createHtmlHeadParser(pageUrl, contentType) {
 		tokenizer.pause()
 	}
 
-	function endHeadOrScanBody() {
+	/** @param {number} absIndex */
+	function endHeadOrScanBody(absIndex) {
 		resetTag()
 		textContainer = null
 		if (manifestHref) {
@@ -563,6 +566,7 @@ function createHtmlHeadParser(pageUrl, contentType) {
 			return
 		}
 		inBodyChallengeScan = true
+		bodyScanStart = absIndex
 	}
 
 	/** @param {number} absIndex */
@@ -662,6 +666,11 @@ function createHtmlHeadParser(pageUrl, contentType) {
 			onopentagname(start, end) {
 				if (done) return discardBefore(end)
 				if (inBodyChallengeScan) {
+					if (bodyScanStart >= 0 && start - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) {
+						discardBefore(end)
+						stopParsing()
+						return
+					}
 					bodyScanTags += 1
 					if (bodyScanTags > MAX_BODY_CHALLENGE_TAGS) {
 						discardBefore(end)
@@ -707,7 +716,7 @@ function createHtmlHeadParser(pageUrl, contentType) {
 					return
 				}
 				if (!HEAD_ALLOWED_TAGS.has(name)) {
-					endHeadOrScanBody()
+					endHeadOrScanBody(start)
 					if (inBodyChallengeScan && name === 'form') inBodyForm = true
 					return
 				}
@@ -754,7 +763,12 @@ function createHtmlHeadParser(pageUrl, contentType) {
 			onopentagend: finishOpenTag,
 			onselfclosingtag: finishOpenTag,
 			ontext(start, end) {
-				if (done || inBodyChallengeScan || templateDepth > 0 || inNoscript) return discardBefore(end)
+				if (done || templateDepth > 0 || inNoscript) return discardBefore(end)
+				if (inBodyChallengeScan) {
+					discardBefore(end)
+					if (bodyScanStart >= 0 && end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) stopParsing()
+					return
+				}
 				if (textContainer === 'title') {
 					if (hasTitle || titleText.length >= MAX_TITLE_BUFFER) return discardBefore(end)
 					const normalized = getSlice(start, end).replace(/[ \t\r\n\f]+/g, ' ')
@@ -765,7 +779,7 @@ function createHtmlHeadParser(pageUrl, contentType) {
 				if (textContainer !== null) return discardBefore(end)
 				const text = getSlice(start, end)
 				discardBefore(end)
-				if (/[^\t\n\f\r ]/.test(text)) endHeadOrScanBody()
+				if (/[^\t\n\f\r ]/.test(text)) endHeadOrScanBody(start)
 			},
 			ontextentity(cp, end) {
 				discardBefore(end)
@@ -780,7 +794,7 @@ function createHtmlHeadParser(pageUrl, contentType) {
 					}
 					return
 				}
-				if (textContainer === null && !isAsciiWs) endHeadOrScanBody()
+				if (textContainer === null && !isAsciiWs) endHeadOrScanBody(end)
 			},
 			onclosetag(start, end) {
 				if (done) return discardBefore(end)
@@ -802,7 +816,7 @@ function createHtmlHeadParser(pageUrl, contentType) {
 					if (name === 'title') hasTitle = true
 					textContainer = null
 				} else if (name === 'head') {
-					endHeadOrScanBody()
+					endHeadOrScanBody(end)
 				}
 			},
 			oncomment: drop,
@@ -869,12 +883,18 @@ function createHtmlHeadParser(pageUrl, contentType) {
 					}
 					const piece = str.length > remaining ? str.slice(0, remaining) : str
 					bodyScanChars += piece.length
+					totalDecodedChars += piece.length
 					chunks.push(piece)
 					tokenizer.write(piece)
 					if (bodyScanChars >= MAX_BODY_CHALLENGE_CHARS) stopParsing()
 				} else {
+					totalDecodedChars += str.length
 					chunks.push(str)
 					tokenizer.write(str)
+					if (!done && inBodyChallengeScan && bodyScanStart >= 0) {
+						bodyScanChars = Math.max(bodyScanChars, totalDecodedChars - bodyScanStart)
+						if (bodyScanChars >= MAX_BODY_CHALLENGE_CHARS) stopParsing()
+					}
 				}
 			}
 			return !done
@@ -1187,6 +1207,7 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			startUrl,
 			scope,
 			display,
+			effectiveDisplay,
 			displayOverride,
 			preferRelatedApplications,
 			relatedApplications,
@@ -1545,9 +1566,12 @@ export function createManifestInspector(options = {}) {
 					setCached(target, record, notInstallableTtlMs)
 				} else if (CACHEABLE_FALLBACK_REASONS.has(record.reason)) {
 					setCached(target, record, MISS_TTL_MS)
-				} else if (domainCooldownMs > 0) {
-					attempt.at = now()
-					attempt.fallback = record
+				} else {
+					cache.delete(target)
+					if (domainCooldownMs > 0) {
+						attempt.at = now()
+						attempt.fallback = record
+					}
 				}
 				return record
 			})
