@@ -705,12 +705,26 @@ describe('re-check TTL/refresh and path inspection with SSRF redirect protection
 				assert.equal(report.refreshCooldownSeconds, 4)
 			}
 
+			// Saved verdict during cooldown stays HTTP 200 on /check with a cooldown note (no Retry-After).
+			const checkLoad = _createCheckLoad({
+				inspect: (target, options) => inspector.inspect(target, options),
+				getCached: (target) => inspector.getCached(target),
+				rateLimiter: createRateLimiter({ maxRequests: 20, windowMs: 60000, now: () => fakeNow })
+			})
+			const cooldownReq = makeCheckEvent('?url=slow-timeout.example&refresh=1', { ip: '203.0.113.42' })
+			const cooldownPage = await checkLoad(cooldownReq.event)
+			assert.equal(cooldownPage?.state, 'result')
+			assert.equal(cooldownReq.locals.responseStatus, undefined)
+			assert.equal(cooldownReq.headers['retry-after'], undefined)
+			assert.equal(cooldownPage?.report?.refreshCooldownSeconds, 4)
+
 			// Other sites remain unaffected by slow-timeout.example's cooldown.
 			const other = await inspector.inspect('other-site.example')
 			assert.equal(other.status, 'ok')
 			assert.equal(hits['other-site.example/'], 1)
 
-			// Domain burst limit on distinct paths of the same domain still bounds upstream requests.
+			// Domain burst limit on distinct paths of the same domain still bounds upstream requests
+			// and propagates as HTTP 429 with Retry-After through /check.
 			assert.equal((await inspector.inspect('slow-timeout.example/a')).status, 'ok')
 			assert.equal((await inspector.inspect('slow-timeout.example/b')).status, 'ok')
 			assert.equal((await inspector.inspect('slow-timeout.example/c')).status, 'ok')
@@ -718,6 +732,15 @@ describe('re-check TTL/refresh and path inspection with SSRF redirect protection
 			assert.equal(burstLimited.status, 'fallback')
 			assert.equal(burstLimited.reason, 'rate_limited')
 			assert.equal(hits['slow-timeout.example/d'] || 0, 0)
+
+			const burstReq = makeCheckEvent('?url=slow-timeout.example/e', { ip: '203.0.113.42' })
+			const burstPage = await checkLoad(burstReq.event)
+			assert.equal(burstPage?.state, 'rate_limited')
+			assert.equal(burstReq.locals.responseStatus, 429)
+			assert.ok(Number(burstReq.headers['retry-after']) >= 1)
+			assert.equal(burstReq.headers['cache-control'], 'no-store')
+			assert.equal(burstPage?.retryAfterSeconds, Number(burstReq.headers['retry-after']))
+			assert.equal(hits['slow-timeout.example/e'] || 0, 0)
 
 			// Once 5s pass after the timeout finished, Check again fetches fresh upstream result.
 			recoverTimeout = true
@@ -889,7 +912,12 @@ describe('buildCheckReport wording & untrusted text sanitization', () => {
 		const overrideToBrowser = buildCheckReport(
 			{
 				...base,
-				manifest: { ...base.manifest, display: 'standalone', effectiveDisplay: 'browser', displayOverride: ['browser'] },
+				manifest: {
+					...base.manifest,
+					display: 'standalone',
+					effectiveDisplay: 'browser',
+					displayOverride: ['browser']
+				},
 				checks: { ...base.checks, hasInstallableDisplay: false, installable: false }
 			},
 			{ target: 'example.com' }
