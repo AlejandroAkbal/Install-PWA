@@ -265,6 +265,13 @@ describe('extractHtmlMeta & parseManifest', () => {
 		assert.equal(emptyStart.manifest.startUrl, 'https://sample.example/sub/manifest.json')
 		assert.equal(emptyStart.manifest.scope, 'https://sample.example/sub/')
 
+		const queryScope = evalManifest(
+			{ ...VALID_MANIFEST, start_url: '/app/start', scope: '/app/?x=1#section' },
+			'https://sample.example/manifest.json',
+			'https://sample.example/app/'
+		)
+		assert.equal(queryScope.manifest.scope, 'https://sample.example/app/')
+
 		const whitespaceStart = evalManifest(
 			{ ...VALID_MANIFEST, start_url: '   ' },
 			'https://sample.example/sub/manifest.json',
