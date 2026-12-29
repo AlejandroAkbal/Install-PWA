@@ -24,7 +24,7 @@ for teaching end users how to install a Progressive Web App.
 
 <a href="https://uptimerobot.com/sponsorship/" target="_blank">
     <img src="./.github/uptimerobot-logo-dark.svg" alt="UptimeRobot sponsorship" height="32">
-</a> 
+</a>
 
 Powered by [UptimeRobot](https://uptimerobot.com/) via their sponsorship program.
 
@@ -50,5 +50,12 @@ pnpm build
 ```
 
 You can preview the production build with `pnpm preview`.
+
+### Reverse proxy configuration
+
+This app uses [`@sveltejs/adapter-node`](https://svelte.dev/docs/kit/adapter-node). Per-client rate limiting on `/api/inspect` uses `event.getClientAddress()`:
+
+- **With `ADDRESS_HEADER` set** (for example `ADDRESS_HEADER=cf-connecting-ip`, or `ADDRESS_HEADER=x-forwarded-for` together with `XFF_DEPTH`): `getClientAddress()` reads the client IP from that header so each visitor receives an independent rate-limit bucket. Only configure `ADDRESS_HEADER` when your reverse proxy or CDN overwrites the header and direct origin access is blocked, because untrusted clients can otherwise spoof it.
+- **Without `ADDRESS_HEADER` set** (default): `getClientAddress()` uses the direct socket peer address. Behind a reverse proxy or CDN, all proxied requests appear to come from the proxy IP and share a single rate-limit bucket.
 
 > To deploy your app, you may need to install an [adapter](https://kit.svelte.dev/docs/adapters) for your target environment.
