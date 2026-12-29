@@ -749,8 +749,12 @@ test('error pages render styled site layout, real messages, links back, no-store
 			expect(res?.status()).toBe(400)
 			await expect(embedPage.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex')
 			await expect(embedPage.locator('h1')).toHaveText('Invalid website domain')
-			await expect(embedPage.locator('main a[href="/"]')).toBeVisible()
-			await expect(embedPage.locator('main a[href="/guides"]')).toBeVisible()
+			for (const href of ['/', '/guides']) {
+				const link = embedPage.locator(`main a[href="${href}"]`)
+				await expect(link).toBeVisible()
+				await expect(link).toHaveAttribute('target', '_blank')
+				await expect(link).toHaveAttribute('rel', 'noopener')
+			}
 			const fit = await embedPage.evaluate(() => ({
 				overflowX: document.documentElement.scrollWidth > window.innerWidth,
 				overflowY: document.documentElement.scrollHeight > window.innerHeight

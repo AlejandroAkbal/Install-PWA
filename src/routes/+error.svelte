@@ -53,12 +53,14 @@
 				<a
 					class={`inline-flex items-center justify-center rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-gray-800 ${FOCUS_RING}`}
 					href="/"
-					target="_top">Homepage</a
+					rel="noopener"
+					target="_blank">Homepage</a
 				>
 				<a
 					class={`inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-900 hover:bg-gray-50 ${FOCUS_RING}`}
 					href="/guides"
-					target="_top">Device guides</a
+					rel="noopener"
+					target="_blank">Device guides</a
 				>
 			</div>
 		</section>
