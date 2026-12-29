@@ -12,6 +12,8 @@ const MAX_CONNECT_ATTEMPTS = 4
 const MAX_CONNECT_TIMEOUT_MS = 2000
 const DEFAULT_MAX_BYTES = 256 * 1024
 const ZLIB_CHUNK_SIZE = 16 * 1024
+const MAX_PENDING_LOOKUPS = 16
+let pendingLookups = 0
 
 export const MOBILE_USER_AGENT =
 	'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 (compatible; InstallPWA-Inspect/1.0; +https://www.installpwa.com/)'
@@ -145,9 +147,17 @@ async function resolveAndPin(hostname, lookup, remainingMs) {
 		const timeout = new Promise((_, reject) => {
 			timer = setTimeout(() => reject(new SsrfError('TIMEOUT', 'DNS lookup timed out')), remainingMs)
 		})
-		records = /** @type {LookupRecord[]} */ (
-			await Promise.race([Promise.resolve(lookup(hostname, { all: true, verbatim: true })), timeout])
-		)
+		if (pendingLookups >= MAX_PENDING_LOOKUPS) {
+			throw new SsrfError('DNS_LOOKUP_FAILED', 'Too many pending DNS lookups')
+		}
+		pendingLookups++
+		const pending = Promise.resolve()
+			.then(() => lookup(hostname, { all: true, verbatim: true }))
+			.finally(() => {
+				pendingLookups--
+			})
+		pending.catch(() => {})
+		records = /** @type {LookupRecord[]} */ (await Promise.race([pending, timeout]))
 	} catch (err) {
 		if (err instanceof SsrfError) throw err
 		throw new SsrfError('DNS_LOOKUP_FAILED', `DNS lookup failed for ${hostname}`)

@@ -976,22 +976,12 @@ function isValidScreenshotDimension(width, height) {
 	)
 }
 
-/** @param {Array<{ src: string, maxEdge: number, any: boolean, purpose: string[] }>} icons */
-function pickBestHttpsIcon(icons) {
-	/** @type {string | null} */
-	let bestSrc = null
-	let bestScore = -1
-	for (const icon of icons) {
-		if (!icon.src.startsWith('https://')) continue
-		if (!icon.purpose.includes('any') && !icon.purpose.includes('maskable')) continue
-		if (!icon.any && icon.maxEdge < 128) continue
-		const score = (icon.any ? 1024 : Math.min(icon.maxEdge, 1024)) + (icon.purpose.includes('any') ? 100 : 0)
-		if (score > bestScore) {
-			bestScore = score
-			bestSrc = icon.src
-		}
-	}
-	return bestSrc
+/** @param {{ src: string, maxEdge: number, any: boolean, purpose: string[] }} icon */
+function scoreHttpsIcon(icon) {
+	if (!icon.src.startsWith('https://')) return -1
+	if (!icon.purpose.includes('any') && !icon.purpose.includes('maskable')) return -1
+	if (!icon.any && icon.maxEdge < 128) return -1
+	return (icon.any ? 1024 : Math.min(icon.maxEdge, 1024)) + (icon.purpose.includes('any') ? 100 : 0)
 }
 
 /**
@@ -1034,12 +1024,11 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 	const startUrl = hasValidStartUrl && resolvedStart ? resolvedStart : pageUrl
 
 	const resolvedScope = resolveHttpUrl(readFull('scope') || undefined, manifestUrl)
+	const normalizedScope = resolvedScope ? resolvedScope.replace(/[?#].*$/, '') : null
 	const defaultScope = startUrl.replace(/[?#].*$/, '').replace(/[^/]*$/, '') || `${pageOrigin}/`
 	const scope =
-		resolvedScope &&
-		new URL(resolvedScope).origin === pageOrigin &&
-		startUrl.startsWith(resolvedScope.replace(/[?#].*$/, ''))
-			? resolvedScope
+		normalizedScope && new URL(normalizedScope).origin === pageOrigin && startUrl.startsWith(normalizedScope)
+			? normalizedScope
 			: defaultScope
 
 	const candidateId = resolveHttpUrl(readFull('id') || undefined, `${pageOrigin}/`)
@@ -1091,8 +1080,9 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 
 	/** @type {Array<{ src: string, sizes: string | null, type: string | null, purpose: string[] }>} */
 	const icons = []
-	/** @type {Array<{ src: string, maxEdge: number, any: boolean, purpose: string[] }>} */
-	const allParsedIcons = []
+	/** @type {string | null} */
+	let bestIcon = null
+	let bestIconScore = -1
 	let hasInstallableIcon = false
 	let hasMaskableIcon = false
 	let hasIcon192 = false
@@ -1128,7 +1118,11 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			if (purpose.includes('maskable')) hasMaskableIcon = true
 			if (isInstallableIcon(evaluated, 192)) hasIcon192 = true
 			if (isInstallableIcon(evaluated, 512)) hasIcon512 = true
-			allParsedIcons.push(evaluated)
+			const iconScore = scoreHttpsIcon(evaluated)
+			if (iconScore > bestIconScore) {
+				bestIconScore = iconScore
+				bestIcon = evaluated.src
+			}
 
 			if (icons.length < MAX_ICONS) {
 				icons.push({
@@ -1197,7 +1191,7 @@ export function parseManifest(rawText, manifestUrl, pageUrl, htmlMeta) {
 			relatedApplications,
 			themeColor,
 			backgroundColor,
-			bestIcon: pickBestHttpsIcon(allParsedIcons),
+			bestIcon,
 			icons,
 			screenshots
 		},

@@ -494,5 +494,31 @@ describe('safeFetch against real local servers', () => {
 			() => safeFetch('http://public.example/ok', { lookup: slowLookup, agent, timeoutMs: 100 }),
 			(err) => err instanceof SsrfError && err.code === 'TIMEOUT'
 		)
+
+		// Bounded pending DNS lookups: stalled lookups hold slots until settled, then release.
+		/** @type {Array<() => void>} */
+		const releases = []
+		const stalledLookup = () =>
+			new Promise((resolve) => {
+				releases.push(() => resolve([{ address: PUBLIC_IP, family: 4 }]))
+			})
+		// Wait for the prior slowLookup or stay within the remaining slots by filling until DNS_LOOKUP_FAILED.
+		let overflowed = false
+		for (let i = 0; i < 20; i++) {
+			try {
+				await safeFetch('http://public.example/ok', { lookup: stalledLookup, agent, timeoutMs: 15 })
+			} catch (err) {
+				if (err instanceof SsrfError && err.code === 'DNS_LOOKUP_FAILED') {
+					overflowed = true
+					break
+				}
+				assert.equal(err instanceof SsrfError && err.code === 'TIMEOUT', true)
+			}
+		}
+		assert.equal(overflowed, true)
+		for (const release of releases) release()
+		await new Promise((resolve) => setTimeout(resolve, 10))
+		const recovered = await safeFetch('http://public.example/ok', { lookup, agent })
+		assert.equal(recovered.status, 200)
 	})
 })
