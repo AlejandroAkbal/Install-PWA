@@ -172,7 +172,8 @@ export function buildCheckReport(record, context = {}) {
 
 	const base = {
 		domain,
-		target: sanitizeText(context.target, 320) || domain,
+		target: sanitizeText(context.target, 1024) || domain,
+		targetLabel: sanitizeText(context.target, 320) || domain,
 		hasPath: Boolean(context.hasPath),
 		droppedQuery: Boolean(context.droppedQuery),
 		pageUrl,
@@ -327,7 +328,7 @@ export function buildCheckReport(record, context = {}) {
 	const rec = record.recommendations || {}
 	const displayName =
 		sanitizeText(manifest.displayName || manifest.shortName || manifest.name || metaTitle, 80) || domain
-	const displayMode = sanitizeText(manifest.display, 40)
+	const displayMode = sanitizeText(manifest.effectiveDisplay || manifest.display, 40)
 	const manifestId = sanitizeText(manifest.id, 140)
 	const iconCount = Array.isArray(manifest.icons) ? manifest.icons.length : 0
 

@@ -558,6 +558,44 @@ describe('re-check TTL/refresh and path inspection with SSRF redirect protection
 			assert.equal(recovered.manifest.name, 'Recovered App')
 			assert.equal(recovered.checks.hasInstallableDisplay, true)
 			assert.equal(recovered.refreshCooldownSeconds, undefined)
+
+			// If a previously cached ok target later fails on refresh (HTTP 404), evict the stale cache
+			// so both normal /check lookups (cache-first) and explicit refreshes report the latest 404 verdict.
+			recover404 = false
+			fakeNow += 6000
+			const failedRefresh = await inspector.inspect('fail-404.example/missing', { bypassCache: true })
+			assert.equal(failedRefresh.status, 'fallback')
+			assert.equal(failedRefresh.reason, 'http_error')
+			assert.equal(failedRefresh.httpStatus, 404)
+			assert.equal(inspector.getCached('fail-404.example/missing'), null)
+
+			fakeNow += 2000
+			const limiter = createRateLimiter({ maxRequests: 10, windowMs: 60000 })
+			const normalLookup = await inspectWithRateLimit({
+				target: 'fail-404.example/missing',
+				bypassCache: false,
+				getCached: (t) => inspector.getCached(t),
+				inspect: (t, opts) => inspector.inspect(t, opts),
+				rateLimiter: limiter
+			})
+			assert.equal(normalLookup.kind, 'ok')
+			assert.equal(normalLookup.result.status, 'fallback')
+			assert.equal(normalLookup.result.reason, 'http_error')
+			assert.equal(normalLookup.result.httpStatus, 404)
+			assert.equal(normalLookup.result.refreshCooldownSeconds, 3)
+
+			const explicitRefresh = await inspectWithRateLimit({
+				target: 'fail-404.example/missing',
+				bypassCache: true,
+				getCached: (t) => inspector.getCached(t),
+				inspect: (t, opts) => inspector.inspect(t, opts),
+				rateLimiter: limiter
+			})
+			assert.equal(explicitRefresh.kind, 'ok')
+			assert.equal(explicitRefresh.result.status, 'fallback')
+			assert.equal(explicitRefresh.result.reason, 'http_error')
+			assert.equal(explicitRefresh.result.httpStatus, 404)
+			assert.equal(explicitRefresh.result.refreshCooldownSeconds, 3)
 		} finally {
 			await new Promise((r) => server.close(() => r(null)))
 		}
@@ -823,6 +861,43 @@ describe('buildCheckReport wording & untrusted text sanitization', () => {
 			assert.equal(res.outcome, 'could_not_check')
 			assert.equal(res.requiredChecks.length, 0)
 		}
+	})
+
+	test('preserves full normalized target for retries and reports effectiveDisplay from display_override', () => {
+		const longTarget = `example.com/${'a'.repeat(350)}`
+		const base = makeOkRecord('example.com')
+		const report = buildCheckReport(base, { target: longTarget, hasPath: true })
+		assert.equal(report.target, longTarget)
+		assert.ok(report.targetLabel.length <= 320 && report.targetLabel.endsWith('…'))
+
+		const overrideToBrowser = buildCheckReport(
+			{
+				...base,
+				manifest: { ...base.manifest, display: 'standalone', effectiveDisplay: 'browser', displayOverride: ['browser'] },
+				checks: { ...base.checks, hasInstallableDisplay: false, installable: false }
+			},
+			{ target: 'example.com' }
+		)
+		assert.equal(overrideToBrowser.displayMode, 'browser')
+		const failDisplay = overrideToBrowser.requiredChecks.find((c) => c.id === 'display')
+		assert.ok(failDisplay && failDisplay.summary.includes('"browser"'))
+
+		const overrideToStandalone = buildCheckReport(
+			{
+				...base,
+				manifest: {
+					...base.manifest,
+					display: 'browser',
+					effectiveDisplay: 'window-controls-overlay',
+					displayOverride: ['window-controls-overlay']
+				},
+				checks: { ...base.checks, hasInstallableDisplay: true, installable: true }
+			},
+			{ target: 'example.com' }
+		)
+		assert.equal(overrideToStandalone.displayMode, 'window-controls-overlay')
+		const passDisplay = overrideToStandalone.requiredChecks.find((c) => c.id === 'display')
+		assert.ok(passDisplay && passDisplay.summary.includes('(window-controls-overlay)'))
 	})
 
 	test('sanitizes control characters, bidi overrides, long strings, and unsafe URLs', () => {
