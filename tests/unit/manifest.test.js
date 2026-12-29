@@ -1386,10 +1386,7 @@ describe('createManifestInspector against real local servers', () => {
 	test('enforces the body challenge scan budget within the transition chunk before stalling', async () => {
 		// Deterministic direct parser check without socket chunking variance.
 		const singleChunkParser = createHtmlHeadParser('https://stall.example/', 'text/html')
-		assert.equal(
-			singleChunkParser.write(Buffer.from(`<html><head></head><body>${' '.repeat(20000)}`)),
-			false
-		)
+		assert.equal(singleChunkParser.write(Buffer.from(`<html><head></head><body>${' '.repeat(20000)}`)), false)
 		assert.equal(singleChunkParser.finish().isBotChallenge, false)
 
 		// Challenge input straddling the 16,384-char body boundary must classify identically across chunkings.
@@ -1420,6 +1417,35 @@ describe('createManifestInspector against real local servers', () => {
 		pastSplit.write(Buffer.from(' '.repeat(16390)))
 		pastSplit.write(Buffer.from(challenge))
 		assert.equal(pastSplit.finish().isBotChallenge, false)
+
+		// Oversized challenge tag whose identifying attributes finish in budget while `>` falls past the 2,048-char tail.
+		const oversizedHead = `${head}${' '.repeat(16200)}<form><input type="hidden" name="js_challenge"`
+		const oversizedTail = `${' '.repeat(2300)} value="1"></form>`
+		const oversizedWhole = createHtmlHeadParser('https://oversized.example/', 'text/html')
+		oversizedWhole.write(Buffer.from(oversizedHead + oversizedTail))
+		assert.equal(oversizedWhole.finish().isBotChallenge, true)
+
+		const oversizedSplit = createHtmlHeadParser('https://oversized.example/', 'text/html')
+		oversizedSplit.write(Buffer.from(oversizedHead + oversizedTail.slice(0, 2250)))
+		oversizedSplit.write(Buffer.from(oversizedTail.slice(2250)))
+		assert.equal(oversizedSplit.finish().isBotChallenge, true)
+
+		// Required attribute finishing past the 16,384 + 2,048 bound must not trigger regardless of chunking.
+		const lateAttrHead = `${head}${' '.repeat(16200)}<form><input type="hidden"${' '.repeat(2300)}`
+		const lateAttrTail = ' name="js_challenge" value="1"></form>'
+		const lateAttrWhole = createHtmlHeadParser('https://late-attr.example/', 'text/html')
+		lateAttrWhole.write(Buffer.from(lateAttrHead + lateAttrTail))
+		assert.equal(lateAttrWhole.finish().isBotChallenge, false)
+
+		const lateAttrSplit = createHtmlHeadParser('https://late-attr.example/', 'text/html')
+		lateAttrSplit.write(Buffer.from(lateAttrHead))
+		lateAttrSplit.write(Buffer.from(lateAttrTail))
+		assert.equal(lateAttrSplit.finish().isBotChallenge, false)
+
+		// Entity-only body input stops at the 16,384-char budget without waiting for the 18,432-char fallback.
+		const entityParser = createHtmlHeadParser('https://entities.example/', 'text/html')
+		assert.equal(entityParser.write(Buffer.from(`${head}${'&amp;'.repeat(3300)}`)), false)
+		assert.equal(entityParser.finish().isBotChallenge, false)
 
 		const inspector = makeInspector({ timeoutMs: 400, domainCooldownMs: 0 })
 		const res = await inspector.inspect('stall-single-chunk-body.example')

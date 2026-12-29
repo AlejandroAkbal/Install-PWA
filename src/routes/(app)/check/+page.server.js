@@ -81,16 +81,21 @@ export function _createCheckLoad(deps = {}) {
 			rateLimiter
 		})
 
-		if (outcome.kind === 'rate_limited') {
+		const isInspectorRateLimited =
+			outcome.kind === 'ok' && outcome.result?.status === 'fallback' && outcome.result?.reason === 'rate_limited'
+
+		if (outcome.kind === 'rate_limited' || isInspectorRateLimited) {
+			const rawRetry = outcome.kind === 'rate_limited' ? outcome.retryAfterSeconds : outcome.result?.retryAfterSeconds
+			const retryAfterSeconds = Math.max(1, Math.ceil(Number(rawRetry) || 1))
 			if (locals) locals.responseStatus = 429
-			setHeaders({ 'retry-after': String(outcome.retryAfterSeconds) })
+			setHeaders({ 'retry-after': String(retryAfterSeconds) })
 			return pageData({
 				title: `Rate limit reached – ${DEFAULT_TITLE}`,
 				state: 'rate_limited',
 				inputValue: parsed.target,
 				domain: parsed.domain,
 				target: parsed.target,
-				retryAfterSeconds: outcome.retryAfterSeconds
+				retryAfterSeconds
 			})
 		}
 

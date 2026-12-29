@@ -616,19 +616,8 @@ export function createHtmlHeadParser(pageUrl, contentType) {
 	/** @param {number} end */
 	function finishOpenTag(end) {
 		discardBefore(end)
-		if (!done && currentAttrs) {
-			if (inBodyChallengeScan) {
-				if (currentTag === 'input') {
-					const inputType = (currentAttrs.type || '').trim().toLowerCase()
-					const inputName = (currentAttrs.name || '').trim().toLowerCase()
-					// Verified on live HTTP 200 bot challenge pages (e.g. www.reddit.com):
-					// <form hidden><input type="hidden" name="js_challenge" value="1"/>
-					if (inputType === 'hidden' && inputName === 'js_challenge') {
-						isBotChallenge = true
-						stopParsing()
-					}
-				}
-			} else if (currentTag === 'base') {
+		if (!done && !inBodyChallengeScan && currentAttrs) {
+			if (currentTag === 'base') {
 				if (!seenBaseHref && Object.hasOwn(currentAttrs, 'href')) {
 					seenBaseHref = true
 					const resolved = resolveHttpUrl(currentAttrs.href, pageUrl)
@@ -770,21 +759,41 @@ export function createHtmlHeadParser(pageUrl, contentType) {
 			},
 			onattribend(_quote, end) {
 				discardBefore(end)
-				if (done || !capturingAttr || !currentAttrs) return
+				if (done || !currentAttrs) return
+				if (
+					inBodyChallengeScan &&
+					bodyScanStart >= 0 &&
+					end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS + MAX_BODY_CHALLENGE_TAG_TAIL
+				) {
+					stopParsing()
+					return
+				}
+				if (!capturingAttr) return
 				currentAttrs[currentAttrName] = currentAttrVal
 				currentAttrName = ''
 				currentAttrVal = ''
 				capturingAttr = false
+				if (inBodyChallengeScan && currentTag === 'input') {
+					const inputType = (currentAttrs.type || '').trim().toLowerCase()
+					const inputName = (currentAttrs.name || '').trim().toLowerCase()
+					// Verified on live HTTP 200 bot challenge pages (e.g. www.reddit.com):
+					// <form hidden><input type="hidden" name="js_challenge" value="1"/>
+					if (inputType === 'hidden' && inputName === 'js_challenge') {
+						isBotChallenge = true
+						stopParsing()
+					}
+				}
 			},
 			onopentagend: finishOpenTag,
 			onselfclosingtag: finishOpenTag,
 			ontext(start, end) {
-				if (done || templateDepth > 0 || inNoscript) return discardBefore(end)
+				if (done) return discardBefore(end)
 				if (inBodyChallengeScan) {
 					discardBefore(end)
 					if (bodyScanStart >= 0 && end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) stopParsing()
 					return
 				}
+				if (templateDepth > 0 || inNoscript) return discardBefore(end)
 				if (textContainer === 'title') {
 					if (hasTitle || titleText.length >= MAX_TITLE_BUFFER) return discardBefore(end)
 					const normalized = getSlice(start, end).replace(/[ \t\r\n\f]+/g, ' ')
@@ -799,7 +808,12 @@ export function createHtmlHeadParser(pageUrl, contentType) {
 			},
 			ontextentity(cp, end) {
 				discardBefore(end)
-				if (done || inBodyChallengeScan || templateDepth > 0 || inNoscript) return
+				if (done) return
+				if (inBodyChallengeScan) {
+					if (bodyScanStart >= 0 && end - bodyScanStart >= MAX_BODY_CHALLENGE_CHARS) stopParsing()
+					return
+				}
+				if (templateDepth > 0 || inNoscript) return
 				const isAsciiWs = cp === 32 || cp === 9 || cp === 10 || cp === 12 || cp === 13
 				if (textContainer === 'title') {
 					if (hasTitle || titleText.length >= MAX_TITLE_BUFFER) return
