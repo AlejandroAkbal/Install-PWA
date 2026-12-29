@@ -1,0 +1,15 @@
+# Search engines and AI search assistants are welcome. The API is not a page.
+User-agent: Googlebot
+User-agent: Google-Extended
+User-agent: Bingbot
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: *
+Disallow: /api/
+Allow: /
+
+Sitemap: https://www.installpwa.com/sitemap.xml

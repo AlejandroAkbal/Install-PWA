@@ -1,9 +1,19 @@
-import { error } from '@sveltejs/kit'
+import { error, redirect } from '@sveltejs/kit'
+import { normalizeDomain } from '$lib/domain.js'
 
 /** @type {import('./$types').PageLoad} */
 export function load({ url, params, setHeaders }) {
-	if (!params.domain) {
-		error(404, 'Not found')
+	const domain = normalizeDomain(params.domain)
+
+	if (!domain) {
+		setHeaders({
+			'cache-control': 'no-store'
+		})
+		error(400, 'Invalid website domain')
+	}
+
+	if (params.domain !== domain) {
+		redirect(301, `/from/${domain}/embed${url.search}`)
 	}
 
 	// Cache for 1 hour, revalidate every 24 hours
@@ -12,11 +22,6 @@ export function load({ url, params, setHeaders }) {
 	})
 
 	return {
-		title: `Install the ${params.domain} web app`,
-		description: `Learn how to install the ${params.domain} web app in your device! It does not require any permissions and does not take up any space on your device.`,
-
-		imageUrl: `https://screenshot.akbal.dev/v1/capture?width=1200&height=630&delay=2&mime_type=jpeg&url=${url.href}`,
-
-		domain: params.domain
+		domain
 	}
 }
