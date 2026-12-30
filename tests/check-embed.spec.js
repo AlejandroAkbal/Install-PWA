@@ -362,7 +362,7 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		for (const path of ['/', '/from/youtube.com']) {
 			await page.goto(`${APP_BASE}${path}`)
 			await expect(page.locator('a[href="/check"]')).toBeVisible()
-			await expect(page.locator('a[href="/embed"]')).toBeVisible()
+			await expect(page.locator('a[href="/embed"]').first()).toBeVisible()
 		}
 		await page.goto(`${APP_BASE}/from/youtube.com/embed`)
 		await expect(page.locator('a')).toHaveCount(1)
@@ -932,7 +932,7 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 			{ width: 1280, height: 800 }
 		]
 		const routes = [
-			{ path: '/', input: '#website-url', expectedFocusId: 'website-url', button: 'Create install page' },
+			{ path: '/', input: '#website-url', expectedFocusId: 'website-url', button: 'Show install steps' },
 			{ path: '/embed', input: '#embed-domain', expectedFocusId: 'embed-domain', button: 'Generate snippets' }
 		]
 

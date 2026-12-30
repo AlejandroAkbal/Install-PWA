@@ -312,7 +312,7 @@ test('the drawing follows the dark colors of the phone', async ({ browser }) => 
 			const label = page.locator('.stage [data-target="confirm"]')
 			await expect(label).toBeAttached()
 			looks.push((await page.locator('.stage').screenshot()).toString('base64'))
-			expect(await page.locator('.guide').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(22, 22, 20)')
+			expect(await page.locator('.guide').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(15, 23, 42)')
 			await context.close()
 		}
 		expect(looks[0] === looks[1], visitor.key).toBe(false)

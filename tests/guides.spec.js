@@ -113,7 +113,7 @@ test('internal linking connects homepage, hub, guides, and /check without touchi
 	await stubExternal(page)
 
 	await page.goto(`${BASE}/`)
-	const homeGuidesLink = page.locator('a[href="/guides"]')
+	const homeGuidesLink = page.locator('a[href="/guides"]').first()
 	await expect(homeGuidesLink).toBeVisible()
 	await homeGuidesLink.click()
 	await page.waitForURL('**/guides')
@@ -600,7 +600,7 @@ const REJECTED_VIEWPORTS = [
 	{ width: 1280, height: 800 }
 ]
 const REJECTED_ROUTES = [
-	{ name: 'home', path: '/', input: '#website-url', button: 'Create install page' },
+	{ name: 'home', path: '/', input: '#website-url', button: 'Show install steps' },
 	{ name: 'check', path: '/check', input: '#check-url', button: 'Check website' },
 	{ name: 'embed', path: '/embed', input: '#embed-domain', button: 'Generate snippets' },
 	...GUIDES.map((g) => ({
@@ -687,7 +687,7 @@ for (const viewport of REJECTED_VIEWPORTS) {
 				// Valid homepage submit without JavaScript also redirects to /from/<domain> without stray fragment
 				await page.goto(`${BASE}/`)
 				await page.locator('#website-url').fill('youtube.com')
-				await page.getByRole('button', { name: 'Create install page' }).click()
+				await page.getByRole('button', { name: 'Show install steps' }).click()
 				await page.waitForURL(/\/from\/youtube\.com(?:#)?$/)
 				expect(new URL(page.url()).pathname).toBe('/from/youtube.com')
 				expect(new URL(page.url()).hash).toBe('')

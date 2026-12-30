@@ -122,7 +122,7 @@
 		</header>
 	{/if}
 
-	<main class="contents">
+	<main class="guide-card">
 		<slot name="banner" />
 
 		<div class="head">
@@ -314,10 +314,10 @@
 	 * It only grows past the window when the words alone need more room.
 	 */
 	.guide {
-		--ink: #161614;
-		--muted: #62625c;
-		--line: #e4e4df;
-		--soft: #f3f3f0;
+		--ink: #0f172a;
+		--muted: #475569;
+		--line: #e2e8f0;
+		--soft: #f1f5f9;
 		--accent: #0369a1;
 		position: relative;
 		display: grid;
@@ -342,6 +342,38 @@
 
 	.is-embed {
 		padding: 10px 12px 0;
+	}
+
+	.is-embed .guide-card {
+		display: contents;
+	}
+
+	.is-full {
+		grid-template:
+			'logo' auto
+			'card' minmax(0, 1fr)
+			'credit' auto / minmax(0, 1fr);
+		padding: 10px 16px 0;
+		background: transparent;
+	}
+
+	.is-full .guide-card {
+		grid-area: card;
+		display: grid;
+		grid-template:
+			'banner' auto
+			'head' auto
+			'tabs' auto
+			'steps' auto
+			'picture' minmax(0, 1fr) / minmax(0, 1fr);
+		column-gap: 28px;
+		min-width: 0;
+		min-height: 0;
+		padding: 14px 14px 10px;
+		border: 1px solid var(--line);
+		border-radius: 16px;
+		background: #fff;
+		box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 	}
 
 	.logo-bar {
@@ -483,7 +515,7 @@
 		align-items: center;
 		gap: 5px;
 		min-width: 0;
-		color: #44443f;
+		color: #334155;
 		font-size: 15.5px;
 		line-height: 1.25;
 		white-space: nowrap;
@@ -503,7 +535,7 @@
 	}
 
 	.step[aria-current] {
-		background: #eaf4fb;
+		background: #e0f2fe;
 	}
 
 	.step[aria-current] .step-number {
@@ -524,10 +556,10 @@
 		justify-content: center;
 		width: 26px;
 		height: 24px;
-		border: 1px solid #d6d6d0;
+		border: 1px solid #cbd5e1;
 		border-radius: 7px;
 		background: #fff;
-		color: #111;
+		color: #0f172a;
 		vertical-align: middle;
 	}
 
@@ -574,7 +606,7 @@
 
 	/* Wide: words on the left, picture on the right. */
 	@media (min-width: 600px) {
-		.guide {
+		.is-embed {
 			grid-template:
 				'logo logo' auto
 				'banner banner' auto
@@ -592,11 +624,24 @@
 			max-width: 980px;
 			margin: 0 auto;
 		}
+
+		.is-full .guide-card {
+			grid-template:
+				'banner banner' auto
+				'head picture' auto
+				'tabs picture' auto
+				'steps picture' minmax(0, 1fr) / minmax(304px, 5fr) minmax(0, 6fr);
+		}
 	}
 
 	@media (min-width: 600px) and (min-height: 540px) {
 		.is-full {
-			padding: 18px 28px 0;
+			padding: 16px 28px 0;
+		}
+
+		.is-full .guide-card {
+			padding: 24px 28px 20px;
+			border-radius: 20px;
 		}
 
 		.is-full h1 {
@@ -631,6 +676,11 @@
 
 	/* A phone on its side: tighter rows keep all steps next to the picture. */
 	@media (min-width: 600px) and (max-height: 379px) {
+		.is-full .guide-card {
+			padding: 8px 14px 6px;
+			border-radius: 12px;
+		}
+
 		.is-full .device-tab {
 			min-height: 30px;
 		}
@@ -659,6 +709,10 @@
 			padding-top: 4px;
 		}
 
+		.is-full .guide-card {
+			padding: 4px 12px;
+		}
+
 		.is-full .logo-bar {
 			height: 24px;
 			padding-bottom: 4px;
@@ -671,7 +725,7 @@
 
 	/* Small frames: the words alone do the job. */
 	@media (max-width: 599px) and (max-height: 439px), (max-height: 259px) {
-		.guide {
+		.is-embed {
 			grid-template:
 				'banner' auto
 				'head' auto
@@ -679,6 +733,24 @@
 				'steps' minmax(0, 1fr)
 				'credit' auto / minmax(0, 1fr);
 			max-width: none;
+		}
+
+		.is-full {
+			grid-template:
+				'card' minmax(0, 1fr)
+				'credit' auto / minmax(0, 1fr);
+			max-width: none;
+			padding: 6px 8px 0;
+		}
+
+		.is-full .guide-card {
+			grid-template:
+				'banner' auto
+				'head' auto
+				'tabs' auto
+				'steps' minmax(0, 1fr) / minmax(0, 1fr);
+			padding: 6px 10px 4px;
+			border-radius: 12px;
 		}
 
 		.logo-bar,
@@ -711,7 +783,16 @@
 
 	@media (max-width: 599px) and (max-height: 339px) {
 		.is-full {
-			padding-top: 4px;
+			padding-top: 0;
+		}
+
+		.is-full .guide-card {
+			padding-block: 0;
+			border-radius: 10px;
+		}
+
+		.is-full .device-tab {
+			min-height: 26px;
 		}
 
 		.is-full .open-first {
@@ -725,7 +806,7 @@
 		/* The free corner next to the last, short step. */
 		.is-full .credit {
 			position: absolute;
-			right: 4px;
+			right: 10px;
 			bottom: 2px;
 		}
 	}
@@ -733,6 +814,16 @@
 	@media (max-height: 259px) {
 		.guide {
 			padding-top: 0;
+		}
+
+		.is-full {
+			padding-block: 2px 0;
+			padding-inline: 6px;
+		}
+
+		.is-full .guide-card {
+			padding-block: 2px;
+			padding-inline: 8px;
 		}
 
 		.is-embed .head {
@@ -753,12 +844,37 @@
 
 		.credit {
 			position: absolute;
-			right: 4px;
+			right: 10px;
 			bottom: 2px;
 		}
 	}
 
+	@media (max-width: 374px) {
+		.is-full .guide-card {
+			padding-inline: 10px;
+		}
+
+		.is-full .step {
+			column-gap: 7px;
+			padding-inline: 6px 5px;
+		}
+
+		.is-full .step-text {
+			gap: 4px;
+			font-size: 14.5px;
+		}
+	}
+
 	@media (max-width: 359px) {
+		.is-full {
+			padding-inline: 8px;
+		}
+
+		.is-full .guide-card {
+			padding-inline: 7px;
+			border-radius: 14px;
+		}
+
 		.device-tabs {
 			gap: 14px;
 		}

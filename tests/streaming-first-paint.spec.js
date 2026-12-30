@@ -138,7 +138,7 @@ function expectedCutLabelsForRoute(route) {
 	}
 
 	if (route === '/') {
-		return ['after-header', 'after-h1', 'after-form', 'after-main', 'after-wave-svg']
+		return ['after-header', 'after-h1', 'after-form', 'after-main', 'after-footer']
 	}
 
 	return guideCutSpecs(route.endsWith('/embed')).map(({ label }) => label)
@@ -162,8 +162,8 @@ function cutPointsForRoute(route, html) {
 			{ label: 'after-header', pattern: '</header>', occurrence: 1, waitSelector: 'header' },
 			{ label: 'after-h1', pattern: '</h1>', occurrence: 1, waitSelector: 'main h1' },
 			{ label: 'after-form', pattern: '</form>', occurrence: 1, waitSelector: 'main form' },
-			{ label: 'after-main', pattern: '</main>', occurrence: 1, waitSelector: 'main img' },
-			{ label: 'after-wave-svg', pattern: /<\/main>[\s\S]*?<\/svg>/, waitSelector: 'main + svg' }
+			{ label: 'after-main', pattern: '</main>', occurrence: 1, waitSelector: 'main section:last-of-type' },
+			{ label: 'after-footer', pattern: '</footer>', occurrence: 1, waitSelector: 'footer' }
 		])
 	}
 

@@ -816,13 +816,21 @@ export function shouldOmitTitleSuffix(title) {
 	return `${title}${TITLE_SUFFIX}`.length > MAX_SUFFIXED_TITLE_LENGTH
 }
 
-export const POPULAR_GUIDE_DOMAINS = [
-	'youtube.com',
-	'instagram.com',
-	'open.spotify.com',
-	'web.telegram.org',
-	'whatsapp.com',
-	'pinterest.com',
-	'starbucks.com',
-	'hulu.com'
+/**
+ * @typedef {'youtube' | 'instagram' | 'spotify' | 'telegram' | 'whatsapp' | 'pinterest' | 'starbucks' | 'hulu'} SiteBadgeIcon
+ * @typedef {{ domain: string, name: string, icon: SiteBadgeIcon }} PopularSite
+ */
+
+/** @type {PopularSite[]} */
+export const POPULAR_SITES = [
+	{ domain: 'youtube.com', name: 'YouTube', icon: 'youtube' },
+	{ domain: 'instagram.com', name: 'Instagram', icon: 'instagram' },
+	{ domain: 'open.spotify.com', name: 'Spotify', icon: 'spotify' },
+	{ domain: 'web.telegram.org', name: 'Telegram', icon: 'telegram' },
+	{ domain: 'whatsapp.com', name: 'WhatsApp', icon: 'whatsapp' },
+	{ domain: 'pinterest.com', name: 'Pinterest', icon: 'pinterest' },
+	{ domain: 'starbucks.com', name: 'Starbucks', icon: 'starbucks' },
+	{ domain: 'hulu.com', name: 'Hulu', icon: 'hulu' }
 ]
+
+export const POPULAR_GUIDE_DOMAINS = POPULAR_SITES.map((site) => site.domain)

@@ -188,7 +188,7 @@ test('homepage is prerendered with absolute metadata and structured data', async
 	expect(html).toContain(`content="${SITE_ORIGIN}/" property="og:url"`)
 
 	await page.goto(`${BASE}/`)
-	await expect(page.locator('h1')).toContainText('Teach how to')
+	await expect(page.locator('h1')).toContainText('Put any website on your')
 
 	const ogImage = await page.locator('meta[property="og:image"]').getAttribute('content')
 	expect(ogImage).toMatch(/^https:\/\/screenshot\.akbal\.dev\//)
@@ -229,12 +229,12 @@ test('homepage form validates input and accepts bare domains', async ({ page }) 
 	await page.goto(`${BASE}/`)
 
 	await page.getByLabel('Website URL').fill('not a valid url')
-	await page.getByRole('button', { name: 'Create install page' }).click()
+	await page.getByRole('button', { name: 'Show install steps' }).click()
 	await expect(page.getByRole('alert')).toContainText('Enter a valid website URL')
 	expect(page.url()).toBe(`${BASE}/`)
 
 	await page.getByLabel('Website URL').fill('youtube.com')
-	await page.getByRole('button', { name: 'Create install page' }).click()
+	await page.getByRole('button', { name: 'Show install steps' }).click()
 	await page.waitForURL('**/from/youtube.com')
 })
 
@@ -817,7 +817,7 @@ test('homepage to guide shows in-app WebView banner for Instagram on iPhone and 
 
 		await page.goto(`${BASE}/`)
 		await page.getByLabel('Website URL').fill('youtube.com')
-		await page.getByRole('button', { name: 'Create install page' }).click()
+		await page.getByRole('button', { name: 'Show install steps' }).click()
 		await page.waitForURL('**/from/youtube.com')
 
 		const banner = page.locator('.webview-banner')
@@ -972,7 +972,7 @@ test('navigation paths preserve guide, tabs, preview, and banner state across iP
 
 		await page.goto(`${BASE}/`)
 		await page.getByLabel('Website URL').fill('youtube.com')
-		await page.getByRole('button', { name: 'Create install page' }).click()
+		await page.getByRole('button', { name: 'Show install steps' }).click()
 		await page.waitForURL('**/from/youtube.com')
 		await assertGuideState(page, 'youtube.com', 'home->guide')
 
@@ -1004,7 +1004,7 @@ test('navigation paths preserve guide, tabs, preview, and banner state across iP
 		await page.waitForURL('**/from/youtube.com')
 		await page.goBack()
 		await page.waitForURL(`${BASE}/`)
-		await expect(page.locator('h1')).toContainText('Teach how to')
+		await expect(page.locator('h1')).toContainText('Put any website on your')
 
 		await page.goForward()
 		await page.waitForURL('**/from/youtube.com')

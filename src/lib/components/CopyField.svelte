@@ -21,7 +21,7 @@
 	export let onCopy
 
 	const FOCUS_RING =
-		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2'
+		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2'
 </script>
 
 {#if compact}
@@ -31,7 +31,7 @@
 	>
 	<textarea
 		bind:this={textareaEl}
-		class={`mt-3 block w-full rounded-lg border border-gray-300 bg-gray-50 p-2 font-mono text-xs text-gray-900 focus-visible:border-sky-900 ${FOCUS_RING}`}
+		class={`mt-3 block w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 font-mono text-xs text-slate-900 focus-visible:border-sky-700 ${FOCUS_RING}`}
 		{id}
 		readonly
 		{rows}
@@ -41,11 +41,11 @@
 	<div class="mt-5">
 		<div class="flex flex-wrap items-center justify-between gap-2">
 			<label
-				class="text-sm font-semibold text-gray-900"
+				class="text-sm font-semibold text-slate-900"
 				for={id}>{label}</label
 			>
 			<button
-				class={`inline-flex min-h-[44px] items-center justify-center rounded-lg bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-800 ${FOCUS_RING}`}
+				class={`inline-flex min-h-[44px] items-center justify-center rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 ${FOCUS_RING}`}
 				on:click={onCopy}
 				type="button"
 			>
@@ -54,7 +54,7 @@
 		</div>
 		<textarea
 			bind:this={textareaEl}
-			class={`mt-2 block w-full rounded-lg border border-gray-300 bg-gray-50 p-3 font-mono text-xs leading-relaxed text-gray-900 focus-visible:border-sky-900 ${FOCUS_RING}`}
+			class={`mt-2 block w-full rounded-xl border border-slate-300 bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-900 focus-visible:border-sky-700 ${FOCUS_RING}`}
 			{id}
 			readonly
 			{rows}

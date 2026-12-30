@@ -28,43 +28,30 @@ module.exports = {
 				custom: {
 					'color-scheme': 'light',
 
-					primary: defaultColors.sky[300],
-					'primary-content': 'black',
+					primary: defaultColors.sky[700],
+					'primary-content': '#ffffff',
 
-					secondary: defaultColors.lime[300],
-					'secondary-content': 'black',
+					secondary: defaultColors.sky[800],
+					'secondary-content': '#ffffff',
 
-					// accent: '#ebdc99',
-					// 'accent-content': '#282425',
+					accent: defaultColors.sky[700],
+					'accent-content': '#ffffff',
 
-					// neutral: '#7d7259',
-					// 'neutral-content': '#e4d8b4',
+					neutral: defaultColors.slate[900],
+					'neutral-content': '#ffffff',
 
 					'base-0': defaultColors.white,
-					'base-100': defaultColors.gray[100],
-					'base-200': defaultColors.gray[200],
-					'base-300': defaultColors.gray[300],
-					'base-content': defaultColors.gray[700],
+					'base-100': defaultColors.slate[100],
+					'base-200': defaultColors.slate[200],
+					'base-300': defaultColors.slate[300],
+					'base-content': defaultColors.slate[700],
 
-					info: defaultColors.sky[900],
+					info: defaultColors.sky[700],
 					'info-content': '#ffffff',
-
-					// success: '#21CC51',
-					// 'success-content': '#ffffff',
-
-					// warning: '#FF6154',
-					// 'warning-content': '#ffffff',
-
-					// error: '#DE1C8D',
-					// 'error-content': '#ffffff',
 
 					'--rounded-box': '1rem',
 					'--rounded-btn': '99rem',
 					'--rounded-badge': '1rem',
-
-					// '--animation-btn': '0',
-					// '--animation-input': '0',
-
 					'--tab-radius': '99rem'
 				}
 			}

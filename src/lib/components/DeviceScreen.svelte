@@ -628,7 +628,7 @@
 		display: block;
 		height: 20px;
 		border-radius: 10px;
-		background: #e9e9e5;
+		background: #e2e8f0;
 	}
 
 	.website-capture {
