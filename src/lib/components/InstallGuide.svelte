@@ -351,8 +351,11 @@
 	.is-full {
 		grid-template:
 			'logo' auto
-			'card' minmax(0, 1fr)
+			'card' minmax(min-content, 1fr)
 			'credit' auto / minmax(0, 1fr);
+		height: auto;
+		min-height: 100vh;
+		min-height: 100dvh;
 		padding: 10px 16px 0;
 		background: transparent;
 	}
@@ -368,7 +371,6 @@
 			'picture' minmax(0, 1fr) / minmax(0, 1fr);
 		column-gap: 28px;
 		min-width: 0;
-		min-height: 0;
 		padding: 14px 14px 10px;
 		border: 1px solid var(--line);
 		border-radius: 16px;
@@ -630,17 +632,24 @@
 				'banner banner' auto
 				'head picture' auto
 				'tabs picture' auto
-				'steps picture' minmax(0, 1fr) / minmax(304px, 5fr) minmax(0, 6fr);
+				'steps picture' minmax(min-content, 1fr) / minmax(304px, 5fr) minmax(0, 6fr);
+		}
+	}
+
+	@media (min-width: 720px) {
+		.is-full .guide-card {
+			grid-template-columns: minmax(312px, 5fr) minmax(0, 6fr);
 		}
 	}
 
 	@media (min-width: 600px) and (min-height: 540px) {
 		.is-full {
-			padding: 16px 28px 0;
+			padding: 16px 20px 0;
 		}
 
 		.is-full .guide-card {
-			padding: 24px 28px 20px;
+			column-gap: 24px;
+			padding: 20px 20px 18px;
 			border-radius: 20px;
 		}
 
@@ -654,6 +663,17 @@
 
 		.is-full .step {
 			min-height: 46px;
+		}
+	}
+
+	@media (min-width: 900px) and (min-height: 540px) {
+		.is-full {
+			padding: 16px 28px 0;
+		}
+
+		.is-full .guide-card {
+			column-gap: 28px;
+			padding: 24px 28px 20px;
 		}
 	}
 
@@ -675,9 +695,20 @@
 	}
 
 	/* A phone on its side: tighter rows keep all steps next to the picture. */
+	@media (min-width: 600px) and (max-height: 419px) {
+		.is-full {
+			padding-top: 6px;
+		}
+
+		.is-full .guide-card {
+			padding: 8px 16px 6px;
+			border-radius: 14px;
+		}
+	}
+
 	@media (min-width: 600px) and (max-height: 379px) {
 		.is-full .guide-card {
-			padding: 8px 14px 6px;
+			padding: 4px 14px 3px;
 			border-radius: 12px;
 		}
 
@@ -723,6 +754,16 @@
 		}
 	}
 
+	@media (max-width: 599px) and (max-height: 500px) {
+		.is-full {
+			padding-top: 6px;
+		}
+
+		.is-full .guide-card {
+			padding-block: 8px 6px;
+		}
+	}
+
 	/* Small frames: the words alone do the job. */
 	@media (max-width: 599px) and (max-height: 439px), (max-height: 259px) {
 		.is-embed {
@@ -737,7 +778,7 @@
 
 		.is-full {
 			grid-template:
-				'card' minmax(0, 1fr)
+				'card' minmax(min-content, 1fr)
 				'credit' auto / minmax(0, 1fr);
 			max-width: none;
 			padding: 6px 8px 0;
@@ -748,7 +789,7 @@
 				'banner' auto
 				'head' auto
 				'tabs' auto
-				'steps' minmax(0, 1fr) / minmax(0, 1fr);
+				'steps' minmax(min-content, 1fr) / minmax(0, 1fr);
 			padding: 6px 10px 4px;
 			border-radius: 12px;
 		}
@@ -842,9 +883,9 @@
 			display: none;
 		}
 
-		.credit {
+		.is-embed .credit {
 			position: absolute;
-			right: 10px;
+			right: 4px;
 			bottom: 2px;
 		}
 	}
