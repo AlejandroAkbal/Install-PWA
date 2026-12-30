@@ -20,7 +20,8 @@
 	$: pageDescription = $page.data.description ?? 'Easily explain how to install your PWA to your end users. For free!'
 	$: canonicalUrl = $page.data.canonicalUrl ?? `${SITE_ORIGIN}${$page.url.pathname}`
 	$: isGuidePage = $page.route.id === '/(app)/from/[domain]' && !$page.error
-	$: pathname = $page.url.pathname
+	$: isGuidesRoute = Boolean($page.route.id?.startsWith('/(app)/guides'))
+	$: isEmbedRoute = $page.route.id === '/(app)/embed'
 </script>
 
 <svelte:head>
@@ -105,22 +106,18 @@
 
 				<div class="flex flex-wrap items-center gap-1 sm:gap-2">
 					<a
-						aria-current={pathname.startsWith('/guides') ? 'page' : undefined}
+						aria-current={isGuidesRoute ? 'page' : undefined}
 						class={`inline-flex min-h-[44px] items-center rounded-lg px-3 text-sm font-medium transition ${FOCUS_RING} ${
-							pathname.startsWith('/guides')
-								? 'bg-sky-50 text-sky-700'
-								: 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+							isGuidesRoute ? 'bg-sky-50 text-sky-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
 						}`}
 						href="/guides"
 					>
 						Guides
 					</a>
 					<a
-						aria-current={pathname === '/embed' ? 'page' : undefined}
+						aria-current={isEmbedRoute ? 'page' : undefined}
 						class={`inline-flex min-h-[44px] items-center rounded-lg px-3 text-sm font-medium transition ${FOCUS_RING} ${
-							pathname === '/embed'
-								? 'bg-sky-50 text-sky-700'
-								: 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+							isEmbedRoute ? 'bg-sky-50 text-sky-700' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
 						}`}
 						href="/embed"
 					>
