@@ -843,11 +843,13 @@
 		.is-full .step {
 			min-height: 26px;
 		}
+	}
 
-		/* The free corner next to the last, short step. */
+	/* The free corner next to the last, short step (only when wide enough to stay clear and tall enough to fit). */
+	@media (min-width: 320px) and (max-width: 599px) and (min-height: 260px) and (max-height: 339px) {
 		.is-full .credit {
 			position: absolute;
-			right: 10px;
+			right: 4px;
 			bottom: 2px;
 		}
 	}
