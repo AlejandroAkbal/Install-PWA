@@ -127,18 +127,18 @@
 				<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 sm:justify-center">
 					<span>Examples:</span>
 					{#each QUICK_TRY_DOMAINS as sample (sample)}
-						<button
-							aria-pressed={previewDomain === sample}
+						<a
+							aria-current={previewDomain === sample ? 'true' : undefined}
 							class={`ds-focus rounded px-1 py-0.5 text-xs underline underline-offset-4 transition ${
 								previewDomain === sample
 									? 'font-semibold text-slate-900 decoration-slate-900 decoration-2'
 									: 'font-medium text-slate-600 decoration-slate-300 hover:text-slate-900 hover:decoration-slate-900'
 							}`}
-							type="button"
-							on:click={() => pickSample(sample)}
+							href={`/from/${sample}`}
+							on:click|preventDefault={() => pickSample(sample)}
 						>
 							{sample}
-						</button>
+						</a>
 					{/each}
 				</div>
 			</div>

@@ -48,8 +48,8 @@ export const GUIDES = [
 		quickSteps: [
 			'Open the website in **Safari**.',
 			'Tap **Share** (on iOS 26+ Compact tabs, tap **•••** or **Page Menu** first).',
-			'Tap **Add to Home Screen** and keep **Open as Web App** turned on.',
-			'Tap **Add** — the icon opens full screen like an app.'
+			'Tap **Add to Home Screen**. On iOS 26 and iPadOS 26 or later, keep **Open as Web App** turned on.',
+			'Tap **Add**. On iOS 26 and iPadOS 26 or later, the icon opens full screen like an app.'
 		],
 		stepGroups: [
 			{

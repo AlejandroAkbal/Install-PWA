@@ -159,7 +159,10 @@
 		</header>
 	{/if}
 
-	<main class="guide-card">
+	<svelte:element
+		this={inline ? 'div' : 'main'}
+		class="guide-card"
+	>
 		<slot name="banner" />
 
 		<div class="head">
@@ -280,6 +283,16 @@
 									{useFallback ? fallback.backLabel : fallback.toggleLabel}
 								</button>
 							</div>
+							<noscript>
+								<p class="note">
+									{fallback.toggleLabel.split('?')[0]}?
+									{#each fallback.steps as fStep, fIdx}{#if fIdx > 0}
+											→
+										{/if}{#each fStep as part}{#if typeof part === 'string'}{part}{:else if 'strong' in part}<b
+													>{part.strong}</b
+												>{/if}{/each}{/each}.
+								</p>
+							</noscript>
 						{/if}
 						{#if note}
 							<p class="note">
@@ -307,7 +320,7 @@
 				{/key}
 			{/if}
 		</div>
-	</main>
+	</svelte:element>
 
 	{#if !inline}
 		<p class="credit">

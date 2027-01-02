@@ -452,7 +452,7 @@ export function deviceKey(device) {
 		if (device.iosVersion === 26) return 'iphone-26'
 		return 'iphone'
 	}
-	if (device.os === 'macos' && device.browser === 'safari') return 'mac-safari'
+	if (device.os === 'macos' && (device.browser === 'safari' || device.browser === 'firefox')) return 'mac-safari'
 	if (device.os === 'macos' || device.os === 'windows' || device.os === 'linux') return 'desktop'
 	return 'android'
 }

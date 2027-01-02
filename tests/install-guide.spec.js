@@ -1614,7 +1614,40 @@ test('Brave on iOS shows Safari switch banner, upgrades links to x-safari-https,
 	await expect(page.locator('.open-first:visible a')).toHaveAttribute('href', 'https://youtube.com/')
 	await page.getByRole('tab', { name: 'iPhone' }).click()
 
-	// Embed inside Brave iOS also surfaces a compact top-frame switch link to the site itself.
+	// Exercise blocked-switch fallback: suppress native navigation, click Open in Safari, verify clipboard copy + feedback.
+	await switchCta.evaluate((el) => el.addEventListener('click', (e) => e.preventDefault(), { once: true }))
+	await switchCta.click()
+	await expect(page.locator('.webview-banner-feedback')).toContainText("Didn't open Safari? Link copied", {
+		timeout: 4000
+	})
+	expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(`${BASE}/from/youtube.com`)
+
+	// Control: leaving the page (blur) before the timer fires cancels the fallback and skips clipboard write.
+	await page.evaluate(() => {
+		const w = /** @type {any} */ (window)
+		w.__copiedText = undefined
+	})
+	await page.goto(`${BASE}/from/paste.photos`)
+	const pasteCta = page.locator('.webview-banner').getByRole('link', { name: 'Open in Safari' })
+	await pasteCta.evaluate((el) => el.addEventListener('click', (e) => e.preventDefault(), { once: true }))
+	await pasteCta.click()
+	await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+	await page.waitForTimeout(2100)
+	expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBeUndefined()
+	await expect(page.locator('.webview-banner-feedback')).toHaveCount(0)
+
+	// Embed inside Brave iOS: compact 180px and 240px presets stay uncut (banner hidden); 360px shows compact switch CTA.
+	await page.setViewportSize({ width: 300, height: 180 })
+	await page.goto(`${BASE}/from/r34.app/embed`)
+	await expect(page.locator('.webview-banner')).toBeHidden()
+	expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true)
+
+	await page.setViewportSize({ width: 360, height: 240 })
+	await page.goto(`${BASE}/from/r34.app/embed`)
+	await expect(page.locator('.webview-banner')).toBeHidden()
+	expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true)
+
+	await page.setViewportSize({ width: 393, height: 360 })
 	await page.goto(`${BASE}/from/r34.app/embed`)
 	const embedBanner = page.locator('.webview-banner')
 	await expect(embedBanner).toBeVisible()

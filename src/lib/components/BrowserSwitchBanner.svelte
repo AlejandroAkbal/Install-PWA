@@ -115,31 +115,38 @@
 					})()
 
 		let switched = false
+		const stopThisWatch = () => {
+			document.removeEventListener('visibilitychange', markSwitched)
+			window.removeEventListener('pagehide', markLeft)
+			window.removeEventListener('blur', markLeft)
+			if (stopSwitchWatch === stopThisWatch) stopSwitchWatch = null
+		}
 		const markSwitched = () => {
 			if (document.hidden || document.visibilityState === 'hidden') {
 				switched = true
-				clearSwitchWatch()
+				clearTimeout(switchFallbackTimer)
+				stopThisWatch()
 				if (generation === actionGeneration) bannerFeedback = ''
 			}
 		}
 		const markLeft = () => {
 			switched = true
-			clearSwitchWatch()
+			clearTimeout(switchFallbackTimer)
+			stopThisWatch()
 		}
 
 		document.addEventListener('visibilitychange', markSwitched)
 		window.addEventListener('pagehide', markLeft)
 		window.addEventListener('blur', markLeft)
-		stopSwitchWatch = () => {
-			document.removeEventListener('visibilitychange', markSwitched)
-			window.removeEventListener('pagehide', markLeft)
-			window.removeEventListener('blur', markLeft)
-		}
+		stopSwitchWatch = stopThisWatch
 
 		switchFallbackTimer = setTimeout(async () => {
-			clearSwitchWatch()
-			if (switched || document.hidden || generation !== actionGeneration) return
+			if (switched || document.hidden || generation !== actionGeneration) {
+				stopThisWatch()
+				return
+			}
 			const copied = await copyText(fallbackUrl)
+			stopThisWatch()
 			if (switched || document.hidden || generation !== actionGeneration) return
 			showBannerFeedback(
 				copied
@@ -390,6 +397,13 @@
 			min-height: 26px;
 			padding: 0 9px;
 			font-size: 0.7rem;
+		}
+	}
+
+	/* Minimal (180px) and Compact (240px) embeds reserve all vertical space for steps and credit. */
+	@media (max-height: 259px) {
+		.webview-banner.is-embed-banner {
+			display: none;
 		}
 	}
 </style>

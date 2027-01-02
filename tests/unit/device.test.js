@@ -207,6 +207,7 @@ test('buildSwitchBrowserUrl builds safe platform-native app-switch URLs and stri
 		userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:136.0) Gecko/20100101 Firefox/136.0'
 	})
 	assert.equal(needsBrowserSwitch(macFirefox), true)
+	assert.equal(deviceKey(macFirefox), 'mac-safari')
 	assert.equal(buildSwitchBrowserUrl('https://youtube.com/', macFirefox), 'x-safari-https://youtube.com/')
 
 	const linuxFirefox = detectDevice({

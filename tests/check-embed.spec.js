@@ -569,7 +569,7 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		expect(hoverReqs).toHaveLength(0)
 
 		await desktopPage.goto(`${APP_BASE}/embed?domain=installable.example`)
-		for (const name of ['PWA Install Prompt Checker', 'Check install prompt']) {
+		for (const name of ['Install Prompt Checker', 'Check install prompt']) {
 			const link = desktopPage.getByRole('link', { name })
 			const b = await link.boundingBox()
 			expect(b).not.toBeNull()
@@ -734,7 +734,7 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		expect(fold.p && fold.p.bottom <= 667).toBe(true)
 
 		await page.goto(`${APP_BASE}/embed`)
-		await page.getByLabel('Website domain or URL').fill('installable.example')
+		await page.getByLabel('Website domain').fill('installable.example')
 		await page.getByRole('button', { name: 'Generate snippets' }).click()
 		await expect(page.locator('#snippet-iframe')).toHaveValue(/installable\.example\/embed/)
 		await page.getByRole('link', { name: /Minimal/i }).click()
@@ -807,8 +807,8 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		await page.goto(`${APP_BASE}/embed`)
 		await expect(page.locator('#embed-guide-heading').locator('..')).toContainText(/GitHub README/i)
 		await expect(page.locator('#embed-guide-heading').locator('..')).toContainText(/Markdown badge/i)
-		await expect(page.locator('#embed-guide-heading').locator('..')).toContainText(/removes <iframe>/i)
-		await page.getByLabel('Website domain or URL').fill('  HTTPS://Installable.EXAMPLE/docs  ')
+		await expect(page.locator('#embed-guide-heading').locator('..')).toContainText(/strips <iframe>/i)
+		await page.getByLabel('Website domain').fill('  HTTPS://Installable.EXAMPLE/docs  ')
 		await page.getByRole('button', { name: 'Generate snippets' }).click()
 		await expect(page.frameLocator('iframe').locator('h1')).toContainText('installable.example')
 
@@ -934,7 +934,7 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 			{ width: 1280, height: 800 }
 		]
 		const routes = [
-			{ path: '/', input: '#website-url', expectedFocusId: 'website-url', button: 'Show install steps' },
+			{ path: '/', input: '#website-url', expectedFocusId: 'website-url', button: 'Show steps' },
 			{ path: '/embed', input: '#embed-domain', expectedFocusId: 'embed-domain', button: 'Generate snippets' }
 		]
 
@@ -987,7 +987,7 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		expect(ssrHtml).toContain('<noscript')
 		expect(ssrHtml).toContain('/from/youtube.com/embed')
 
-		const mobileCtx = await browser.newContext({ viewport: { width: 393, height: 852 }, isMobile: true })
+		const mobileCtx = await browser.newContext({ viewport: { width: 393, height: 400 }, isMobile: true })
 		const mobilePage = await mobileCtx.newPage()
 		await stubExternalAssets(mobilePage)
 		await installClsObserver(mobilePage)

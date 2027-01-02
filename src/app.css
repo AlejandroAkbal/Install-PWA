@@ -268,7 +268,7 @@
 		border: 1px solid var(--border-strong);
 		background-color: var(--bg-page);
 		color: var(--ink);
-		font-size: 0.9375rem;
+		font-size: 1rem;
 		line-height: 1.4;
 		transition: border-color 0.15s ease;
 	}
