@@ -13,7 +13,7 @@
 		whatsapp: { bg: '#dcfce7', fg: '#16a34a' },
 		pinterest: { bg: '#ffe4e6', fg: '#be123c' },
 		starbucks: { bg: '#d1fae5', fg: '#047857' },
-		hulu: { bg: '#dcfce7', fg: '#15803d' }
+		reddit: { bg: '#ffedd5', fg: '#ea580c' }
 	}
 
 	$: style = BADGE_STYLES[icon] ?? { bg: '#e2e8f0', fg: '#0f172a' }
@@ -128,8 +128,44 @@
 			<path d="M5 19h12" />
 			<path d="M9 4.5v1.5M13 4.5v1.5" />
 		</svg>
-	{:else if icon === 'hulu'}
-		<span class="text-sm font-extrabold leading-none tracking-tight">h</span>
+	{:else if icon === 'reddit'}
+		<svg
+			class="h-4 w-4"
+			fill="none"
+			stroke="currentColor"
+			stroke-linecap="round"
+			stroke-linejoin="round"
+			stroke-width="2"
+			viewBox="0 0 24 24"
+		>
+			<circle
+				cx="12"
+				cy="14"
+				r="6"
+			/>
+			<path d="M12 8V5l3.5-1" />
+			<circle
+				cx="17"
+				cy="4"
+				fill="currentColor"
+				r="1"
+				stroke="none"
+			/>
+			<circle
+				cx="10"
+				cy="13.5"
+				fill="currentColor"
+				r="1"
+				stroke="none"
+			/>
+			<circle
+				cx="14"
+				cy="13.5"
+				fill="currentColor"
+				r="1"
+				stroke="none"
+			/>
+		</svg>
 	{:else}
 		<span class="text-sm font-bold leading-none">{name.slice(0, 1).toUpperCase()}</span>
 	{/if}

@@ -1,11 +1,11 @@
 <script>
 	import { onDestroy, onMount } from 'svelte'
 	import { browser } from '$app/environment'
+	import { page } from '$app/stores'
+	import BrowserSwitchBanner from '$lib/components/BrowserSwitchBanner.svelte'
+	import GuideIcon from '$lib/components/GuideIcon.svelte'
 	import InstallGuide from '$lib/components/InstallGuide.svelte'
 	import { GUIDES } from '$lib/data/guides.js'
-
-	const GUIDE_LINK =
-		'font-medium text-sky-700 underline decoration-sky-700/40 underline-offset-2 hover:text-sky-800 hover:decoration-sky-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2'
 	import { detectDevice } from '$lib/device.js'
 
 	/** @type {import('./$types').PageData} */
@@ -20,13 +20,12 @@
 		hydrated = true
 	})
 
+	$: debugInApp = browser ? $page.url.searchParams.get('inapp') : null
+	$: debugBrowser = browser ? $page.url.searchParams.get('browser') : null
+
 	let feedback = ''
 	/** @type {ReturnType<typeof setTimeout> | undefined} */
 	let feedbackTimer
-
-	let bannerFeedback = ''
-	/** @type {ReturnType<typeof setTimeout> | undefined} */
-	let bannerFeedbackTimer
 
 	let lastDomain = ''
 	let actionGeneration = 0
@@ -34,15 +33,12 @@
 		lastDomain = domain
 		actionGeneration += 1
 		feedback = ''
-		bannerFeedback = ''
 		clearTimeout(feedbackTimer)
-		clearTimeout(bannerFeedbackTimer)
 	}
 
 	onDestroy(() => {
 		actionGeneration += 1
 		clearTimeout(feedbackTimer)
-		clearTimeout(bannerFeedbackTimer)
 	})
 
 	/**
@@ -94,15 +90,6 @@
 				: 'Sharing is unavailable here. Copy the URL from the address bar.'
 		)
 	}
-
-	async function copyLinkFromBanner() {
-		const generation = actionGeneration
-		const copied = await writeClipboard()
-		if (generation !== actionGeneration) return
-		bannerFeedback = copied ? 'Link copied to clipboard' : 'Could not copy the link. Copy it from the address bar.'
-		clearTimeout(bannerFeedbackTimer)
-		bannerFeedbackTimer = setTimeout(() => (bannerFeedback = ''), 3000)
-	}
 </script>
 
 <InstallGuide
@@ -111,52 +98,35 @@
 	mode="full"
 >
 	<svelte:fragment slot="banner">
-		{#if !hydrated || device.isWebView}
-			<div
-				class="webview-banner"
-				role="status"
-			>
-				<div class="min-w-0">
-					<p class="webview-banner-title">
-						Open this page in your browser to install
-						<output title={domain}>{domain}</output>
-					</p>
-					<p class="webview-banner-body">
-						You are in an in-app browser. Open the link in Safari or Chrome, or copy it and paste it there.
-					</p>
-					{#if bannerFeedback}
-						<p class="webview-banner-feedback">{bannerFeedback}</p>
-					{/if}
-				</div>
-				<button
-					class="webview-banner-button"
-					type="button"
-					on:click={copyLinkFromBanner}
-				>
-					Copy link
-				</button>
-			</div>
-		{/if}
+		<BrowserSwitchBanner
+			{debugBrowser}
+			{debugInApp}
+			{device}
+			{domain}
+			{hydrated}
+			mode="full"
+		/>
 	</svelte:fragment>
 </InstallGuide>
 
-<div class="mx-auto w-full max-w-[980px] space-y-6 px-4 pb-12 pt-6 min-[380px]:px-5 sm:px-7">
-	<section
-		class="guide-footer flex w-full flex-col items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3.5 py-3.5 shadow-sm sm:px-5 sm:py-4"
-	>
-		<div class="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-2 sm:gap-x-3">
-			<h2 class="sr-only text-xs font-semibold text-slate-900 min-[560px]:not-sr-only md:text-sm">
-				Found this useful?
-			</h2>
+<div class="guide-below">
+	<div class="mx-auto w-full max-w-[940px] px-5 pb-12 pt-7 sm:px-6">
+		<section
+			class="guide-footer flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-4"
+		>
+			<div class="min-w-0">
+				<h2 class="text-sm font-semibold text-slate-900">Share this install guide</h2>
+				<p class="mt-0.5 truncate font-mono text-xs text-slate-500">
+					installpwa.com/from/{domain}
+				</p>
+			</div>
 
-			<div class="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
-				<!-- Copy button -->
+			<div class="flex shrink-0 flex-wrap items-center gap-2">
 				<button
-					class="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 sm:gap-1.5 sm:px-3 md:h-9 md:text-sm"
+					class="ds-btn-primary ds-focus !min-h-[40px] !px-4"
 					type="button"
 					on:click={copyUrl}
 				>
-					<!-- Heroicon name: outline/clipboard-copy -->
 					<svg
 						aria-hidden="true"
 						class="h-4 w-4"
@@ -172,17 +142,14 @@
 							stroke-linejoin="round"
 						/>
 					</svg>
-
-					Copy URL
+					Copy link
 				</button>
 
-				<!-- Share button -->
 				<button
-					class="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 sm:gap-1.5 sm:px-3 md:h-9 md:text-sm"
+					class="ds-btn-secondary ds-focus !min-h-[40px] !px-4"
 					type="button"
 					on:click={shareUrl}
 				>
-					<!-- Heroicon name: outline/share -->
 					<svg
 						aria-hidden="true"
 						class="h-4 w-4"
@@ -198,203 +165,232 @@
 							stroke-linejoin="round"
 						/>
 					</svg>
-
 					Share
 				</button>
+			</div>
 
+			{#if feedback}
+				<p
+					aria-live="polite"
+					class="guide-footer-feedback w-full text-xs font-medium text-slate-900 sm:text-sm"
+					role="status"
+				>
+					{feedback}
+				</p>
+			{/if}
+		</section>
+
+		<section
+			aria-labelledby="guide-questions-heading"
+			class="guide-questions w-full pt-8 text-left text-slate-700"
+		>
+			<h2
+				class="text-lg font-bold tracking-tight text-slate-900 sm:text-xl"
+				id="guide-questions-heading"
+			>
+				Questions about installing <span class="[overflow-wrap:anywhere]">{domain}</span>
+			</h2>
+
+			<div class="mt-4 divide-y divide-slate-200 border-y border-slate-200">
+				<details class="faq-item group py-3.5">
+					<summary
+						class="ds-focus flex cursor-pointer list-none items-center justify-between gap-4 rounded-md text-sm font-semibold text-slate-900 sm:text-[15px]"
+					>
+						<span>Do I need an app store or a file?</span>
+						<svg
+							aria-hidden="true"
+							class="faq-chevron h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 group-open:rotate-180"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							viewBox="0 0 24 24"
+						>
+							<path
+								d="M6 9l6 6 6-6"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							/>
+						</svg>
+					</summary>
+					<p class="mt-2.5 pr-6 text-sm leading-relaxed text-slate-600">
+						No. These steps add the website itself to your device. You do not have to download an APK or another file.
+					</p>
+				</details>
+
+				<details class="faq-item group py-3.5">
+					<summary
+						class="ds-focus flex cursor-pointer list-none items-center justify-between gap-4 rounded-md text-sm font-semibold text-slate-900 sm:text-[15px]"
+					>
+						<span>Is it the same as the website?</span>
+						<svg
+							aria-hidden="true"
+							class="faq-chevron h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 group-open:rotate-180"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							viewBox="0 0 24 24"
+						>
+							<path
+								d="M6 9l6 6 6-6"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							/>
+						</svg>
+					</summary>
+					<p class="mt-2.5 pr-6 text-sm leading-relaxed text-slate-600">
+						Yes. It opens the same website in its own window, so there is nothing to update yourself.
+					</p>
+				</details>
+
+				<details class="faq-item group py-3.5">
+					<summary
+						class="ds-focus flex cursor-pointer list-none items-center justify-between gap-4 rounded-md text-sm font-semibold text-slate-900 sm:text-[15px]"
+					>
+						<span>I do not see the install option</span>
+						<svg
+							aria-hidden="true"
+							class="faq-chevron h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 group-open:rotate-180"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							viewBox="0 0 24 24"
+						>
+							<path
+								d="M6 9l6 6 6-6"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							/>
+						</svg>
+					</summary>
+					<p class="mt-2.5 pr-6 text-sm leading-relaxed text-slate-600">
+						Open the page in Safari on iPhone and iPad, or in Chrome on Android and computers. Apps like Instagram open
+						links in their own browser, where the option is missing.
+						<a
+							class="ds-link ds-focus"
+							href="/guides/in-app-browsers">See the in-app browser guide</a
+						>.
+					</p>
+				</details>
+
+				<details class="faq-item group py-3.5">
+					<summary
+						class="ds-focus flex cursor-pointer list-none items-center justify-between gap-4 rounded-md text-sm font-semibold text-slate-900 sm:text-[15px]"
+					>
+						<span>How do I remove it?</span>
+						<svg
+							aria-hidden="true"
+							class="faq-chevron h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 group-open:rotate-180"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							viewBox="0 0 24 24"
+						>
+							<path
+								d="M6 9l6 6 6-6"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							/>
+						</svg>
+					</summary>
+					<p class="mt-2.5 pr-6 text-sm leading-relaxed text-slate-600">
+						On phones, touch and hold the icon on
+						<a
+							class="ds-link ds-focus"
+							href="/guides/ios-safari">iPhone and iPad</a
+						>
+						(Remove App) or
+						<a
+							class="ds-link ds-focus"
+							href="/guides/samsung-browser">Samsung Galaxy</a
+						>
+						(Apps screen &gt; Uninstall), or open Settings &gt; Apps on
+						<a
+							class="ds-link ds-focus"
+							href="/guides/android-chrome">Android Chrome</a
+						>. On computers, uninstall from the app window menu or browser apps list in Chrome or Edge, or use the web
+						apps button in Windows Firefox (see the
+						<a
+							class="ds-link ds-focus"
+							href="/guides/windows-mac-chrome-edge">Windows and Mac guide</a
+						>), or drag the app from Home &gt; Applications to the Trash on
+						<a
+							class="ds-link ds-focus"
+							href="/guides/macos-safari">Mac Safari</a
+						>.
+					</p>
+				</details>
+			</div>
+
+			<nav
+				aria-label="Device install guides"
+				class="mt-8 pt-2 text-sm"
+			>
+				<div class="flex items-baseline justify-between gap-3">
+					<p class="font-semibold text-slate-900">Step-by-step device guides</p>
+					<a
+						class="ds-link ds-focus text-xs font-semibold"
+						href="/guides">View all →</a
+					>
+				</div>
+				<ul class="mt-3 flex flex-wrap gap-2">
+					{#each GUIDES as guide (guide.slug)}
+						<li>
+							<a
+								class="ds-chip ds-focus gap-2 !bg-white"
+								href={`/guides/${guide.slug}`}
+							>
+								<GuideIcon
+									className="h-4 w-4 shrink-0 text-slate-600"
+									icon={guide.icon}
+								/>
+								<span>{guide.shortTitle}</span>
+							</a>
+						</li>
+					{/each}
+				</ul>
+			</nav>
+		</section>
+
+		<section
+			aria-labelledby="owner-callout-heading"
+			class="mt-8 flex flex-col gap-4 border-t border-slate-200 pt-7 sm:flex-row sm:items-center sm:justify-between"
+		>
+			<div class="min-w-0">
+				<h2
+					class="text-base font-bold text-slate-900"
+					id="owner-callout-heading"
+				>
+					Run <span class="[overflow-wrap:anywhere]">{domain}</span> or your own site?
+				</h2>
+				<p class="mt-1 text-sm text-slate-600">
+					Embed these live install steps on your site or check if Chrome shows an automatic install prompt.
+				</p>
+			</div>
+			<div class="flex shrink-0 flex-wrap gap-2">
 				<a
-					class="whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-medium text-slate-700 underline decoration-slate-400 underline-offset-2 hover:text-sky-700 hover:decoration-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 md:text-sm"
+					class="ds-btn-primary ds-focus !min-h-[40px]"
+					href="/embed"
+				>
+					Embed on your site
+				</a>
+				<a
+					class="ds-btn-secondary ds-focus !min-h-[40px]"
 					data-sveltekit-preload-data="off"
 					href="/check"
 				>
 					Check PWA
 				</a>
-				<a
-					class="whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-medium text-slate-700 underline decoration-slate-400 underline-offset-2 hover:text-sky-700 hover:decoration-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 md:text-sm"
-					href="/embed"
-				>
-					Embed
-				</a>
 			</div>
-		</div>
-
-		<p
-			aria-live="polite"
-			class="guide-footer-feedback min-h-[1rem] text-xs leading-4 text-slate-600 md:text-sm"
-			role="status"
-		>
-			{feedback}
-		</p>
-	</section>
-
-	<section
-		aria-labelledby="guide-questions-heading"
-		class="guide-questions w-full rounded-2xl border border-slate-200 bg-white p-6 text-left text-slate-700 shadow-sm sm:p-8"
-	>
-		<h2
-			class="text-lg font-bold tracking-tight text-slate-900 sm:text-xl"
-			id="guide-questions-heading"
-		>
-			Questions about installing <span class="[overflow-wrap:anywhere]">{domain}</span>
-		</h2>
-
-		<dl class="mt-5 space-y-5 text-sm leading-relaxed text-slate-700 sm:text-base">
-			<div>
-				<dt class="font-semibold text-slate-900">Do I need an app store or a file?</dt>
-				<dd class="mt-1">
-					No. These steps add the website itself to your device. You do not have to download an APK or another file.
-				</dd>
-			</div>
-
-			<div>
-				<dt class="font-semibold text-slate-900">Is it the same as the website?</dt>
-				<dd class="mt-1">Yes. It opens the same website in its own window, so there is nothing to update yourself.</dd>
-			</div>
-
-			<div>
-				<dt class="font-semibold text-slate-900">I do not see the install option.</dt>
-				<dd class="mt-1">
-					Open the page in Safari on iPhone and iPad, or in Chrome on Android and computers. Apps like Instagram open
-					links in their own browser, where the option is missing.
-					<a
-						class={GUIDE_LINK}
-						href="/guides/in-app-browsers">See the in-app browser guide</a
-					>.
-				</dd>
-			</div>
-
-			<div>
-				<dt class="font-semibold text-slate-900">How do I remove it?</dt>
-				<dd class="mt-1">
-					On phones, touch and hold the icon on
-					<a
-						class={GUIDE_LINK}
-						href="/guides/ios-safari">iPhone and iPad</a
-					>
-					(Remove App) or
-					<a
-						class={GUIDE_LINK}
-						href="/guides/samsung-browser">Samsung Galaxy</a
-					>
-					(Apps screen &gt; Uninstall), or open Settings &gt; Apps on
-					<a
-						class={GUIDE_LINK}
-						href="/guides/android-chrome">Android Chrome</a
-					>. On computers, uninstall from the app window menu or browser apps list in Chrome or Edge, or use the web
-					apps button in Windows Firefox (see the
-					<a
-						class={GUIDE_LINK}
-						href="/guides/windows-mac-chrome-edge">Windows and Mac guide</a
-					>), or drag the app from Home &gt; Applications to the Trash on
-					<a
-						class={GUIDE_LINK}
-						href="/guides/macos-safari">Mac Safari</a
-					>.
-				</dd>
-			</div>
-		</dl>
-
-		<nav
-			aria-label="Device install guides"
-			class="mt-6 border-t border-slate-200 pt-5 text-sm text-slate-700"
-		>
-			<p class="font-semibold text-slate-900">Step-by-step device guides</p>
-			<ul class="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-				<li>
-					<a
-						class={`inline-flex min-h-[44px] items-center ${GUIDE_LINK}`}
-						href="/guides">All guides</a
-					>
-				</li>
-				{#each GUIDES as guide (guide.slug)}
-					<li>
-						<a
-							class={`inline-flex min-h-[44px] items-center ${GUIDE_LINK}`}
-							href={`/guides/${guide.slug}`}>{guide.shortTitle}</a
-						>
-					</li>
-				{/each}
-			</ul>
-		</nav>
-	</section>
+		</section>
+	</div>
 </div>
 
 <style>
-	:global(html:not([data-hydrated='1']):not([data-webview='1'])) .webview-banner {
+	.guide-below {
+		background-color: var(--bg-subtle);
+	}
+
+	.faq-item summary::-webkit-details-marker {
 		display: none;
-	}
-
-	.webview-banner {
-		grid-area: banner;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.5rem;
-		min-width: 0;
-		margin-bottom: 0.625rem;
-		padding: 0.5rem 0.75rem;
-		border: 1px solid #fcd34d;
-		border-radius: 0.75rem;
-		background: #fffbeb;
-		color: #78350f;
-		font-size: 0.75rem;
-		line-height: 1.3;
-		text-align: left;
-	}
-
-	.webview-banner-title {
-		color: #78350f;
-		font-size: 0.8125rem;
-		font-weight: 600;
-	}
-
-	.webview-banner-body {
-		color: #92400e;
-	}
-
-	.webview-banner-button {
-		flex-shrink: 0;
-		height: 28px;
-		padding: 0 10px;
-		border: 1px solid #d97706;
-		border-radius: 8px;
-		background: #fff;
-		color: #78350f;
-		font-size: 0.75rem;
-		font-weight: 600;
-		cursor: pointer;
-	}
-
-	.webview-banner-button:hover {
-		background: #fef3c7;
-	}
-
-	.webview-banner-title output {
-		display: inline-block;
-		max-width: 100%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		vertical-align: bottom;
-		white-space: nowrap;
-	}
-
-	.webview-banner-feedback {
-		font-weight: 500;
-	}
-
-	/* Short windows: the title says enough, so the steps and the picture keep their room. */
-	@media (max-height: 600px) {
-		.webview-banner {
-			margin-bottom: 0.375rem;
-			padding: 0.1875rem 0.5rem;
-		}
-
-		.webview-banner-body {
-			display: none;
-		}
-
-		.webview-banner-title output {
-			max-width: 14ch;
-		}
 	}
 </style>

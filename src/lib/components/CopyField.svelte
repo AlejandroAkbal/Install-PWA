@@ -19,9 +19,6 @@
 	export let textareaEl = null
 	/** @type {() => void} */
 	export let onCopy
-
-	const FOCUS_RING =
-		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2'
 </script>
 
 {#if compact}
@@ -31,7 +28,7 @@
 	>
 	<textarea
 		bind:this={textareaEl}
-		class={`mt-3 block w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 font-mono text-xs text-slate-900 focus-visible:border-sky-700 ${FOCUS_RING}`}
+		class="ds-focus mt-3 block w-full rounded-lg border border-slate-300 bg-slate-50 p-2.5 font-mono text-xs text-slate-900 focus-visible:border-slate-900"
 		{id}
 		readonly
 		{rows}
@@ -45,7 +42,7 @@
 				for={id}>{label}</label
 			>
 			<button
-				class={`inline-flex min-h-[44px] items-center justify-center rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 ${FOCUS_RING}`}
+				class="ds-btn-primary ds-focus"
 				on:click={onCopy}
 				type="button"
 			>
@@ -54,7 +51,7 @@
 		</div>
 		<textarea
 			bind:this={textareaEl}
-			class={`mt-2 block w-full rounded-xl border border-slate-300 bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-900 focus-visible:border-sky-700 ${FOCUS_RING}`}
+			class="ds-focus mt-2 block w-full rounded-lg border border-slate-300 bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-900 focus-visible:border-slate-900"
 			{id}
 			readonly
 			{rows}
@@ -64,9 +61,9 @@
 {/if}
 
 {#if state === 'copied'}
-	<p class="mt-2 text-sm font-medium text-emerald-900">{announceLabel} copied to clipboard.</p>
+	<p class="mt-2 text-sm font-medium text-emerald-800">{announceLabel} copied to clipboard.</p>
 {:else if state === 'blocked'}
-	<p class="mt-2 text-sm font-medium text-amber-950">
+	<p class="mt-2 text-sm font-medium text-amber-900">
 		Clipboard is blocked. The {announceLabel.toLowerCase()} is selected above — press Ctrl+C (or ⌘C) to copy.
 	</p>
 {/if}

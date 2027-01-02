@@ -68,7 +68,6 @@ test('/guides and all six guide pages return 200 with title, canonical, social t
 		)
 		await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', guide.metaDescription)
 		await expect(page.locator('h1')).toHaveText(guide.title)
-		await expect(page.locator(`time[datetime="${GUIDES_LAST_VERIFIED}"]`).first()).toBeVisible()
 		await expect(page.locator('nav[aria-label="Breadcrumb"]')).toContainText(guide.shortTitle)
 
 		const ldText = await page.locator('script[type="application/ld+json"]').textContent()
@@ -76,6 +75,7 @@ test('/guides and all six guide pages return 200 with title, canonical, social t
 		expect(Array.isArray(ld)).toBe(true)
 		expect(ld[0]['@type']).toBe('Article')
 		expect(ld[0].headline).toBe(guide.title)
+		expect(ld[0].dateModified).toBe(`${GUIDES_LAST_VERIFIED}T00:00:00Z`)
 		expect(ld[1]['@type']).toBe('BreadcrumbList')
 		expect(ldText).not.toContain('HowTo')
 		expect(ldText).not.toContain('FAQPage')
@@ -133,7 +133,7 @@ test('internal linking connects homepage, hub, guides, and /check without touchi
 
 	// /from/<domain> links to all device guides below the first screen; /from/<domain>/embed adds none
 	await page.goto(`${BASE}/from/youtube.com`)
-	await expect(page.locator('a[href="/guides"]')).toHaveCount(1)
+	await expect(page.locator('a[href="/guides"]')).toHaveCount(3)
 	for (const guide of GUIDES) {
 		await expect(page.locator(`a[href="/guides/${guide.slug}"]`).first()).toBeAttached()
 	}
@@ -600,7 +600,7 @@ const REJECTED_VIEWPORTS = [
 	{ width: 1280, height: 800 }
 ]
 const REJECTED_ROUTES = [
-	{ name: 'home', path: '/', input: '#website-url', button: 'Show install steps' },
+	{ name: 'home', path: '/', input: '#website-url', button: 'Show steps' },
 	{ name: 'check', path: '/check', input: '#check-url', button: 'Check website' },
 	{ name: 'embed', path: '/embed', input: '#embed-domain', button: 'Generate snippets' },
 	...GUIDES.map((g) => ({
@@ -687,7 +687,7 @@ for (const viewport of REJECTED_VIEWPORTS) {
 				// Valid homepage submit without JavaScript also redirects to /from/<domain> without stray fragment
 				await page.goto(`${BASE}/`)
 				await page.locator('#website-url').fill('youtube.com')
-				await page.getByRole('button', { name: 'Show install steps' }).click()
+				await page.getByRole('button', { name: 'Show steps' }).click()
 				await page.waitForURL(/\/from\/youtube\.com(?:#)?$/)
 				expect(new URL(page.url()).pathname).toBe('/from/youtube.com')
 				expect(new URL(page.url()).hash).toBe('')
@@ -842,7 +842,7 @@ test('homepage and /from/<domain> serve new SEO text, links, and structured data
 	expect(guideHtml).toContain('Questions about installing')
 	expect(guideHtml).toContain('Do I need an app store or a file?')
 	expect(guideHtml).toContain('Is it the same as the website?')
-	expect(guideHtml).toContain('I do not see the install option.')
+	expect(guideHtml).toContain('I do not see the install option')
 	expect(guideHtml).toContain('How do I remove it?')
 	expect(guideHtml).toContain('href="/guides/in-app-browsers"')
 	for (const guide of GUIDES) {
@@ -863,7 +863,7 @@ test('homepage and /from/<domain> serve new SEO text, links, and structured data
 	await expect(noJsPage.getByRole('heading', { name: 'How it works' })).toBeVisible()
 	await expect(noJsPage.getByRole('heading', { name: 'What is a PWA?' })).toBeVisible()
 	await expect(noJsPage.getByRole('heading', { name: 'Popular install guides' })).toBeVisible()
-	await expect(noJsPage.getByRole('heading', { name: 'Device install guides' })).toBeVisible()
+	await expect(noJsPage.getByRole('heading', { name: 'Device & browser guides' })).toBeVisible()
 	const noJsOverflow = await noJsPage.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
 	expect(noJsOverflow).toBeLessThanOrEqual(1)
 

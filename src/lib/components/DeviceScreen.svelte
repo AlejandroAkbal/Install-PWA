@@ -105,6 +105,7 @@
 
 	$: frame = DEVICES[deviceKey].frame
 	$: isIos26 = deviceKey === 'iphone-26'
+	$: isClassicIos = deviceKey === 'iphone-18' || deviceKey === 'ipad-18'
 	$: isMac = deviceKey === 'mac-safari'
 
 	/** @type {string | null} */
@@ -113,6 +114,7 @@
 
 <div
 	class="drawing {frame}"
+	class:classic={isClassicIos}
 	class:mac={isMac}
 >
 	<div class="website">
@@ -145,39 +147,59 @@
 			<span>9:41</span>
 			<StatusSignals platform="apple" />
 		</div>
-		<div class="ios-toolbar">
-			<span class="ios-round frost"><Glyph name="back" /></span>
-			<span class="ios-address frost">
-				<span
-					class="ios-address-button"
-					data-target={isIos26 ? undefined : 'menu'}><Glyph name="page-menu" /></span
-				>
-				<span class="ios-address-text">{domain}</span>
-				<span class="ios-address-button"><Glyph name="reload" /></span>
-			</span>
-			<span
-				class="ios-round frost"
-				data-target={isIos26 ? 'menu' : undefined}><Glyph name={isIos26 ? 'more' : 'tabs'} /></span
-			>
-		</div>
-		<div
-			class="layer pop ios-menu frost"
-			class:from-right={isIos26}
-			data-layer="menu"
-		>
-			{#each isIos26 ? IOS_26_MENU : IOS_27_MENU as row}
-				{#if row}
-					<div
-						class="ios-menu-row"
-						data-target={row[2]}
+		{#if isClassicIos}
+			<div class="ios-classic-bar frost">
+				<span class="ios-classic-address">
+					<span class="ios-address-button"><Glyph name="page-menu" /></span>
+					<span class="ios-address-text">{domain}</span>
+					<span class="ios-address-button"><Glyph name="reload" /></span>
+				</span>
+				<div class="ios-classic-actions">
+					<span><Glyph name="back" /></span>
+					<span><Glyph name="forward" /></span>
+					<span
+						class="ios-classic-share"
+						data-target="share"><Glyph name="share" /></span
 					>
-						<Glyph name={row[0]} /><span>{row[1]}</span>
-					</div>
-				{:else}
-					<div class="separator" />
-				{/if}
-			{/each}
-		</div>
+					<span><Glyph name="book" /></span>
+					<span><Glyph name="tabs" /></span>
+				</div>
+			</div>
+		{:else}
+			<div class="ios-toolbar">
+				<span class="ios-round frost"><Glyph name="back" /></span>
+				<span class="ios-address frost">
+					<span
+						class="ios-address-button"
+						data-target={isIos26 ? undefined : 'menu'}><Glyph name="page-menu" /></span
+					>
+					<span class="ios-address-text">{domain}</span>
+					<span class="ios-address-button"><Glyph name="reload" /></span>
+				</span>
+				<span
+					class="ios-round frost"
+					data-target={isIos26 ? 'menu' : undefined}><Glyph name={isIos26 ? 'more' : 'tabs'} /></span
+				>
+			</div>
+			<div
+				class="layer pop ios-menu frost"
+				class:from-right={isIos26}
+				data-layer="menu"
+			>
+				{#each isIos26 ? IOS_26_MENU : IOS_27_MENU as row}
+					{#if row}
+						<div
+							class="ios-menu-row"
+							data-target={row[2]}
+						>
+							<Glyph name={row[0]} /><span>{row[1]}</span>
+						</div>
+					{:else}
+						<div class="separator" />
+					{/if}
+				{/each}
+			</div>
+		{/if}
 	{:else if frame === 'android'}
 		<div class="camera-hole" />
 		<div class="status">
@@ -278,7 +300,41 @@
 				<span data-target="menu"><Glyph name="install" /></span>
 				<span><Glyph name="star" /></span>
 			</span>
-			<span><Glyph name="kebab" /></span>
+			<span data-target="kebab"><Glyph name="kebab" /></span>
+		</div>
+		<div
+			class="layer pop chrome-menu"
+			data-box
+			data-layer="chrome-menu"
+		>
+			<div class="chrome-menu-row"><Glyph name="new-tab" /><span>New tab</span></div>
+			<div class="chrome-menu-row"><Glyph name="tabs" /><span>New window</span></div>
+			<div class="separator" />
+			<div class="chrome-menu-row"><Glyph name="star" /><span>Bookmarks and lists</span><Glyph name="forward" /></div>
+			<div
+				class="chrome-menu-row"
+				data-target="cast-share"
+			>
+				<Glyph name="share-nodes" /><span>Cast, save, and share</span><Glyph name="forward" />
+			</div>
+			<div class="chrome-menu-row"><Glyph name="tune" /><span>More tools</span><Glyph name="forward" /></div>
+			<div class="separator" />
+			<div class="chrome-menu-row"><Glyph name="gear" /><span>Settings</span></div>
+		</div>
+		<div
+			class="layer pop chrome-submenu"
+			data-box
+			data-layer="chrome-submenu"
+		>
+			<div class="chrome-menu-row"><Glyph name="share-nodes" /><span>Cast…</span></div>
+			<div class="chrome-menu-row"><Glyph name="download" /><span>Save page as…</span></div>
+			<div
+				class="chrome-menu-row"
+				data-target="install-app"
+			>
+				<Glyph name="install" /><span>Install page as app…</span>
+			</div>
+			<div class="chrome-menu-row"><Glyph name="plus" /><span>Create shortcut…</span></div>
 		</div>
 	{/if}
 
@@ -313,16 +369,18 @@
 					</div>
 				{/each}
 			</div>
-			<div class="share-grid">
-				{#each SHARE_ACTIONS as [glyph, lines, target]}
-					<div data-target={target}>
-						<span class="share-action"><Glyph name={glyph} /></span>
-						<span
-							>{lines[0]}{#if lines[1]}<br />{lines[1]}{/if}</span
-						>
-					</div>
-				{/each}
-			</div>
+			{#if !isClassicIos}
+				<div class="share-grid">
+					{#each SHARE_ACTIONS as [glyph, lines, target]}
+						<div data-target={target}>
+							<span class="share-action"><Glyph name={glyph} /></span>
+							<span
+								>{lines[0]}{#if lines[1]}<br />{lines[1]}{/if}</span
+							>
+						</div>
+					{/each}
+				</div>
+			{/if}
 			<div class="share-list">
 				{#each SHARE_LIST as row}
 					{#if row}
@@ -354,7 +412,9 @@
 					<p>https://{domain}/</p>
 				</div>
 			</div>
-			<div class="add-toggle">Open as Web App<i /></div>
+			{#if !isClassicIos}
+				<div class="add-toggle">Open as Web App<i /></div>
+			{/if}
 			<div class="add-note">An icon will be added to your Home Screen so you can quickly access this website.</div>
 			{#if frame === 'iphone'}
 				<div class="keyboard">
@@ -384,7 +444,7 @@
 						src={icon}
 					/><span>Install</span><Glyph name="forward" />
 				</div>
-				<div>
+				<div data-target="shortcut">
 					<AppIcon
 						{domain}
 						src={icon}
@@ -410,6 +470,26 @@
 			<div class="android-shots">
 				<i style:background-image={`url("${capture}")`} />
 				<i style:background-image={`url("${capture}")`} />
+			</div>
+		</div>
+		<div
+			class="layer slide android-sheet android-shortcut-dialog"
+			data-layer="shortcut-confirm"
+		>
+			<strong>Add to Home screen</strong>
+			<div class="android-shortcut-preview">
+				<AppIcon
+					{domain}
+					src={icon}
+				/>
+				<div><b>{domain}</b><small>{domain}</small></div>
+			</div>
+			<div class="android-shortcut-actions">
+				<span class="android-cancel">Cancel</span>
+				<span
+					class="android-button"
+					data-target="shortcut-confirm">Add</span
+				>
 			</div>
 		</div>
 	{:else if isMac}
@@ -719,6 +799,47 @@
 		height: 48px;
 	}
 
+	.ios-classic-bar {
+		position: absolute;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		padding: 10px 18px 26px;
+		border-top: 1px solid var(--line);
+	}
+
+	.ios-classic-address {
+		display: flex;
+		align-items: center;
+		height: 44px;
+		padding: 0 6px;
+		border-radius: 14px;
+		background: var(--row);
+		font-size: 17px;
+	}
+
+	.ios-classic-actions {
+		--glyph: 22px;
+		display: grid;
+		grid-template-columns: repeat(5, 1fr);
+		align-items: center;
+		justify-items: center;
+		height: 46px;
+		margin-top: 6px;
+	}
+
+	.ios-classic-actions > span {
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		border-radius: 22px;
+	}
+
+	.ios-classic-share {
+		color: #0a84ff;
+	}
+
 	.ios-round {
 		display: grid;
 		flex: none;
@@ -800,6 +921,10 @@
 		height: 742px;
 	}
 
+	.iphone.classic .share-sheet {
+		height: 556px;
+	}
+
 	.ipad .share-sheet {
 		top: 84px;
 		right: 46px;
@@ -810,7 +935,8 @@
 		transform-origin: 70% 0;
 	}
 
-	.ipad .share-sheet:global(.tall) {
+	.ipad .share-sheet:global(.tall),
+	.ipad.classic .share-sheet {
 		--list-display: block;
 	}
 
@@ -1798,5 +1924,115 @@
 		margin-top: 3px;
 		color: #5f6368;
 		font-size: smaller;
+	}
+
+	.chrome-menu,
+	.chrome-submenu {
+		--glyph: 16px;
+		z-index: 8;
+		padding: 6px 0;
+		border-radius: 10px;
+		background: #fff;
+		box-shadow:
+			0 0 0 1px rgba(0, 0, 0, 0.08),
+			0 10px 30px rgba(0, 0, 0, 0.24);
+		color: #1f1f1f;
+		font-size: 13px;
+		transform-origin: 100% 0;
+	}
+
+	.chrome-menu {
+		top: 84px;
+		right: 10px;
+		width: 248px;
+	}
+
+	.chrome-submenu {
+		top: 176px;
+		right: 254px;
+		width: 218px;
+	}
+
+	.chrome-menu-row {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		height: 32px;
+		padding: 0 14px;
+		white-space: nowrap;
+	}
+
+	.chrome-menu-row span {
+		flex: 1;
+	}
+
+	.chrome-menu .separator {
+		margin: 5px 0;
+	}
+
+	.android-shortcut-dialog {
+		padding: 22px 20px 26px;
+	}
+
+	.android-shortcut-dialog > strong {
+		display: block;
+		margin-bottom: 18px;
+		font-size: 18px;
+		font-weight: 500;
+	}
+
+	.android-shortcut-preview {
+		--icon-size: 46px;
+		--icon-radius: 12px;
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		margin-bottom: 22px;
+		padding: 12px 14px;
+		border-radius: 14px;
+		background: var(--card);
+	}
+
+	.android-shortcut-preview > div {
+		min-width: 0;
+	}
+
+	.android-shortcut-preview b,
+	.android-shortcut-preview small {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.android-shortcut-preview small {
+		margin-top: 2px;
+		color: var(--muted);
+		font-size: 13px;
+	}
+
+	.android-shortcut-actions {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 10px;
+	}
+
+	.android-cancel {
+		display: grid;
+		place-items: center;
+		height: 40px;
+		padding: 0 18px;
+		border-radius: 20px;
+		color: var(--muted);
+		font-size: 15px;
+		font-weight: 500;
+	}
+
+	.android-shortcut-actions .android-button {
+		margin-left: 0;
+		height: 40px;
+		display: grid;
+		place-items: center;
 	}
 </style>

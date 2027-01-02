@@ -141,6 +141,17 @@ export function createPicturePlayer(stage, device, { still, onStep, onPlaying })
 
 		body.style.transform = `translate(${x}px, ${y}px) scale(${scale})`
 
+		// Keep the Pause/Play button anchored near the visible device frame on tablet & desktop.
+		const visRight = Math.min(stageWidth, x + width)
+		const visBottom = Math.min(stageHeight, y + height)
+		const playRight = Math.max(8, Math.round(stageWidth - visRight + 10))
+		const playBottom = Math.max(8, Math.round(stageHeight - visBottom + 10))
+		const host = stage.parentElement
+		if (host) {
+			host.style.setProperty('--play-right', `${playRight}px`)
+			host.style.setProperty('--play-bottom', `${playBottom}px`)
+		}
+
 		const fadeTop = y < -2 ? 26 : 0
 		const fadeBottom = y + height > stageHeight + 2 ? 26 : 0
 		const mask = `linear-gradient(${fadeTop ? 'transparent' : '#000'} 0, #000 ${fadeTop}px, #000 calc(100% - ${fadeBottom}px), ${fadeBottom ? 'transparent' : '#000'} 100%)`

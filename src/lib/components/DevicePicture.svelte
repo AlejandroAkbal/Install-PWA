@@ -13,8 +13,11 @@
 	export let icon
 	/** @type {number} The highlighted step, written by the player. */
 	export let step = 1
+	/** @type {import('$lib/data/devices.js').Phase[] | undefined} */
+	export let phases = undefined
 
-	const device = DEVICES[deviceKey]
+	const baseDevice = DEVICES[deviceKey]
+	const device = phases ? { ...baseDevice, phases } : baseDevice
 
 	/** @type {HTMLElement} */
 	let stage
@@ -270,8 +273,8 @@
 
 	.play-button {
 		position: absolute;
-		right: 0;
-		bottom: 4px;
+		right: var(--play-right, 8px);
+		bottom: var(--play-bottom, 8px);
 		z-index: 3;
 		display: grid;
 		place-items: center;

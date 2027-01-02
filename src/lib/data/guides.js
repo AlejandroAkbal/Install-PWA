@@ -20,6 +20,7 @@ export const GUIDES_LAST_VERIFIED_LABEL = 'December 22, 2026'
  *   covers: string,
  *   quickAction: string,
  *   directAnswer: string,
+ *   quickSteps: string[],
  *   stepGroups: StepGroup[],
  *   verifyPoints: string[],
  *   removeGroups: StepGroup[],
@@ -40,16 +41,22 @@ export const GUIDES = [
 		metaDescription:
 			'Step-by-step Safari guide to add any website to your iPhone or iPad Home Screen with Open as Web App, verify it works, and remove it.',
 		cardSummary: 'Add any site to your Home Screen in Safari using Share, Add to Home Screen, and Open as Web App.',
-		covers: 'iOS 26–27 and iPadOS 26–27 (Safari); includes Bottom/Top tab bar layout',
+		covers: 'iPhone and iPad using Safari',
 		quickAction: 'Share → Add to Home Screen → Open as Web App',
 		directAnswer:
 			'Open the website in Safari, open Share, tap Add to Home Screen, keep Open as Web App turned on, and tap Add. Safari places an icon on your Home Screen that opens the website in its own app window without browser toolbars. On iOS 26 and iPadOS 26 or later, this works for any website.',
+		quickSteps: [
+			'Open the website in **Safari**.',
+			'Tap **Share** (on iOS 26+ Compact tabs, tap **•••** or **Page Menu** first).',
+			'Tap **Add to Home Screen** and keep **Open as Web App** turned on.',
+			'Tap **Add** — the icon opens full screen like an app.'
+		],
 		stepGroups: [
 			{
 				label: 'On iPhone (Safari)',
 				steps: [
 					'Open the **Safari** app on your iPhone and go to the website.',
-					'Tap the **Page Menu** button (or the **More** button on iOS 26), then tap **Share**. If your Safari Tabs layout is set to Bottom or Top, tap the **Share** button directly.',
+					'Tap **Share** in the toolbar. If your iPhone uses the default iOS 26+ Compact bar, tap **More** (•••) or **Page Menu** first, then tap **Share**.',
 					'If **Add to Home Screen** is not in the list, tap **View More** to open the full list.',
 					'Scroll down the list of options and tap **Add to Home Screen**.',
 					'Make sure **Open as Web App** is turned on (Safari 26 and later turn it on by default).',
@@ -98,6 +105,11 @@ export const GUIDES = [
 				title: 'You opened the link from Instagram, TikTok, or Facebook',
 				answer:
 					'In-app browsers inside social apps hide Safari controls. Open the page in **Safari** first, then add it to your Home Screen.'
+			},
+			{
+				title: 'Using Brave, DuckDuckGo, or another browser on iPhone',
+				answer:
+					'Some iPhone browsers such as Brave and Arc do not include **Add to Home Screen**. Open the site in **Safari**, then tap Share → **Add to Home Screen**.'
 			},
 			{
 				title: 'Using Chrome on iPhone or iPad instead of Safari',
@@ -152,10 +164,16 @@ export const GUIDES = [
 		metaDescription:
 			'Install any website as a web app in Google Chrome on Android using More > Install and create shortcut > Install, check it, and uninstall it.',
 		cardSummary: 'Install a web app or Home screen shortcut in Google Chrome on Android phones and tablets.',
-		covers: 'Android phones and tablets with Google Chrome',
+		covers: 'Android phones and tablets using Chrome',
 		quickAction: 'More (⋮) → Install and create shortcut → Install',
 		directAnswer:
 			'Open the website in Chrome on Android, tap More (three dots) next to the address bar, tap Install and create shortcut, and tap Install. Chrome installs the web app to your Home screen and app launcher so it opens in its own window. On older Chrome versions, the menu option is labeled Add to Home screen.',
+		quickSteps: [
+			'Open the website in **Chrome** on Android.',
+			'Tap **More (⋮)** next to the address bar.',
+			'Tap **Install and create shortcut** (or **Add to Home screen** on older Chrome).',
+			'Tap **Install** to add it to your Home screen and app drawer.'
+		],
 		stepGroups: [
 			{
 				label: 'Install a web app in Chrome on Android',
@@ -247,10 +265,15 @@ export const GUIDES = [
 		metaDescription:
 			'Install websites as apps in Samsung Browser on Galaxy and Android phones using the address bar plus icon or browser menu, and remove them.',
 		cardSummary: 'Use the "+" install badge in the URL bar or the browser menu on Samsung Galaxy and Android.',
-		covers: 'Samsung Browser for Android (Samsung Galaxy and other Android devices)',
+		covers: 'Samsung Galaxy and Android phones using Samsung Browser',
 		quickAction: 'URL bar "+" icon or Menu → Add page to → Home screen',
 		directAnswer:
 			'Open the website in Samsung Browser (formerly Samsung Internet) and tap the "+" icon in the address bar when it appears, or open the browser menu and select Add page to > Home screen (older versions show Add shortcut on Home screen). On Samsung Galaxy phones and tablets, qualifying web apps install as standalone Android apps. On non-Samsung Android devices, Samsung Browser creates a Home screen shortcut.',
+		quickSteps: [
+			'Open the website in **Samsung Browser** (formerly Samsung Internet).',
+			'Tap the **+** icon in the address bar when it appears — or open **Menu (≡) → Add page to → Home screen**.',
+			'Tap **Add** to install it to your Home screen (and Apps screen on Galaxy devices).'
+		],
 		stepGroups: [
 			{
 				label: 'Using the address bar "+" icon (qualifying PWAs)',
@@ -340,10 +363,15 @@ export const GUIDES = [
 		metaDescription:
 			'Turn any webpage into a Mac web app in Safari with File > Add to Dock, check Spotlight and Dock, and delete it from your home Applications folder.',
 		cardSummary: 'Save any webpage to your Mac Dock using Safari’s File > Add to Dock on macOS Sonoma 14 or later.',
-		covers: 'macOS Sonoma 14 or later (including macOS 26) with Safari',
+		covers: 'Mac computers using Safari',
 		quickAction: 'File → Add to Dock (or Share → Add to Dock)',
 		directAnswer:
 			'Open the webpage in Safari on your Mac, choose File > Add to Dock from the menu bar (or click Share > Add to Dock), enter a name, and click Add. Safari saves the web app in your home folder’s Applications folder and adds it to your Dock. Each Safari web app runs independently with its own window and cookies.',
+		quickSteps: [
+			'Open the webpage in **Safari** on macOS Sonoma 14 or later.',
+			'Click **File → Add to Dock** (or **Share → Add to Dock**).',
+			'Name the app and click **Add** — it opens in its own Dock window with separate cookies.'
+		],
 		stepGroups: [
 			{
 				label: 'Create a web app in Safari on Mac',
@@ -415,10 +443,16 @@ export const GUIDES = [
 			'Install any website as a desktop app in Chrome or Edge on Windows and Mac, or in Firefox on Windows only (143+). Includes verification and uninstall steps.',
 		cardSummary:
 			'Install any site as a desktop app in Chrome or Edge on Windows and Mac, or in Firefox on Windows only.',
-		covers: 'Windows and macOS with Google Chrome or Microsoft Edge; Firefox on Windows only (143+)',
+		covers: 'Windows and Mac (Chrome or Edge), plus Firefox on Windows only',
 		quickAction: 'Address bar Install / web apps button or browser menu → Install as app',
 		directAnswer:
 			'In Chrome, click the Install icon in the address bar or choose More > Cast, save, and share > Install page as app. In Microsoft Edge, click the App available icon in the address bar or choose Settings and more (…) > More tools > Apps > Install this site as an app. In Firefox on Windows (version 143+, or 150+ from the Microsoft Store), click the web apps button (Add tab to taskbar) in the address bar. Chrome and Edge apps can be managed at chrome://apps or edge://apps.',
+		quickSteps: [
+			'**Chrome:** Click the address bar **Install** icon, or **More (⋮) → Cast, save, and share → Install page as app**.',
+			'**Edge:** Click **App available** in the address bar, or **… → More tools → Apps → Install this site as an app**.',
+			'**Firefox (Windows 143+):** Click **Add tab to taskbar** in the address bar.',
+			'Manage installed apps anytime at `chrome://apps` or `edge://apps`.'
+		],
 		stepGroups: [
 			{
 				label: 'Google Chrome (Windows and Mac)',
@@ -557,11 +591,16 @@ export const GUIDES = [
 			'Open a website from Instagram, Facebook, or TikTok in Safari, Chrome, or Samsung Browser so you can install it to your Home Screen.',
 		cardSummary:
 			'Leave the in-app browser in Instagram, Facebook, or TikTok so your real browser can install the site.',
-		covers: 'iPhone, iPad, and Android links opened inside Instagram, Facebook, TikTok, and similar apps',
+		covers: 'Links opened inside Instagram, Facebook, TikTok, and similar apps',
 		quickAction:
 			'Instagram/Facebook: More → Open in external browser. TikTok: copy link into Safari, Chrome, or Samsung Browser.',
 		directAnswer:
 			'Links tapped inside Instagram, Facebook, or TikTok open in a built-in in-app browser that hides your phone’s Add to Home Screen and Install controls. In Instagram and Facebook, open the top-right More menu and tap Open in external browser. In TikTok—or any app without an external browser menu option—copy the link, open Safari, Chrome, or Samsung Browser, paste the address, and install the website from there.',
+		quickSteps: [
+			'**Instagram & Facebook:** Tap **•••** (top right) → **Open in external browser**.',
+			'**TikTok & other apps:** Copy the link and paste it into **Safari**, **Chrome**, or **Samsung Browser**.',
+			'Once the page opens in your real browser, install it to your Home Screen as usual.'
+		],
 		stepGroups: [
 			{
 				label: 'From Instagram or Facebook (documented by Meta)',
@@ -817,7 +856,7 @@ export function shouldOmitTitleSuffix(title) {
 }
 
 /**
- * @typedef {'youtube' | 'instagram' | 'spotify' | 'telegram' | 'whatsapp' | 'pinterest' | 'starbucks' | 'hulu'} SiteBadgeIcon
+ * @typedef {'youtube' | 'instagram' | 'spotify' | 'telegram' | 'whatsapp' | 'pinterest' | 'starbucks' | 'reddit'} SiteBadgeIcon
  * @typedef {{ domain: string, name: string, icon: SiteBadgeIcon }} PopularSite
  */
 
@@ -827,10 +866,10 @@ export const POPULAR_SITES = [
 	{ domain: 'instagram.com', name: 'Instagram', icon: 'instagram' },
 	{ domain: 'open.spotify.com', name: 'Spotify', icon: 'spotify' },
 	{ domain: 'web.telegram.org', name: 'Telegram', icon: 'telegram' },
-	{ domain: 'whatsapp.com', name: 'WhatsApp', icon: 'whatsapp' },
+	{ domain: 'web.whatsapp.com', name: 'WhatsApp', icon: 'whatsapp' },
 	{ domain: 'pinterest.com', name: 'Pinterest', icon: 'pinterest' },
 	{ domain: 'starbucks.com', name: 'Starbucks', icon: 'starbucks' },
-	{ domain: 'hulu.com', name: 'Hulu', icon: 'hulu' }
+	{ domain: 'reddit.com', name: 'Reddit', icon: 'reddit' }
 ]
 
 export const POPULAR_GUIDE_DOMAINS = POPULAR_SITES.map((site) => site.domain)

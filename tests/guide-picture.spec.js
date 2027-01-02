@@ -222,11 +222,11 @@ test('with the keyboard: tabs, steps, pause and credit, each with a clear name',
 
 	const names = [
 		'iPhone',
-		'1 Tap the Page Menu button left of the address',
-		'2 Tap Share see it? Start here',
+		'1 Tap the Page Menu button Page Menu',
+		'2 Tap Share',
 		'3 Tap View More',
 		'4 Tap Add to Home Screen',
-		'5 Tap Add top right',
+		'5 Tap Add',
 		'Pause the pictures',
 		'Add this to your site'
 	]
@@ -395,4 +395,68 @@ test.describe('on another website', () => {
 			await context.close()
 		})
 	}
+})
+
+test('Computer and Android interactive visual fallback guides toggle cleanly with real targets', async ({
+	browser
+}) => {
+	// Computer fallback: Chrome menu -> Cast, save, and share -> Install page as app -> Install
+	const deskCtx = await visitorContext(browser, VISITORS.desktop, { viewport: { width: 1024, height: 680 } })
+	const deskPage = await deskCtx.newPage()
+	await stubExternal(deskPage)
+	await deskPage.goto(`${BASE}/from/youtube.com`)
+	await expect(deskPage.locator('.step')).toHaveCount(2)
+	await deskPage.getByRole('button', { name: 'No install icon? Show menu steps' }).click()
+	await expect(deskPage.locator('.step')).toHaveCount(4)
+	await expect(deskPage.locator('.steps-pane')).toContainText('Install page as app')
+	await deskPage.locator('.step').nth(2).click()
+	await expect(deskPage.locator('.stage')).toHaveAttribute('data-phase', '2')
+	await expect(deskPage.locator('[data-target="install-app"]')).toBeVisible()
+	await deskPage.getByRole('button', { name: 'Back to address bar icon' }).click()
+	await expect(deskPage.locator('.step')).toHaveCount(2)
+	await deskCtx.close()
+
+	// Android fallback: Install greyed out -> Create shortcut -> Add
+	const andCtx = await visitorContext(browser, VISITORS.android, {
+		viewport: { width: 393, height: 852 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const andPage = await andCtx.newPage()
+	await stubExternal(andPage)
+	await andPage.goto(`${BASE}/from/youtube.com`)
+	await andPage.getByRole('button', { name: 'Install greyed out? Show Create shortcut' }).click()
+	await expect(andPage.locator('.steps-pane')).toContainText('Create shortcut')
+	await andPage.locator('.step').nth(3).click()
+	await expect(andPage.locator('.stage')).toHaveAttribute('data-phase', '3')
+	await expect(andPage.locator('[data-target="shortcut-confirm"]')).toBeVisible()
+	await andPage.getByRole('button', { name: 'Back to Install steps' }).click()
+	await expect(andPage.locator('.steps-pane')).toContainText('Install again')
+	await andCtx.close()
+})
+
+test('embed presets center the credit at Minimal/Compact and show the visual preview at Standard on phones', async ({
+	browser
+}) => {
+	const context = await visitorContext(browser, VISITORS.iphone, {
+		viewport: { width: 393, height: 360 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+	await stubExternal(page)
+
+	// Standard 360px on phone: visual preview visible and credit centered
+	await page.goto(`${BASE}/from/youtube.com/embed`)
+	const stdBox = await page.locator('.stage').boundingBox()
+	expect(stdBox && stdBox.height).toBeGreaterThanOrEqual(100)
+
+	for (const height of [360, 240, 180]) {
+		await page.setViewportSize({ width: 393, height })
+		const credit = await page.locator('.credit a').boundingBox()
+		expect(credit, `height ${height}: credit visible`).not.toBeNull()
+		const centerDiff = Math.abs((credit?.x ?? 0) + (credit?.width ?? 0) / 2 - 393 / 2)
+		expect(centerDiff, `height ${height}: credit centered`).toBeLessThan(8)
+	}
+	await context.close()
 })

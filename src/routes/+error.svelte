@@ -3,7 +3,7 @@
 	import { page } from '$app/stores'
 
 	const FOCUS_RING =
-		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2'
+		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2'
 
 	$: status = $page.status || 500
 	$: isServerError = status >= 500
@@ -100,7 +100,7 @@
 
 				<div class="mt-6 flex flex-wrap gap-3">
 					<a
-						class={`inline-flex min-h-[44px] items-center justify-center rounded-lg bg-sky-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-800 ${FOCUS_RING}`}
+						class={`inline-flex min-h-[44px] items-center justify-center rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 ${FOCUS_RING}`}
 						href="/"
 					>
 						Go to homepage
@@ -129,7 +129,7 @@
 					target="_blank"
 				>
 					Alejandro Akbal</a
-				>.
+				>
 			</div>
 		</footer>
 	</div>

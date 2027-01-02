@@ -1,20 +1,11 @@
 <script>
 	import { onMount } from 'svelte'
 	import GuideIcon from '$lib/components/GuideIcon.svelte'
-	import {
-		buildGuidesHubStructuredData,
-		GUIDES,
-		GUIDES_LAST_VERIFIED,
-		GUIDES_LAST_VERIFIED_LABEL,
-		matchGuideForDevice
-	} from '$lib/data/guides.js'
+	import { buildGuidesHubStructuredData, GUIDES, matchGuideForDevice } from '$lib/data/guides.js'
 	import { detectDevice } from '$lib/device.js'
 
 	/** @type {import('./$types').PageData} */
 	export let data
-
-	const FOCUS_RING =
-		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2'
 
 	const structuredData = buildGuidesHubStructuredData()
 
@@ -22,12 +13,7 @@
 	let pointer = null
 
 	onMount(() => {
-		const device = detectDevice({
-			userAgent: navigator.userAgent,
-			maxTouchPoints: navigator.maxTouchPoints,
-			platform: navigator.platform
-		})
-		pointer = matchGuideForDevice(device)
+		pointer = matchGuideForDevice(detectDevice(navigator))
 	})
 </script>
 
@@ -42,54 +28,12 @@
 	{/if}
 </svelte:head>
 
-<main class="bg-slate-100 pb-16 pt-4 [overflow-wrap:anywhere] sm:pt-6">
-	<div class="mx-auto max-w-5xl px-4 min-[380px]:px-5 sm:px-6 lg:px-8">
-		<nav
-			aria-label="Breadcrumb"
-			class="mb-6 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-700"
-		>
-			<ol class="flex flex-wrap items-center gap-2">
-				<li>
-					<a
-						class={`inline-flex min-h-[44px] items-center rounded-md px-1 text-sky-700 underline decoration-sky-700/40 underline-offset-2 hover:text-sky-800 hover:decoration-sky-800 ${FOCUS_RING}`}
-						href="/">Home</a
-					>
-				</li>
-				<li
-					aria-hidden="true"
-					class="text-slate-600"
-				>
-					/
-				</li>
-				<li
-					aria-current="page"
-					class="font-medium text-slate-900"
-				>
-					Guides
-				</li>
-			</ol>
-
-			<div class="flex flex-wrap items-center gap-2">
-				<a
-					class={`inline-flex min-h-[44px] items-center rounded-full border border-slate-300 bg-white px-4 text-sm font-medium text-slate-800 transition hover:bg-slate-50 ${FOCUS_RING}`}
-					data-sveltekit-preload-data="off"
-					href="/check"
-				>
-					PWA Checker
-				</a>
-				<a
-					class={`inline-flex min-h-[44px] items-center rounded-full border border-slate-300 bg-white px-4 text-sm font-medium text-slate-800 transition hover:bg-slate-50 ${FOCUS_RING}`}
-					href="/embed"
-				>
-					Embed &amp; Badge
-				</a>
-			</div>
-		</nav>
-
+<main class="bg-white pb-16 pt-8 [overflow-wrap:anywhere] sm:pt-10">
+	<div class="mx-auto max-w-5xl px-5 sm:px-6 lg:px-8">
 		{#if data.formError}
 			<section
 				aria-labelledby="create-install-page-heading"
-				class="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+				class="mb-8 rounded-xl border border-slate-200 bg-slate-50 p-5 sm:p-6"
 			>
 				<h2
 					class="text-lg font-bold text-slate-900 sm:text-xl"
@@ -104,33 +48,32 @@
 				>
 					<label
 						class="sr-only"
-						for="website-url">Website URL</label
+						for="website-url">Website address</label
 					>
-					<div class="flex flex-col gap-3 sm:flex-row">
+					<div class="flex flex-col gap-2.5 sm:flex-row">
 						<input
 							aria-describedby="website-url-error"
 							aria-invalid="true"
 							autocapitalize="none"
 							autocomplete="url"
-							class={`min-h-[44px] min-w-0 flex-1 scroll-mt-4 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-base text-slate-900 placeholder-slate-500 focus-visible:border-sky-700 ${FOCUS_RING}`}
+							class="ds-input ds-focus flex-1 scroll-mt-4"
 							id="website-url"
 							inputmode="url"
 							name="website-url"
-							placeholder="Enter your website URL"
-							required
+							placeholder="youtube.com"
 							spellcheck="false"
 							type="text"
 							value={data.urlInput}
 						/>
 						<button
-							class={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-sky-700 px-6 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-sky-800 ${FOCUS_RING}`}
+							class="ds-btn-primary ds-focus shrink-0"
 							type="submit"
 						>
 							Show install steps
 						</button>
 					</div>
 					<div
-						class="mt-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900"
+						class="ds-alert-error mt-3 px-4 py-3 text-sm font-medium"
 						id="website-url-error"
 						role="alert"
 					>
@@ -140,83 +83,79 @@
 			</section>
 		{/if}
 
-		<section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
+		<section>
 			<h1 class="text-2xl font-bold tracking-tight text-slate-900 sm:text-4xl">How to install a website as an app</h1>
-			<p class="mt-2 max-w-2xl text-base leading-relaxed text-slate-700">
+			<p class="mt-2.5 max-w-2xl text-base leading-relaxed text-slate-600">
 				You can add a website to your phone, tablet, or computer so it opens like an app from your Home Screen or Dock.
 				Choose your device and browser below for install steps, checks, and removal instructions.
 			</p>
 
 			<div
-				class="mt-5 flex min-h-[144px] items-center rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 sm:min-h-[72px]"
+				class="mt-6 flex min-h-[148px] items-center rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 min-[320px]:min-h-[128px] sm:min-h-[72px] sm:px-5"
 				data-guide-slug={pointer ? pointer.guide.slug : undefined}
 				data-testid={pointer ? 'device-pointer' : 'device-pointer-slot'}
 			>
 				{#if pointer}
-					<div class="flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+					<div class="flex w-full min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
 						<p class="min-w-0 text-sm font-semibold text-slate-900">
 							{pointer.label}
-							<span class="font-normal text-slate-700">Start with the guide for this device.</span>
+							<span class="font-normal text-slate-600">Start with the guide for this device.</span>
 						</p>
 						<a
 							aria-label={`Open guide: ${pointer.guide.shortTitle}`}
-							class={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-sky-700 px-4 py-2 text-center text-sm font-semibold text-white transition hover:bg-sky-800 sm:whitespace-nowrap ${FOCUS_RING}`}
+							class="ds-btn-primary ds-focus shrink-0 sm:whitespace-nowrap"
 							href={`/guides/${pointer.guide.slug}`}
 						>
 							Open guide
 						</a>
 					</div>
 				{:else}
-					<p class="text-sm text-slate-800">
+					<p class="text-sm text-slate-700">
 						Choose your device and browser below for install steps, how to check it worked, and how to remove it.
 					</p>
 				{/if}
 			</div>
-
-			<p class="mt-4 text-xs text-slate-600">
-				Checked against official vendor documentation on
-				<time datetime={GUIDES_LAST_VERIFIED}>{GUIDES_LAST_VERIFIED_LABEL}</time>. Where a vendor does not publish a
-				menu label, the guide notes that.
-			</p>
 		</section>
 
 		<section
 			aria-labelledby="all-guides-heading"
-			class="mt-6"
+			class="mt-10"
 		>
 			<h2
-				class="text-xl font-bold text-slate-900 sm:text-2xl"
+				class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl"
 				id="all-guides-heading"
 			>
 				Device and browser guides
 			</h2>
 
-			<ul class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+			<ul class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				{#each GUIDES as guide (guide.slug)}
 					<li class="flex min-w-0">
 						<a
-							class={`group flex w-full min-w-0 flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-sky-300 hover:shadow ${FOCUS_RING}`}
+							class="ds-focus group flex w-full min-w-0 flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 transition hover:border-slate-400 hover:bg-slate-50/60"
 							href={`/guides/${guide.slug}`}
 						>
 							<div class="min-w-0">
 								<div class="flex items-center gap-3">
 									<span
-										class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700"
+										class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700"
 									>
 										<GuideIcon icon={guide.icon} />
 									</span>
-									<h3 class="min-w-0 flex-1 text-base font-bold text-slate-900 group-hover:text-sky-700">
+									<h3 class="min-w-0 flex-1 text-base font-bold text-slate-900">
 										{guide.cardTitle}
 									</h3>
 								</div>
-								<p class="mt-3 text-sm leading-relaxed text-slate-700">
+								<p class="mt-3 text-sm leading-relaxed text-slate-600">
 									{guide.cardSummary}
 								</p>
 							</div>
 
 							<div class="mt-4 border-t border-slate-100 pt-3">
-								<p class="text-xs text-slate-600">{guide.covers}</p>
-								<span class="mt-2 inline-flex items-center text-sm font-semibold text-sky-700">
+								<p class="text-xs text-slate-500">{guide.covers}</p>
+								<span
+									class="mt-2 inline-flex items-center text-sm font-semibold text-slate-900 underline decoration-slate-300 underline-offset-4 group-hover:decoration-slate-900"
+								>
 									Read guide &rarr;
 								</span>
 							</div>
@@ -228,16 +167,16 @@
 
 		<section
 			aria-labelledby="quick-comparison-heading"
-			class="mt-8 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+			class="mt-12 border-t border-slate-200 pt-10"
 		>
 			<h2
-				class="text-xl font-bold text-slate-900 sm:text-2xl"
+				class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl"
 				id="quick-comparison-heading"
 			>
 				Quick reference by device
 			</h2>
-			<p class="mt-2 text-sm text-slate-700">
-				Install path for each platform. Select any guide for full steps, source notes, and troubleshooting.
+			<p class="mt-1.5 text-sm text-slate-600">
+				Install path for each platform. Select any guide for full steps and troubleshooting.
 			</p>
 
 			<div class="mt-4">
@@ -248,12 +187,12 @@
 							<th class="w-[66%] py-2.5 font-semibold">Install path</th>
 						</tr>
 					</thead>
-					<tbody class="divide-y divide-slate-200 text-slate-700 [overflow-wrap:anywhere]">
+					<tbody class="divide-y divide-slate-200 text-slate-600 [overflow-wrap:anywhere]">
 						{#each GUIDES as guide (guide.slug)}
 							<tr>
 								<td class="py-2.5 pr-2 font-medium text-slate-900 sm:pr-4">
 									<a
-										class={`inline-flex min-h-[44px] items-center text-sky-700 underline decoration-sky-700/40 underline-offset-2 hover:text-sky-800 hover:decoration-sky-800 ${FOCUS_RING}`}
+										class="ds-link ds-focus inline-flex min-h-[40px] items-center"
 										href={`/guides/${guide.slug}`}
 									>
 										{guide.shortTitle}
@@ -269,28 +208,30 @@
 
 		<section
 			aria-labelledby="site-owner-tools-heading"
-			class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+			class="mt-12 flex flex-col gap-4 border-t border-slate-200 pt-10 sm:flex-row sm:items-center sm:justify-between"
 		>
-			<h2
-				class="text-lg font-bold text-slate-900 sm:text-xl"
-				id="site-owner-tools-heading"
-			>
-				Building or running a website?
-			</h2>
-			<p class="mt-1.5 text-sm leading-relaxed text-slate-700">
-				Test whether your website triggers an automatic install prompt in Chrome and Edge, or create a shareable install
-				page for your visitors.
-			</p>
-			<div class="mt-4 flex flex-wrap gap-3">
+			<div class="max-w-xl">
+				<h2
+					class="text-lg font-bold text-slate-900 sm:text-xl"
+					id="site-owner-tools-heading"
+				>
+					Building or running a website?
+				</h2>
+				<p class="mt-1.5 text-sm leading-relaxed text-slate-600">
+					Test whether your website triggers an automatic install prompt in Chrome and Edge, or embed a live install
+					guide for your visitors.
+				</p>
+			</div>
+			<div class="flex shrink-0 flex-wrap gap-3">
 				<a
-					class={`inline-flex min-h-[44px] items-center justify-center rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 ${FOCUS_RING}`}
+					class="ds-btn-primary ds-focus"
 					data-sveltekit-preload-data="off"
 					href="/check"
 				>
-					Check your site on /check
+					Check your site
 				</a>
 				<a
-					class={`inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 ${FOCUS_RING}`}
+					class="ds-btn-secondary ds-focus"
 					href="/embed"
 				>
 					Embed an install guide

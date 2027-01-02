@@ -7,7 +7,7 @@ const CHROMIUM = 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0'
  * One visitor per guide variant.
  * @typedef {{ key: import('../../src/lib/data/devices.js').DeviceKey, tab: string, ua: string, maxTouchPoints: number, platform: string, browser: string, steps: string[] }} Visitor
  */
-const IPHONE_STEPS = ['View More', 'Add to Home Screen', 'Add top right']
+const IPHONE_STEPS = ['View More', 'Add to Home Screen', 'Add']
 
 /** @type {Record<import('../../src/lib/data/devices.js').DeviceKey, Visitor>} */
 export const VISITORS = {
@@ -18,7 +18,7 @@ export const VISITORS = {
 		maxTouchPoints: 5,
 		platform: 'iPhone',
 		browser: 'Safari',
-		steps: ['the Page Menu button left of the address', 'Share', ...IPHONE_STEPS]
+		steps: ['the Page Menu button Page Menu', 'Share', ...IPHONE_STEPS]
 	},
 	'iphone-26': {
 		key: 'iphone-26',
@@ -27,7 +27,16 @@ export const VISITORS = {
 		maxTouchPoints: 5,
 		platform: 'iPhone',
 		browser: 'Safari',
-		steps: ['the More button right of the address', 'Share', ...IPHONE_STEPS]
+		steps: ['the More button More', 'Share', ...IPHONE_STEPS]
+	},
+	'iphone-18': {
+		key: 'iphone-18',
+		tab: 'iPhone',
+		ua: `Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) ${APPLE} Version/18.5 Mobile/15E148 Safari/604.1`,
+		maxTouchPoints: 5,
+		platform: 'iPhone',
+		browser: 'Safari',
+		steps: ['Share', 'Add to Home Screen', 'Add']
 	},
 	android: {
 		key: 'android',
@@ -36,12 +45,7 @@ export const VISITORS = {
 		maxTouchPoints: 5,
 		platform: 'Linux armv81',
 		browser: 'Chrome',
-		steps: [
-			'the three dots menu then scroll down',
-			'Install and create shortcut',
-			'Install grey? Tap Create shortcut',
-			'Install again'
-		]
+		steps: ['the three dots menu then scroll down', 'Install and create shortcut', 'Install', 'Install again']
 	},
 	ipad: {
 		key: 'ipad',
@@ -50,7 +54,16 @@ export const VISITORS = {
 		maxTouchPoints: 5,
 		platform: 'MacIntel',
 		browser: 'Safari',
-		steps: ['Share top right', 'View More', 'Add to Home Screen', 'Add']
+		steps: ['Share', 'View More', 'Add to Home Screen', 'Add']
+	},
+	'ipad-18': {
+		key: 'ipad-18',
+		tab: 'iPad',
+		ua: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ${APPLE} Version/18.5 Safari/605.1.15`,
+		maxTouchPoints: 5,
+		platform: 'MacIntel',
+		browser: 'Safari',
+		steps: ['Share', 'Add to Home Screen', 'Add']
 	},
 	desktop: {
 		key: 'desktop',
@@ -59,7 +72,7 @@ export const VISITORS = {
 		maxTouchPoints: 0,
 		platform: 'Win32',
 		browser: 'Chrome',
-		steps: ['the install icon right end of the address bar', 'Install see Next? Click it first']
+		steps: ['the install icon Install icon', 'Install']
 	},
 	'mac-safari': {
 		key: 'mac-safari',
@@ -68,7 +81,7 @@ export const VISITORS = {
 		maxTouchPoints: 0,
 		platform: 'MacIntel',
 		browser: 'Safari',
-		steps: ['Share top right', 'Add to Dock', 'Add']
+		steps: ['Share', 'Add to Dock', 'Add']
 	}
 }
 
@@ -105,8 +118,12 @@ export async function visitorContext(browser, visitor, options = {}) {
  * @returns {boolean | 'if-it-fits'}
  */
 export function showsPicture({ width, height }, mode) {
+	if (mode === 'embed') {
+		if (width >= 600) return height >= 220
+		return height >= 340
+	}
 	if (width >= 600) return height >= 260
-	if (mode === 'full' && height >= 440 && height < 500) return 'if-it-fits'
+	if (height >= 440 && height < 500) return 'if-it-fits'
 	return height >= 440
 }
 

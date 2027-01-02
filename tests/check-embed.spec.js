@@ -361,7 +361,7 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 		await stubExternalAssets(page)
 		for (const path of ['/', '/from/youtube.com']) {
 			await page.goto(`${APP_BASE}${path}`)
-			await expect(page.locator('a[href="/check"]')).toBeVisible()
+			await expect(page.locator('a[href="/check"]').first()).toBeVisible()
 			await expect(page.locator('a[href="/embed"]').first()).toBeVisible()
 		}
 		await page.goto(`${APP_BASE}/from/youtube.com/embed`)
@@ -392,7 +392,9 @@ test.describe.serial('/check and /embed against local fixture sites', () => {
 			await expect(page.locator('#check-url-error')).toHaveCount(0)
 		}
 
-		expect(await (await request.get(`${APP_BASE}/badge.svg`)).text()).toContain('Install as App')
+		const badgeSvg = await (await request.get(`${APP_BASE}/badge.svg`)).text()
+		expect(badgeSvg).toContain('INSTALLPWA')
+		expect(badgeSvg).toContain('Install App')
 		const sitemap = await (await request.get(`${APP_BASE}/sitemap.xml`)).text()
 		expect(sitemap).toContain('<loc>https://www.installpwa.com/check</loc>')
 		expect(sitemap).toContain('<loc>https://www.installpwa.com/embed</loc>')

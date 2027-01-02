@@ -1,16 +1,14 @@
 <script>
 	import { goto } from '$app/navigation'
 	import GuideIcon from '$lib/components/GuideIcon.svelte'
+	import InAppVisualSteps from '$lib/components/InAppVisualSteps.svelte'
 	import RichText from '$lib/components/RichText.svelte'
-	import { buildGuideStructuredData, GUIDES_LAST_VERIFIED, GUIDES_LAST_VERIFIED_LABEL } from '$lib/data/guides.js'
+	import { buildGuideStructuredData } from '$lib/data/guides.js'
 	import { domainFromUrlInput } from '$lib/domain.js'
 	import { revealFormError } from '$lib/form-error.js'
 
 	/** @type {import('./$types').PageData} */
 	export let data
-
-	const FOCUS_RING =
-		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2'
 
 	let siteInput = data.siteInput
 	let siteError = data.siteError
@@ -33,7 +31,7 @@
 		const raw = (siteInputEl ? siteInputEl.value : siteInput).trim()
 		const domain = domainFromUrlInput(raw)
 		if (!domain) {
-			siteError = 'Enter a valid public website address, such as youtube.com or https://youtube.com.'
+			siteError = 'Enter a valid public website address, such as youtube.com.'
 			await revealFormError(
 				() => siteErrorEl,
 				() => siteInputEl
@@ -57,34 +55,22 @@
 	{/if}
 </svelte:head>
 
-<main class="bg-slate-100 pb-16 pt-4 [overflow-wrap:anywhere] sm:pt-6">
-	<article class="mx-auto max-w-4xl px-4 min-[380px]:px-5 sm:px-6 lg:px-8">
+<main class="bg-white pb-16 pt-6 [overflow-wrap:anywhere] sm:pt-8">
+	<article class="mx-auto max-w-3xl px-5 sm:px-6 lg:px-8">
 		<nav
 			aria-label="Breadcrumb"
-			class="mb-6 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-700"
+			class="mb-6 text-sm text-slate-600"
 		>
-			<ol class="flex min-w-0 items-center gap-1.5 sm:gap-2">
+			<ol class="flex min-w-0 items-center gap-2">
 				<li class="shrink-0">
 					<a
-						class={`inline-flex min-h-[44px] items-center rounded-md px-1 text-sky-700 underline decoration-sky-700/40 underline-offset-2 hover:text-sky-800 hover:decoration-sky-800 ${FOCUS_RING}`}
-						href="/">Home</a
-					>
-				</li>
-				<li
-					aria-hidden="true"
-					class="shrink-0 text-slate-600"
-				>
-					/
-				</li>
-				<li class="shrink-0">
-					<a
-						class={`inline-flex min-h-[44px] items-center rounded-md px-1 text-sky-700 underline decoration-sky-700/40 underline-offset-2 hover:text-sky-800 hover:decoration-sky-800 ${FOCUS_RING}`}
+						class="ds-link ds-focus inline-flex min-h-[40px] items-center"
 						href="/guides">Guides</a
 					>
 				</li>
 				<li
 					aria-hidden="true"
-					class="shrink-0 text-slate-600"
+					class="shrink-0 text-slate-500"
 				>
 					/
 				</li>
@@ -95,20 +81,12 @@
 					{guide.shortTitle}
 				</li>
 			</ol>
-
-			<a
-				class={`inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-slate-300 bg-white px-4 text-sm font-medium text-slate-800 transition hover:bg-slate-50 ${FOCUS_RING}`}
-				data-sveltekit-preload-data="off"
-				href="/check"
-			>
-				PWA Checker
-			</a>
 		</nav>
 
-		<header class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
-			<div class="flex items-start gap-3">
+		<header>
+			<div class="flex items-start gap-3.5">
 				<span
-					class="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-700"
+					class="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700"
 				>
 					<GuideIcon icon={guide.icon} />
 				</span>
@@ -116,42 +94,47 @@
 					<h1 class="text-2xl font-bold tracking-tight text-slate-900 sm:text-4xl">
 						{guide.title}
 					</h1>
+					<p class="mt-2 text-sm text-slate-600">
+						Covers: <span class="font-medium text-slate-800">{guide.covers}</span>
+					</p>
 				</div>
 			</div>
 
-			<dl class="mt-4 flex flex-wrap gap-x-6 gap-y-2 border-t border-slate-100 pt-4 text-xs text-slate-700 sm:text-sm">
-				<div>
-					<dt class="inline font-semibold text-slate-900">Covers:</dt>
-					<dd class="inline">{guide.covers}</dd>
-				</div>
-				<div>
-					<dt class="inline font-semibold text-slate-900">Last checked:</dt>
-					<dd class="inline">
-						<time datetime={GUIDES_LAST_VERIFIED}>{GUIDES_LAST_VERIFIED_LABEL}</time>
-						(vendor documentation)
-					</dd>
-				</div>
-			</dl>
-
 			<div
 				aria-labelledby="direct-answer-heading"
-				class="mt-5 rounded-xl border border-sky-200 bg-sky-50 p-4"
+				class="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5"
 			>
 				<h2
-					class="text-xs font-bold uppercase tracking-wide text-sky-800"
+					class="text-xs font-bold uppercase tracking-wide text-slate-600"
 					id="direct-answer-heading"
 				>
 					Quick answer
 				</h2>
-				<p class="mt-1.5 text-sm leading-relaxed text-slate-900 sm:text-base">
-					{guide.directAnswer}
-				</p>
+				<ol class="mt-2.5 space-y-2 text-sm leading-snug text-slate-800 sm:text-[15px]">
+					{#each guide.quickSteps as item, idx}
+						<li class="flex items-start gap-2.5">
+							<span
+								aria-hidden="true"
+								class="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-900 text-[11px] font-bold text-white"
+							>
+								{idx + 1}
+							</span>
+							<span class="min-w-0 [overflow-wrap:anywhere]">
+								<RichText text={item} />
+							</span>
+						</li>
+					{/each}
+				</ol>
 			</div>
 		</header>
 
+		{#if guide.slug === 'in-app-browsers'}
+			<InAppVisualSteps />
+		{/if}
+
 		<section
 			aria-labelledby="open-install-page-heading"
-			class="mt-6 scroll-mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+			class="mt-10 scroll-mt-4 border-t border-slate-200 pt-8"
 			id="open-install-page"
 		>
 			<h2
@@ -160,7 +143,7 @@
 			>
 				Open a ready-made install page for any website
 			</h2>
-			<p class="mt-1 text-sm text-slate-700">
+			<p class="mt-1 text-sm text-slate-600">
 				Enter a website address to open its dedicated install page on Install PWA.
 			</p>
 
@@ -171,44 +154,37 @@
 				on:submit|preventDefault={handleSubmit}
 			>
 				<label
-					class="block text-sm font-semibold text-slate-900"
+					class="sr-only"
 					for="guide-site-input">Website address</label
 				>
-				<div class="mt-2 flex flex-col gap-3 sm:flex-row">
+				<div class="flex flex-col gap-2.5 sm:flex-row">
 					<input
-						aria-describedby={siteError ? 'guide-site-error guide-site-help' : 'guide-site-help'}
+						aria-describedby={siteError ? 'guide-site-error' : undefined}
 						aria-invalid={siteError ? 'true' : undefined}
 						autocapitalize="none"
 						autocomplete="url"
 						bind:this={siteInputEl}
 						bind:value={siteInput}
-						class={`min-h-[44px] min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-base text-slate-900 placeholder-slate-500 focus-visible:border-sky-700 ${FOCUS_RING}`}
+						class="ds-input ds-focus flex-1"
 						id="guide-site-input"
 						inputmode="url"
 						name="site"
-						placeholder="youtube.com or https://youtube.com"
+						placeholder="youtube.com"
 						spellcheck="false"
 						type="text"
 					/>
 					<button
-						class={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-sky-700 px-6 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-sky-800 ${FOCUS_RING}`}
+						class="ds-btn-primary ds-focus shrink-0"
 						type="submit"
 					>
 						Open install page
 					</button>
 				</div>
 
-				<p
-					class="mt-2 text-xs text-slate-600"
-					id="guide-site-help"
-				>
-					Opens <code>/from/&lt;domain&gt;</code>. Works with or without JavaScript.
-				</p>
-
 				{#if siteError}
 					<div
 						bind:this={siteErrorEl}
-						class="mt-3 scroll-my-4 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900"
+						class="ds-alert-error mt-3 scroll-my-4 px-4 py-3 text-sm font-medium"
 						id="guide-site-error"
 						role="alert"
 					>
@@ -220,25 +196,25 @@
 
 		<section
 			aria-labelledby="steps-heading"
-			class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+			class="mt-10 border-t border-slate-200 pt-8"
 		>
 			<h2
-				class="text-xl font-bold text-slate-900 sm:text-2xl"
+				class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl"
 				id="steps-heading"
 			>
 				Step-by-step instructions
 			</h2>
 
-			<div class="mt-5 space-y-6">
+			<div class="mt-5 space-y-8">
 				{#each guide.stepGroups as group (group.label)}
 					<div>
 						<h3 class="text-base font-bold text-slate-900 sm:text-lg">{group.label}</h3>
-						<ol class="mt-3 space-y-3">
+						<ol class="mt-3.5 space-y-3">
 							{#each group.steps as step, index}
 								<li class="flex items-start gap-3">
 									<span
 										aria-hidden="true"
-										class="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-700 text-xs font-bold text-white"
+										class="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 text-xs font-bold text-slate-800"
 									>
 										{index + 1}
 									</span>
@@ -255,10 +231,10 @@
 
 		<section
 			aria-labelledby="verify-heading"
-			class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+			class="mt-10 border-t border-slate-200 pt-8"
 		>
 			<h2
-				class="text-xl font-bold text-slate-900 sm:text-2xl"
+				class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl"
 				id="verify-heading"
 			>
 				How to check that it worked
@@ -274,10 +250,10 @@
 
 		<section
 			aria-labelledby="remove-heading"
-			class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+			class="mt-10 border-t border-slate-200 pt-8"
 		>
 			<h2
-				class="text-xl font-bold text-slate-900 sm:text-2xl"
+				class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl"
 				id="remove-heading"
 			>
 				How to remove the app
@@ -299,7 +275,7 @@
 			</div>
 
 			{#if guide.removeNote}
-				<p class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm text-slate-700">
+				<p class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
 					{guide.removeNote}
 				</p>
 			{/if}
@@ -307,53 +283,66 @@
 
 		<section
 			aria-labelledby="problems-heading"
-			class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+			class="mt-10 border-t border-slate-200 pt-8"
 		>
 			<h2
-				class="text-xl font-bold text-slate-900 sm:text-2xl"
+				class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl"
 				id="problems-heading"
 			>
 				Common problems
 			</h2>
-			<dl class="mt-4 space-y-4">
+			<div class="mt-4 divide-y divide-slate-200 border-y border-slate-200">
 				{#each guide.problems as problem (problem.title)}
-					<div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
-						<dt class="text-sm font-bold text-slate-900 sm:text-base">{problem.title}</dt>
-						<dd class="mt-1.5 text-sm leading-relaxed text-slate-700 [overflow-wrap:anywhere]">
+					<details class="problem-item group py-3.5">
+						<summary
+							class="ds-focus flex min-h-[36px] cursor-pointer list-none items-center justify-between gap-4 rounded-md text-sm font-semibold text-slate-900 sm:text-base"
+						>
+							<span class="min-w-0 [overflow-wrap:anywhere]">{problem.title}</span>
+							<svg
+								aria-hidden="true"
+								class="h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 group-open:rotate-180"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								viewBox="0 0 24 24"
+							>
+								<path
+									d="M6 9l6 6 6-6"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+								/>
+							</svg>
+						</summary>
+						<p class="mt-2.5 pr-6 text-sm leading-relaxed text-slate-600 [overflow-wrap:anywhere]">
 							<RichText text={problem.answer} />
-						</dd>
-					</div>
+						</p>
+					</details>
 				{/each}
-			</dl>
+			</div>
 		</section>
 
 		<section
 			aria-labelledby="sources-heading"
-			class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+			class="mt-10 border-t border-slate-200 pt-8"
 		>
 			<h2
-				class="text-xl font-bold text-slate-900 sm:text-2xl"
+				class="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl"
 				id="sources-heading"
 			>
 				Official sources
 			</h2>
-			<p class="mt-1 text-sm text-slate-600">
-				Checked against these official sources on
-				<time datetime={GUIDES_LAST_VERIFIED}>{GUIDES_LAST_VERIFIED_LABEL}</time>. Where a vendor does not publish a
-				menu label, the step notes that directly.
-			</p>
 			<ul class="mt-4 space-y-3 text-sm">
 				{#each guide.sources as source (source.url)}
 					<li class="[overflow-wrap:anywhere]">
 						<a
-							class={`font-semibold text-sky-700 underline decoration-sky-700/40 underline-offset-2 hover:text-sky-800 hover:decoration-sky-800 ${FOCUS_RING}`}
+							class="ds-link ds-focus font-semibold"
 							href={source.url}
 							rel="noopener noreferrer"
 							target="_blank"
 						>
 							{source.title}
 						</a>
-						<span class="block text-xs text-slate-600">{source.note}</span>
+						<span class="mt-0.5 block text-xs text-slate-500">{source.note}</span>
 					</li>
 				{/each}
 			</ul>
@@ -361,32 +350,32 @@
 
 		<section
 			aria-labelledby="next-steps-heading"
-			class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+			class="mt-10 border-t border-slate-200 pt-8"
 		>
 			<div class="flex flex-wrap items-center justify-between gap-3">
 				<h2
-					class="text-xl font-bold text-slate-900"
+					class="text-xl font-bold tracking-tight text-slate-900"
 					id="next-steps-heading"
 				>
 					Other device guides
 				</h2>
 				<a
-					class={`inline-flex min-h-[44px] items-center text-sm font-semibold text-sky-700 underline decoration-sky-700/40 underline-offset-2 hover:text-sky-800 hover:decoration-sky-800 ${FOCUS_RING}`}
+					class="ds-link ds-focus inline-flex min-h-[40px] items-center text-sm font-semibold"
 					href="/guides"
 				>
 					All guides
 				</a>
 			</div>
 
-			<ul class="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+			<ul class="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 				{#each data.relatedGuides as related (related.slug)}
 					<li class="min-w-0">
 						<a
-							class={`flex min-h-[44px] min-w-0 items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-900 transition hover:border-sky-300 hover:bg-sky-50/60 ${FOCUS_RING}`}
+							class="ds-focus group flex min-h-[44px] min-w-0 items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-900 transition hover:border-slate-400 hover:bg-slate-50"
 							href={`/guides/${related.slug}`}
 						>
 							<GuideIcon
-								className="h-4 w-4 shrink-0 text-sky-700"
+								className="h-4 w-4 shrink-0 text-slate-600"
 								icon={related.icon}
 							/>
 							<span class="min-w-0">{related.cardTitle}</span>
@@ -395,10 +384,10 @@
 				{/each}
 			</ul>
 
-			<div class="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 text-sm">
-				<p class="text-slate-700">Want to test if a site triggers Chrome and Edge’s automatic install prompt?</p>
+			<div class="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-6 text-sm">
+				<p class="text-slate-600">Want to test if a site triggers Chrome and Edge’s automatic install prompt?</p>
 				<a
-					class={`inline-flex min-h-[44px] items-center justify-center rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 ${FOCUS_RING}`}
+					class="ds-btn-primary ds-focus"
 					data-sveltekit-preload-data="off"
 					href="/check"
 				>
@@ -408,3 +397,9 @@
 		</section>
 	</article>
 </main>
+
+<style>
+	.problem-item summary::-webkit-details-marker {
+		display: none;
+	}
+</style>

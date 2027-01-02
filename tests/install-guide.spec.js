@@ -73,14 +73,16 @@ test('device detector classifies desktop, iOS, iPadOS, Android, SSR default, and
 		browser: 'other',
 		isWebView: false,
 		isIpad: false,
-		safariVersion: null
+		safariVersion: null,
+		iosVersion: null
 	})
 	expect(detectDevice({})).toEqual({
 		os: 'other',
 		browser: 'other',
 		isWebView: false,
 		isIpad: false,
-		safariVersion: null
+		safariVersion: null,
+		iosVersion: null
 	})
 
 	expect(detectDevice({ userAgent: ANDROID_CHROME })).toMatchObject({
@@ -137,8 +139,12 @@ test('device detector classifies desktop, iOS, iPadOS, Android, SSR default, and
 	})
 
 	const tablet = { userAgent: VISITORS.ipad.ua, maxTouchPoints: 5 }
-	expect(detectDevice(tablet)).toMatchObject({ os: 'ios', isIpad: true })
-	expect(detectDevice({ userAgent: IPHONE_SAFARI_26 })).toMatchObject({ isIpad: false, safariVersion: 26 })
+	expect(detectDevice(tablet)).toMatchObject({ os: 'ios', isIpad: true, iosVersion: 26 })
+	expect(detectDevice({ userAgent: IPHONE_SAFARI_26 })).toMatchObject({
+		isIpad: false,
+		safariVersion: 26,
+		iosVersion: 26
+	})
 })
 
 test('every visitor gets the guide of their own device', () => {
@@ -146,10 +152,14 @@ test('every visitor gets the guide of their own device', () => {
 		[undefined, 'android'],
 		[VISITORS.iphone.ua, 'iphone'],
 		[IPHONE_SAFARI_26, 'iphone-26'],
-		[IPHONE_SAFARI_26.replace('Version/26.0', 'Version/18.5'), 'iphone-26'],
-		[IPHONE_SAFARI_26.replace('Version/26.0', 'CriOS/143.0.0.0'), 'iphone'],
-		[INSTAGRAM_IOS, 'iphone'],
+		[IPHONE_SAFARI_26.replace('OS 26_0', 'OS 18_6'), 'iphone-26'],
+		[IPHONE_SAFARI_26.replace('Version/26.0', 'Version/18.5'), 'iphone-18'],
+		[IPHONE_SAFARI_26.replace('Version/26.0', 'CriOS/143.0.0.0'), 'iphone-26'],
+		[IPHONE_SAFARI_26.replace('OS 26_0', 'OS 27_0').replace('Version/26.0', 'CriOS/148.0.0.0'), 'iphone'],
+		[IPHONE_SAFARI_26.replace('OS 26_0', 'OS 18_5').replace('Version/26.0', 'CriOS/143.0.0.0'), 'iphone-18'],
+		[INSTAGRAM_IOS, 'iphone-18'],
 		[IPHONE_SAFARI_26.replaceAll('iPhone', 'iPad'), 'ipad'],
+		[IPHONE_SAFARI_26.replaceAll('iPhone', 'iPad').replace('Version/26.0', 'Version/18.5'), 'ipad-18'],
 		[ANDROID_CHROME, 'android'],
 		[INSTAGRAM_ANDROID, 'android'],
 		[CHROME_WINDOWS, 'desktop'],
@@ -157,7 +167,52 @@ test('every visitor gets the guide of their own device', () => {
 		[MAC_SAFARI, 'mac-safari']
 	])
 	for (const [userAgent, key] of cases) expect(deviceKey(detectDevice({ userAgent })), userAgent).toBe(key)
-	expect(deviceKey(detectDevice({ userAgent: MAC_SAFARI, maxTouchPoints: 5 }))).toBe('ipad')
+	expect(deviceKey(detectDevice({ userAgent: MAC_SAFARI, maxTouchPoints: 5 }))).toBe('ipad-18')
+	expect(deviceKey(detectDevice({ userAgent: VISITORS.ipad.ua, maxTouchPoints: 5 }))).toBe('ipad')
+})
+
+test('live boot script breaks frozen iOS 18_7 WebKit UA via feature probes without flicker', async ({ browser }) => {
+	const frozenWebView =
+		'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0.0'
+	const cases = [
+		{ name: 'real iOS 18.7', webkit26: false, webkit27: false, expectedKey: 'iphone-18', expectedSteps: 3 },
+		{ name: 'frozen iOS 26', webkit26: true, webkit27: false, expectedKey: 'iphone-26', expectedSteps: 5 },
+		{ name: 'frozen iOS 27', webkit26: true, webkit27: true, expectedKey: 'iphone', expectedSteps: 5 }
+	]
+	for (const c of cases) {
+		const context = await browser.newContext({
+			userAgent: frozenWebView,
+			viewport: { width: 393, height: 852 },
+			isMobile: true,
+			hasTouch: true
+		})
+		await context.addInitScript(
+			({ webkit26, webkit27 }) => {
+				Object.defineProperty(navigator, 'vendor', { configurable: true, get: () => 'Apple Computer, Inc.' })
+				const css = /** @type {any} */ (CSS)
+				const origSupports = css.supports.bind(css)
+				css.supports = (/** @type {string} */ prop, /** @type {string | undefined} */ val) => {
+					if (prop === 'appearance' && val === 'base-select') return webkit27
+					if (prop === 'position-anchor' || prop === 'animation-timeline') return webkit26
+					return val === undefined ? origSupports(prop) : origSupports(prop, val)
+				}
+				if (!webkit27 && 'ariaNotify' in Element.prototype) {
+					try {
+						delete (/** @type {any} */ (Element.prototype).ariaNotify)
+					} catch {
+						// ignore non-configurable
+					}
+				}
+			},
+			{ webkit26: c.webkit26, webkit27: c.webkit27 }
+		)
+		const page = await context.newPage()
+		await stubExternal(page)
+		await page.goto(`${BASE}/from/youtube.com`)
+		expect(await page.evaluate(() => document.documentElement.dataset.device), c.name).toBe(c.expectedKey)
+		await expect(page.locator('.step'), c.name).toHaveCount(c.expectedSteps)
+		await context.close()
+	}
 })
 
 test('domain normalization rejects malformed input and extracts hostnames', () => {
@@ -188,7 +243,7 @@ test('homepage is prerendered with absolute metadata and structured data', async
 	expect(html).toContain(`content="${SITE_ORIGIN}/" property="og:url"`)
 
 	await page.goto(`${BASE}/`)
-	await expect(page.locator('h1')).toContainText('Put any website on your')
+	await expect(page.locator('h1')).toContainText('Turn any website into an app')
 
 	const ogImage = await page.locator('meta[property="og:image"]').getAttribute('content')
 	expect(ogImage).toMatch(/^https:\/\/screenshot\.akbal\.dev\//)
@@ -228,13 +283,13 @@ test('homepage form validates input and accepts bare domains', async ({ page }) 
 	await stubExternal(page)
 	await page.goto(`${BASE}/`)
 
-	await page.getByLabel('Website URL').fill('not a valid url')
-	await page.getByRole('button', { name: 'Show install steps' }).click()
-	await expect(page.getByRole('alert')).toContainText('Enter a valid website URL')
+	await page.getByLabel('Website address').fill('not a valid url')
+	await page.getByRole('button', { name: 'Show steps' }).click()
+	await expect(page.getByRole('alert')).toContainText('Enter a valid website address')
 	expect(page.url()).toBe(`${BASE}/`)
 
-	await page.getByLabel('Website URL').fill('youtube.com')
-	await page.getByRole('button', { name: 'Show install steps' }).click()
+	await page.getByLabel('Website address').fill('youtube.com')
+	await page.getByRole('button', { name: 'Show steps' }).click()
 	await page.waitForURL('**/from/youtube.com')
 })
 
@@ -294,7 +349,7 @@ test('robots.txt, favicon.ico, manifest.webmanifest and sitemap.xml are served',
 	for (const date of lastmods) {
 		expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/)
 	}
-	expect(new Set(lastmods)).toEqual(new Set(['2026-12-20', '2026-12-22', '2026-12-28']))
+	expect(new Set(lastmods)).toEqual(new Set(['2026-12-20', '2026-12-22', '2026-12-28', '2026-12-30']))
 })
 
 test('invalid domain returns HTTP 400 with no-store and a friendly message', async ({ page, request }) => {
@@ -393,7 +448,7 @@ test('without JavaScript the words do the job and no picture space is left open'
 
 for (const visitor of ALL_VISITORS) {
 	test(`${visitor.key} visitor gets their own steps, picture and low CLS`, async ({ browser }) => {
-		const isPhone = ['iphone', 'iphone-26', 'android'].includes(visitor.key)
+		const isPhone = ['iphone', 'iphone-26', 'iphone-18', 'android'].includes(visitor.key)
 		const context = await visitorContext(browser, visitor, {
 			viewport: isPhone ? { width: 390, height: 844 } : { width: 1280, height: 800 },
 			isMobile: isPhone,
@@ -438,7 +493,9 @@ for (const visitor of ALL_VISITORS) {
 test('a visitor keeps their own variant after a look at another tab', async ({ browser }) => {
 	for (const { visitor, other } of [
 		{ visitor: VISITORS['mac-safari'], other: VISITORS.android },
-		{ visitor: VISITORS['iphone-26'], other: VISITORS.desktop }
+		{ visitor: VISITORS['iphone-26'], other: VISITORS.desktop },
+		{ visitor: VISITORS['iphone-18'], other: VISITORS.desktop },
+		{ visitor: VISITORS['ipad-18'], other: VISITORS.android }
 	]) {
 		for (const path of ['/from/youtube.com', '/from/r34.app/embed']) {
 			const context = await visitorContext(browser, visitor, { viewport: { width: 800, height: 600 } })
@@ -504,7 +561,7 @@ test('copy URL gives feedback and Share falls back to clipboard', async ({ page 
 	page.on('pageerror', (error) => errors.push(error.message))
 
 	await page.goto(`${BASE}/from/youtube.com`)
-	await page.getByRole('button', { name: 'Copy URL' }).click()
+	await page.getByRole('button', { name: 'Copy link' }).click()
 	await expect(page.getByRole('status').filter({ hasText: 'URL copied to clipboard' })).toBeVisible()
 	expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
 
@@ -541,18 +598,19 @@ test('in-app WebView shows copy-link banner and fits one viewport', async ({ bro
 		page.on('pageerror', (error) => errors.push(error.message))
 
 		await page.goto(`${BASE}/from/youtube.com`)
-		await expect(page.getByText('Open this page in your browser to install youtube.com')).toBeVisible()
+		await expect(page.getByText('Open in Safari to install youtube.com')).toBeVisible()
+		await expect(page.getByRole('link', { name: 'Open in Safari' })).toHaveAttribute('href', /^x-safari-https?:\/\//)
 		await expect(page.getByRole('tab', { name: 'iPhone' })).toHaveAttribute('aria-selected', 'true')
-		await page.getByRole('button', { name: 'Copy link' }).click()
+		await page.locator('.webview-banner').getByRole('button', { name: 'Copy link' }).click()
 		await expect(page.getByText('Link copied to clipboard')).toBeVisible()
 		expect(await page.evaluate(() => /** @type {any} */ (window).__copiedText)).toBe(page.url())
 		await assertGuideFits(page, {
 			mode: 'full',
 			banner: true,
 			picture: viewport.height >= 568,
-			steps: VISITORS.iphone.steps.length
+			steps: VISITORS['iphone-18'].steps.length
 		})
-		for (const visitor of [VISITORS.iphone, VISITORS.android, VISITORS.desktop]) {
+		for (const visitor of [VISITORS['iphone-18'], VISITORS.android, VISITORS.desktop]) {
 			await page.getByRole('tab', { name: visitor.tab }).click()
 			await assertStepsOf(page, visitor)
 			await assertGuideFits(page, {
@@ -680,7 +738,7 @@ for (const { width, height, domain, picture } of [
 ]) {
 	test(`in-app WebView banner fits ${width}x${height} without layout shift`, async ({ browser }) => {
 		for (const { ua, visitor } of [
-			{ ua: INSTAGRAM_IOS, visitor: VISITORS.iphone },
+			{ ua: INSTAGRAM_IOS, visitor: VISITORS['iphone-18'] },
 			{ ua: ANDROID_WEBVIEW, visitor: VISITORS.android },
 			{ ua: INSTAGRAM_ANDROID, visitor: VISITORS.android }
 		]) {
@@ -816,18 +874,20 @@ test('homepage to guide shows in-app WebView banner for Instagram on iPhone and 
 		await stubClipboard(page)
 
 		await page.goto(`${BASE}/`)
-		await page.getByLabel('Website URL').fill('youtube.com')
-		await page.getByRole('button', { name: 'Show install steps' }).click()
+		await page.getByLabel('Website address').fill('youtube.com')
+		await page.getByRole('button', { name: 'Show steps' }).click()
 		await page.waitForURL('**/from/youtube.com')
 
 		const banner = page.locator('.webview-banner')
 		await expect(banner, `${c.name}: banner visible after home -> guide`).toBeVisible()
-		await expect(banner).toContainText('Open this page in your browser to install youtube.com')
+		await expect(banner).toContainText(
+			c.expectedTab === 'iPhone' ? 'Open in Safari to install youtube.com' : 'Open in Chrome to install youtube.com'
+		)
 		await expect(page.getByRole('tab', { name: c.expectedTab })).toHaveAttribute('aria-selected', 'true')
 		await expect(page.locator('.steps-pane')).toContainText(c.expectedStep)
 		await expect(page.locator('.website-capture')).toHaveAttribute('width', c.expectedCaptureWidth)
 
-		await page.getByRole('button', { name: 'Copy link' }).click()
+		await banner.getByRole('button', { name: 'Copy link' }).click()
 		await expect(page.getByText('Link copied to clipboard')).toBeVisible()
 
 		// Guide -> another guide via SvelteKit client navigation
@@ -843,7 +903,9 @@ test('homepage to guide shows in-app WebView banner for Instagram on iPhone and 
 		await page.waitForURL('**/from/paste.photos')
 		await expect(page.locator('h1')).toHaveText('Install paste.photos')
 		await expect(banner, `${c.name}: banner visible after guide -> guide`).toBeVisible()
-		await expect(banner).toContainText('Open this page in your browser to install paste.photos')
+		await expect(banner).toContainText(
+			c.expectedTab === 'iPhone' ? 'Open in Safari to install paste.photos' : 'Open in Chrome to install paste.photos'
+		)
 		await expect(page.getByText('Link copied to clipboard')).toHaveCount(0)
 
 		// Back -> Forward -> Reload
@@ -902,7 +964,7 @@ test('navigation paths preserve guide, tabs, preview, and banner state across iP
 			isMobile: false,
 			hasTouch: false,
 			expectedTab: 'Computer',
-			expectedStep: 'right end of the address bar',
+			expectedStep: 'Install icon',
 			expectedCaptureWidth: '1024',
 			expectedDevice: 'desktop'
 		}
@@ -971,8 +1033,8 @@ test('navigation paths preserve guide, tabs, preview, and banner state across iP
 		await stubExternal(page)
 
 		await page.goto(`${BASE}/`)
-		await page.getByLabel('Website URL').fill('youtube.com')
-		await page.getByRole('button', { name: 'Show install steps' }).click()
+		await page.getByLabel('Website address').fill('youtube.com')
+		await page.getByRole('button', { name: 'Show steps' }).click()
 		await page.waitForURL('**/from/youtube.com')
 		await assertGuideState(page, 'youtube.com', 'home->guide')
 
@@ -1004,7 +1066,7 @@ test('navigation paths preserve guide, tabs, preview, and banner state across iP
 		await page.waitForURL('**/from/youtube.com')
 		await page.goBack()
 		await page.waitForURL(`${BASE}/`)
-		await expect(page.locator('h1')).toContainText('Put any website on your')
+		await expect(page.locator('h1')).toContainText('Turn any website into an app')
 
 		await page.goForward()
 		await page.waitForURL('**/from/youtube.com')
@@ -1032,7 +1094,7 @@ test('tabs still switch when external JS bundles fail to load', async ({ browser
 			ua: CHROME_WINDOWS,
 			viewport: { width: 1280, height: 800 },
 			isMobile: false,
-			initial: 'right end of the address bar'
+			initial: 'Install icon'
 		},
 		{
 			name: 'Mac Safari',
@@ -1075,8 +1137,8 @@ test('tabs still switch when external JS bundles fail to load', async ({ browser
 		for (const [label, words] of [
 			['Android', 'Install and create shortcut'],
 			['iPad', 'Add to Home Screen'],
-			['iPhone', c.name === 'iPhone' ? 'right of the address' : 'left of the address'],
-			['Computer', c.name === 'Mac Safari' ? 'Add to Dock' : 'right end of the address bar']
+			['iPhone', c.name === 'iPhone' ? 'More' : 'Page Menu'],
+			['Computer', c.name === 'Mac Safari' ? 'Add to Dock' : 'Install icon']
 		]) {
 			await page.locator('.guide-nojs-tablist label', { hasText: label }).click()
 			expect(await visibleSteps(), `${c.name}: switch to ${label}`).toContain(words)
@@ -1438,8 +1500,9 @@ test('320x568 Instagram Android long domain shows both copy failures without cut
 
 	const response = await page.goto(`${BASE}/from/a-very-long-domain-name-for-testing.example.com`)
 	expect(response?.status()).toBe(200)
-	await page.getByRole('button', { name: 'Copy link' }).click()
-	await page.getByRole('button', { name: 'Copy URL' }).click()
+	await page.locator('html[data-hydrated="1"]').waitFor()
+	await page.locator('.webview-banner').getByRole('button', { name: 'Copy link' }).click()
+	await page.locator('.guide-footer').getByRole('button', { name: 'Copy link' }).click()
 	await expect(page.locator('.webview-banner-feedback')).toContainText('Could not copy the link')
 	await expect(page.locator('.guide-footer-feedback')).toContainText('Could not copy URL')
 
@@ -1485,10 +1548,10 @@ test('pending copy operations started before domain navigation do not show stale
 	await page.goto(`${BASE}/from/youtube.com`)
 	await expect(page.locator('h1')).toHaveText('Install youtube.com')
 
-	// Start pending copies from footer Copy URL, Share fallback, and WebView banner Copy link.
-	await page.getByRole('button', { name: 'Copy URL' }).click()
+	// Start pending copies from footer Copy link, Share fallback, and WebView banner Copy link.
+	await page.locator('.guide-footer').getByRole('button', { name: 'Copy link' }).click()
 	await page.getByRole('button', { name: 'Share', exact: true }).click()
-	await page.getByRole('button', { name: 'Copy link' }).click()
+	await page.locator('.webview-banner').getByRole('button', { name: 'Copy link' }).click()
 	expect(await page.evaluate(() => /** @type {any} */ (window).__pendingResolvers.length)).toBe(3)
 
 	// Navigate to another guide via SvelteKit client navigation before the clipboard promises resolve.
@@ -1512,8 +1575,52 @@ test('pending copy operations started before domain navigation do not show stale
 		await new Promise((r) => setTimeout(r, 50))
 	})
 
-	expect((await page.locator('.guide-footer-feedback').textContent())?.trim()).toBe('')
+	expect(await page.locator('.guide-footer-feedback').count()).toBe(0)
 	expect(await page.locator('.webview-banner-feedback').count()).toBe(0)
+
+	await context.close()
+})
+
+test('Brave on iOS shows Safari switch banner, upgrades links to x-safari-https, and falls back to clipboard if blocked', async ({
+	browser
+}) => {
+	const BRAVE_IOS =
+		'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1 Brave'
+	const context = await browser.newContext({
+		userAgent: BRAVE_IOS,
+		viewport: { width: 393, height: 852 },
+		isMobile: true,
+		hasTouch: true
+	})
+	const page = await context.newPage()
+	await stubExternal(page, 'fulfill', { waitForPaint: true })
+	await stubClipboard(page)
+	await installClsObserver(page, { ignoreSyntheticMobileInput: true })
+
+	await page.goto(`${BASE}/from/youtube.com`)
+	expect(await page.evaluate(() => document.documentElement.dataset.switchBrowser)).toBe('1')
+	const banner = page.locator('.webview-banner')
+	await expect(banner).toBeVisible()
+	await expect(banner).toContainText('Open in Safari to install youtube.com')
+	await expect(banner).toContainText("Brave on iPhone can't add web apps")
+
+	const switchCta = banner.getByRole('link', { name: 'Open in Safari' })
+	await expect(switchCta).toHaveAttribute('href', /^x-safari-https?:\/\/.*\/from\/youtube\.com$/)
+	await expect(page.locator('.open-first:visible a')).toHaveAttribute('href', 'x-safari-https://youtube.com/')
+	await expect(page.locator('.open-first:visible a')).not.toHaveAttribute('target', '_blank')
+
+	// Viewing another OS tab keeps a normal https link instead of emitting an Android intent on iPhone.
+	await page.getByRole('tab', { name: 'Android' }).click()
+	await expect(page.locator('.open-first:visible a')).toHaveAttribute('href', 'https://youtube.com/')
+	await page.getByRole('tab', { name: 'iPhone' }).click()
+
+	// Embed inside Brave iOS also surfaces a compact top-frame switch link to the site itself.
+	await page.goto(`${BASE}/from/r34.app/embed`)
+	const embedBanner = page.locator('.webview-banner')
+	await expect(embedBanner).toBeVisible()
+	const embedCta = embedBanner.getByRole('link', { name: 'Open in Safari' })
+	await expect(embedCta).toHaveAttribute('href', 'x-safari-https://r34.app/')
+	await expect(embedCta).toHaveAttribute('target', '_top')
 
 	await context.close()
 })

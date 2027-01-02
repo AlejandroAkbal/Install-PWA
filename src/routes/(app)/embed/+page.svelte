@@ -9,8 +9,6 @@
 	export let data
 
 	const SAMPLE_DOMAINS = ['youtube.com', 'open.spotify.com', 'squoosh.app']
-	const FOCUS_RING =
-		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2'
 
 	let inputValue = data.inputValue
 	let presetId = data.presetId
@@ -99,12 +97,21 @@
 			'Generate a live-preview install guide iframe, self-contained HTML or Markdown Install as App badge, and QR code so visitors can install any website as an app.'
 	})
 
-	/** @param {string} rawDomain @param {string} nextPresetId */
-	async function applyDomain(rawDomain, nextPresetId) {
+	/** @param {string} rawDomain @param {string} nextPresetId @param {{ fallbackToFirst?: boolean }} [opts] */
+	async function applyDomain(rawDomain, nextPresetId, opts = {}) {
 		activatePreview()
 		const trimmed = rawDomain.trim()
 		presetId = nextPresetId
 		if (!trimmed) {
+			if (opts.fallbackToFirst) {
+				const fallback = SAMPLE_DOMAINS[0]
+				errorMessage = null
+				isSample = false
+				inputValue = fallback
+				snippets = buildEmbedSnippets(fallback, nextPresetId)
+				resetCopyFeedback()
+				return
+			}
 			errorMessage = null
 			isSample = true
 			inputValue = ''
@@ -116,7 +123,7 @@
 		const normalized = domainFromUrlInput(trimmed)
 		if (!normalized) {
 			errorMessage =
-				'Enter a valid public website domain, such as youtube.com or https://youtube.com. Invalid, local, or private addresses cannot be embedded.'
+				'Enter a valid public website domain, such as youtube.com. Invalid, local, or private addresses cannot be embedded.'
 			isSample = false
 			snippets = null
 			resetCopyFeedback()
@@ -187,7 +194,7 @@
 			}, 3000)
 		} else {
 			copyState = { ...copyState, [key]: 'blocked' }
-			liveAnnouncement = `Clipboard access is blocked. ${label} is selected — press Ctrl+C or Cmd+C to copy.`
+			liveAnnouncement = `Clipboard access is blocked. ${label} is selected. Press Ctrl+C or Cmd+C to copy.`
 		}
 	}
 </script>
@@ -203,42 +210,8 @@
 	{/if}
 </svelte:head>
 
-<main class="bg-slate-100 pb-16 pt-4 sm:pt-6">
-	<div class="mx-auto max-w-5xl px-4 min-[380px]:px-5 sm:px-6 lg:px-8">
-		<nav
-			aria-label="Breadcrumb"
-			class="mb-6 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-700"
-		>
-			<ol class="flex flex-wrap items-center gap-2">
-				<li>
-					<a
-						class={`inline-flex min-h-[44px] items-center rounded-md px-1 text-sky-700 underline decoration-sky-700/40 underline-offset-2 hover:text-sky-800 hover:decoration-sky-800 ${FOCUS_RING}`}
-						href="/">Home</a
-					>
-				</li>
-				<li
-					aria-hidden="true"
-					class="text-slate-600"
-				>
-					/
-				</li>
-				<li
-					aria-current="page"
-					class="font-medium text-slate-900"
-				>
-					Embed &amp; Badge Builder
-				</li>
-			</ol>
-
-			<a
-				class={`inline-flex min-h-[44px] items-center rounded-full border border-slate-300 bg-white px-4 text-sm font-medium text-slate-800 transition hover:bg-slate-50 ${FOCUS_RING}`}
-				data-sveltekit-preload-data="off"
-				href={snippets && !isSample ? `/check?url=${encodeURIComponent(snippets.domain)}` : '/check'}
-			>
-				PWA Install Prompt Checker
-			</a>
-		</nav>
-
+<main class="bg-white pb-16 pt-8 [overflow-wrap:anywhere] sm:pt-10">
+	<div class="mx-auto max-w-5xl px-5 sm:px-6 lg:px-8">
 		<div
 			aria-live="polite"
 			class="sr-only"
@@ -247,9 +220,7 @@
 			{liveAnnouncement}
 		</div>
 
-		<section
-			class={`rounded-2xl border border-slate-200 bg-white shadow-sm ${errorMessage ? 'p-4 sm:p-6' : 'p-5 sm:p-8'}`}
-		>
+		<section>
 			<h1
 				class={errorMessage
 					? 'text-xl font-bold tracking-tight text-slate-900 sm:text-3xl'
@@ -258,10 +229,9 @@
 				Embed Install Guide &amp; Badge
 			</h1>
 			{#if !errorMessage}
-				<p class="mt-2 max-w-2xl text-base text-slate-700">
+				<p class="mt-2 max-w-2xl text-base leading-relaxed text-slate-600">
 					Enter your website domain to preview the live install guide iframe and copy ready-made HTML, Markdown badge,
-					or QR code snippets. Visitors can install any website from their browser menu — this guide shows the exact
-					steps for their device.
+					or QR code snippets.
 				</p>
 			{/if}
 
@@ -269,7 +239,8 @@
 				action="/embed#embed-domain"
 				class={errorMessage ? 'mt-4' : 'mt-6'}
 				method="GET"
-				on:submit|preventDefault={() => applyDomain(domainInputEl ? domainInputEl.value : inputValue, presetId)}
+				on:submit|preventDefault={() =>
+					applyDomain(domainInputEl ? domainInputEl.value : inputValue, presetId, { fallbackToFirst: true })}
 			>
 				<input
 					name="size"
@@ -277,10 +248,10 @@
 					value={presetId}
 				/>
 				<label
-					class="block text-sm font-semibold text-slate-900"
-					for="embed-domain">Website domain or URL</label
+					class="sr-only"
+					for="embed-domain">Website domain</label
 				>
-				<div class="mt-2 flex flex-col gap-3 sm:flex-row">
+				<div class="flex flex-col gap-2.5 sm:flex-row">
 					<input
 						aria-describedby={errorMessage ? 'embed-domain-error embed-domain-help' : 'embed-domain-help'}
 						aria-invalid={errorMessage ? 'true' : undefined}
@@ -288,31 +259,31 @@
 						autocomplete="url"
 						bind:this={domainInputEl}
 						bind:value={inputValue}
-						class={`min-h-[44px] min-w-0 flex-1 scroll-mt-4 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-base text-slate-900 placeholder-slate-500 focus-visible:border-sky-700 ${FOCUS_RING}`}
+						class="ds-input ds-focus flex-1 scroll-mt-4"
 						id="embed-domain"
 						inputmode="url"
 						name="domain"
-						placeholder="youtube.com or https://youtube.com"
+						placeholder="youtube.com"
 						spellcheck="false"
 						type="text"
 					/>
 					<button
-						class={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-sky-700 px-6 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-sky-800 ${FOCUS_RING}`}
+						class="ds-btn-primary ds-focus shrink-0"
 						type="submit">Generate snippets</button
 					>
 				</div>
 
 				<p
-					class="mt-2 text-sm text-slate-600"
+					class="mt-2 text-xs text-slate-500"
 					id="embed-domain-help"
 				>
-					Install guides and embeds are domain-only (<code>youtube.com</code>). Works with or without JavaScript.
+					Install guides and embeds work per domain, such as <code>youtube.com</code>.
 				</p>
 
 				{#if errorMessage}
 					<div
 						bind:this={errorEl}
-						class="mt-3 scroll-my-4 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-900"
+						class="ds-alert-error mt-3 scroll-my-4 px-4 py-3 text-sm font-medium"
 						id="embed-domain-error"
 						role="alert"
 					>
@@ -321,141 +292,151 @@
 				{/if}
 			</form>
 
-			<div class="mt-5 flex flex-wrap items-center gap-2 text-sm">
-				<span class="font-medium text-slate-700">Try an example:</span>
-				{#each SAMPLE_DOMAINS as sample}
-					<a
-						class={`inline-flex min-h-[44px] items-center rounded-full border border-slate-300 bg-slate-50 px-3.5 text-sm font-medium text-slate-800 transition hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800 ${FOCUS_RING}`}
-						href={`/embed?domain=${encodeURIComponent(sample)}&size=${encodeURIComponent(presetId)}`}
-						on:click|preventDefault={() => applyDomain(sample, presetId)}>{sample}</a
-					>
-				{/each}
+			<div class="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm">
+				<div class="flex flex-wrap items-center gap-2">
+					<span class="text-xs font-medium text-slate-500">Examples:</span>
+					{#each SAMPLE_DOMAINS as sample}
+						<a
+							class="ds-chip ds-focus"
+							href={`/embed?domain=${encodeURIComponent(sample)}&size=${encodeURIComponent(presetId)}`}
+							on:click|preventDefault={() => applyDomain(sample, presetId)}>{sample}</a
+						>
+					{/each}
+				</div>
+				{#if snippets}
+					<div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+						<a
+							class="ds-link ds-focus inline-flex min-h-[32px] items-center"
+							href={snippets.guidePath}>Open install guide ↗</a
+						>
+						<a
+							class="ds-link ds-focus inline-flex min-h-[32px] items-center"
+							data-sveltekit-preload-data="off"
+							href={`/check?url=${encodeURIComponent(snippets.domain)}`}>Check install prompt ↗</a
+						>
+					</div>
+				{/if}
 			</div>
 		</section>
 
 		{#if snippets}
 			<section
 				aria-labelledby="iframe-section-heading"
-				class="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+				class="mt-8 border-t border-slate-200 pt-7"
 			>
-				<div class="flex flex-wrap items-center justify-between gap-3">
-					<div class="min-w-0">
-						<h2
-							class="text-xl font-bold text-slate-900"
-							id="iframe-section-heading"
-						>
-							Install guide iframe
-						</h2>
-						<p class="mt-1 text-sm text-slate-600">
-							{#if isSample}
-								Showing sample preview for <strong class="[overflow-wrap:anywhere]">{snippets.domain}</strong>. Enter
-								your domain above to customize.
-							{:else}
-								Live preview for <strong class="[overflow-wrap:anywhere]">{snippets.domain}</strong>.
-							{/if}
-						</p>
-					</div>
-
-					<div class="flex flex-wrap gap-2">
-						<a
-							class={`inline-flex min-h-[44px] items-center rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-800 transition hover:bg-slate-50 ${FOCUS_RING}`}
-							href={snippets.guidePath}>Open install guide</a
-						>
-						<a
-							class={`inline-flex min-h-[44px] items-center rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-800 transition hover:bg-slate-50 ${FOCUS_RING}`}
-							data-sveltekit-preload-data="off"
-							href={`/check?url=${encodeURIComponent(snippets.domain)}`}>Check install prompt</a
-						>
-					</div>
-				</div>
-
-				<fieldset class="mt-5">
-					<legend class="text-sm font-semibold text-slate-900">Size preset (all tested to fit without scrolling)</legend
+				<div class="flex flex-wrap items-baseline justify-between gap-2">
+					<h2
+						class="text-xl font-bold tracking-tight text-slate-900"
+						id="iframe-section-heading"
 					>
-					<div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-						{#each EMBED_PRESETS as preset (preset.id)}
-							{@const selected = snippets.preset.id === preset.id}
-							<a
-								aria-current={selected ? 'true' : undefined}
-								class={`inline-flex min-h-[44px] flex-col items-start justify-center rounded-xl border px-3.5 py-2 text-left transition ${FOCUS_RING} ${
-									selected
-										? 'border-sky-700 bg-sky-50 text-sky-950 ring-1 ring-sky-700'
-										: 'border-slate-300 bg-white text-slate-900 hover:bg-slate-50'
-								}`}
-								href={`/embed?domain=${encodeURIComponent(snippets.domain)}&size=${encodeURIComponent(preset.id)}`}
-								on:click|preventDefault={() => selectPreset(preset.id)}
-							>
-								<span class="text-sm font-semibold">{preset.label}</span>
-								<span class="text-xs text-slate-700">{preset.height} px high</span>
-							</a>
-						{/each}
-					</div>
-					<p class="mt-2 text-sm text-slate-600">{snippets.preset.summary}</p>
-				</fieldset>
-
-				<div
-					bind:this={previewContainerEl}
-					class="relative mt-5 overflow-hidden rounded-xl border border-slate-300 bg-slate-100"
-					style={`height: ${snippets.preset.height}px;`}
-				>
-					{#if previewReady}
-						<iframe
-							class="block h-full w-full border-0"
-							height={snippets.preset.height}
-							loading="lazy"
-							src={snippets.embedPath}
-							style={`height: ${snippets.preset.height}px;`}
-							title={`Live install guide preview for ${snippets.domain}`}
-							width="100%"
-						/>
-					{:else}
-						<div class="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
-							<p class="text-sm text-slate-700">
-								Live preview for <strong class="[overflow-wrap:anywhere]">{snippets.domain}</strong> loads when you scroll
-								here.
-							</p>
-							<button
-								class={`inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-slate-50 ${FOCUS_RING}`}
-								on:click={activatePreview}
-								type="button"
-							>
-								Load live preview
-							</button>
-						</div>
-						<noscript class="absolute inset-0 block bg-slate-100">
-							<iframe
-								class="block h-full w-full border-0"
-								height={snippets.preset.height}
-								loading="lazy"
-								src={snippets.embedPath}
-								style={`height: ${snippets.preset.height}px;`}
-								title={`Live install guide preview for ${snippets.domain}`}
-								width="100%"
-							/>
-						</noscript>
-					{/if}
+						Install guide iframe
+					</h2>
+					<p class="text-xs text-slate-500">
+						{#if isSample}
+							Sample for <strong class="font-semibold text-slate-800">{snippets.domain}</strong>
+						{:else}
+							Live for <strong class="font-semibold text-slate-800">{snippets.domain}</strong>
+						{/if}
+					</p>
 				</div>
 
-				<CopyField
-					announceLabel="Iframe snippet"
-					bind:textareaEl={textareaRefs.iframe}
-					buttonLabel="Copy iframe snippet"
-					id="snippet-iframe"
-					label="HTML iframe snippet"
-					onCopy={() => snippets && copySnippet('iframe', 'Iframe snippet', snippets.iframeHtml)}
-					rows={3}
-					state={copyState.iframe}
-					value={snippets.iframeHtml}
-				/>
+				<!-- Unified studio card: size toolbar + framed live preview + docked embed code -->
+				<div class="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white">
+					<div class="border-b border-slate-200 bg-slate-50 px-4 py-3">
+						<fieldset>
+							<legend class="sr-only">Iframe height preset</legend>
+							<div class="grid grid-cols-2 gap-1.5 sm:inline-flex sm:flex-wrap sm:gap-1.5">
+								{#each EMBED_PRESETS as preset (preset.id)}
+									{@const selected = snippets.preset.id === preset.id}
+									<a
+										aria-current={selected ? 'true' : undefined}
+										class={`ds-focus inline-flex min-h-[38px] items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition sm:justify-center ${
+											selected
+												? 'border-slate-900 bg-slate-900 text-white'
+												: 'border-slate-200 bg-white text-slate-700 hover:border-slate-400 hover:text-slate-900'
+										}`}
+										href={`/embed?domain=${encodeURIComponent(snippets.domain)}&size=${encodeURIComponent(preset.id)}`}
+										on:click|preventDefault={() => selectPreset(preset.id)}
+									>
+										<span>{preset.label}</span>
+										<span class={`font-mono text-[11px] font-normal ${selected ? 'text-slate-300' : 'text-slate-500'}`}
+											>{preset.height}px</span
+										>
+									</a>
+								{/each}
+							</div>
+						</fieldset>
+						<p class="mt-2 text-xs text-slate-600">{snippets.preset.summary}</p>
+					</div>
+
+					<div class="bg-slate-100/70 p-3 sm:p-4">
+						<div
+							bind:this={previewContainerEl}
+							class="relative overflow-hidden rounded-lg border border-slate-200 bg-white"
+							style={`height: ${snippets.preset.height}px;`}
+						>
+							{#if previewReady}
+								<iframe
+									class="block h-full w-full border-0"
+									height={snippets.preset.height}
+									loading="lazy"
+									src={snippets.embedPath}
+									style={`height: ${snippets.preset.height}px;`}
+									title={`Live install guide preview for ${snippets.domain}`}
+									width="100%"
+								/>
+							{:else}
+								<div class="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
+									<p class="text-sm text-slate-600">
+										Live preview for <strong class="[overflow-wrap:anywhere]">{snippets.domain}</strong> loads when you scroll
+										here.
+									</p>
+									<button
+										class="ds-btn-secondary ds-focus"
+										on:click={activatePreview}
+										type="button"
+									>
+										Load live preview
+									</button>
+								</div>
+								<noscript class="absolute inset-0 block bg-white">
+									<iframe
+										class="block h-full w-full border-0"
+										height={snippets.preset.height}
+										loading="lazy"
+										src={snippets.embedPath}
+										style={`height: ${snippets.preset.height}px;`}
+										title={`Live install guide preview for ${snippets.domain}`}
+										width="100%"
+									/>
+								</noscript>
+							{/if}
+						</div>
+					</div>
+
+					<div class="border-t border-slate-200 bg-slate-50 px-4 pb-4 pt-1">
+						<CopyField
+							announceLabel="Iframe snippet"
+							bind:textareaEl={textareaRefs.iframe}
+							buttonLabel="Copy iframe snippet"
+							id="snippet-iframe"
+							label="HTML iframe snippet"
+							onCopy={() => snippets && copySnippet('iframe', 'Iframe snippet', snippets.iframeHtml)}
+							rows={3}
+							state={copyState.iframe}
+							value={snippets.iframeHtml}
+						/>
+					</div>
+				</div>
 			</section>
 
-			<div class="mt-6 grid gap-6 lg:grid-cols-3">
+			<div class="mt-10 grid gap-10 border-t border-slate-200 pt-8 lg:grid-cols-3">
 				<section
 					aria-labelledby="badge-section-heading"
-					class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8 lg:col-span-2"
+					class="lg:col-span-2"
 				>
 					<h2
-						class="text-xl font-bold text-slate-900"
+						class="text-xl font-bold tracking-tight text-slate-900"
 						id="badge-section-heading"
 					>
 						Install badge (HTML &amp; Markdown)
@@ -468,17 +449,17 @@
 
 					<div class="mt-4 flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
 						<a
-							class={`inline-flex min-h-[44px] items-center rounded-full ${FOCUS_RING}`}
+							class="ds-focus inline-flex min-h-[44px] items-center rounded-lg"
 							href={snippets.guidePath}
 						>
 							<img
 								alt={`Install ${snippets.domain} as an app`}
 								height="44"
 								src="/badge.svg"
-								width="176"
+								width="188"
 							/>
 						</a>
-						<span class="text-sm text-slate-700">Self-contained SVG pill — no scripts or third-party hosts.</span>
+						<span class="text-sm text-slate-600">Self-contained SVG badge. No scripts or external hosts.</span>
 					</div>
 
 					<CopyField
@@ -508,10 +489,10 @@
 
 				<section
 					aria-labelledby="qr-section-heading"
-					class="flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
+					class="flex flex-col"
 				>
 					<h2
-						class="text-xl font-bold text-slate-900"
+						class="text-xl font-bold tracking-tight text-slate-900"
 						id="qr-section-heading"
 					>
 						QR code
@@ -522,10 +503,10 @@
 						>.
 					</p>
 
-					<div class="mt-4 flex justify-center rounded-xl border border-slate-200 bg-white p-4">
+					<div class="mt-4 flex justify-center rounded-xl border border-slate-200 bg-slate-50 p-5">
 						<img
 							alt={`QR code to install ${snippets.domain} as an app`}
-							class="h-[180px] w-[180px]"
+							class="h-[180px] w-[180px] rounded-lg bg-white p-2"
 							height="180"
 							src={snippets.qrDataUri}
 							width="180"
@@ -534,14 +515,14 @@
 
 					<div class="mt-4 flex flex-col gap-2">
 						<button
-							class={`inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 ${FOCUS_RING}`}
+							class="ds-btn-primary ds-focus w-full"
 							on:click={() => snippets && copySnippet('qrSvg', 'QR code SVG', snippets.qrSvg)}
 							type="button"
 						>
 							{copyState.qrSvg === 'copied' ? 'Copied!' : 'Copy QR SVG'}
 						</button>
 						<a
-							class={`inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-slate-50 ${FOCUS_RING}`}
+							class="ds-btn-secondary ds-focus w-full"
 							download={`${snippets.domain}-install-qr.svg`}
 							href={snippets.qrDataUri}>Download SVG</a
 						>
@@ -565,41 +546,29 @@
 
 		<section
 			aria-labelledby="embed-guide-heading"
-			class="mt-8 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8"
+			class="mt-10 border-t border-slate-200 pt-8"
 		>
 			<h2
-				class="text-xl font-bold text-slate-900 sm:text-2xl"
+				class="text-lg font-bold tracking-tight text-slate-900 sm:text-xl"
 				id="embed-guide-heading"
 			>
-				How to embed app install instructions on your site
+				Where to use each option
 			</h2>
-			<p class="mt-2 text-base leading-relaxed text-slate-700">
-				Add a ready-made <strong>Install as App</strong> guide to your help center, docs site, or onboarding screen
-				without writing device-specific instructions. The embedded iframe detects Android, iPhone/iPad, and desktop
-				browsers, guides visitors through browser-menu installation, and stays readable from <strong>180 px</strong>
-				tall and up. For a <strong>GitHub README</strong>, use the <strong>Markdown badge</strong> above instead —
-				GitHub removes <code>&lt;iframe&gt;</code> tags from rendered Markdown.
-			</p>
-
-			<div class="mt-5">
-				<table class="w-full table-fixed border-collapse text-left text-xs sm:text-sm">
-					<thead>
-						<tr class="border-b border-slate-200 text-slate-900">
-							<th class="w-[24%] py-2.5 pr-2 font-semibold sm:pr-4">Preset</th>
-							<th class="w-[22%] py-2.5 pr-2 font-semibold sm:pr-4">Height</th>
-							<th class="w-[54%] py-2.5 font-semibold">Best for</th>
-						</tr>
-					</thead>
-					<tbody class="divide-y divide-slate-200 text-slate-700 [overflow-wrap:anywhere]">
-						{#each EMBED_PRESETS as preset (preset.id)}
-							<tr>
-								<td class="py-2.5 pr-2 font-medium text-slate-900 sm:pr-4">{preset.label}</td>
-								<td class="py-2.5 pr-2 sm:pr-4">{preset.height} px</td>
-								<td class="py-2.5">{preset.summary}</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
+			<div class="mt-4 grid grid-cols-1 gap-4 text-sm text-slate-600 sm:grid-cols-2">
+				<div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+					<p class="font-semibold text-slate-900">Help pages, docs &amp; onboarding</p>
+					<p class="mt-1 leading-relaxed">
+						Drop in the <strong>iframe</strong> — it detects iPhone, iPad, Android, and desktop automatically and stays
+						readable from <strong>180 px</strong> tall and up.
+					</p>
+				</div>
+				<div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
+					<p class="font-semibold text-slate-900">GitHub READMEs, emails &amp; print</p>
+					<p class="mt-1 leading-relaxed">
+						Use the <strong>Markdown badge</strong> (GitHub strips <code>&lt;iframe&gt;</code> tags) or the
+						<strong>QR code</strong> so desktop visitors can scan to install on mobile.
+					</p>
+				</div>
 			</div>
 		</section>
 	</div>
