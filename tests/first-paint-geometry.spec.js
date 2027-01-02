@@ -26,14 +26,36 @@ const DEVICES = [
 		expectedCapture: 'width=360&height=780'
 	},
 	{
-		name: 'iPad',
-		ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+		name: 'iPhone (iOS 18)',
+		ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1',
+		isMobile: true,
+		hasTouch: true,
+		maxTouchPoints: 5,
+		platform: 'iPhone',
+		expectedTab: 'iPhone',
+		expectedDevice: 'iphone-18',
+		expectedCapture: 'width=360&height=780'
+	},
+	{
+		name: 'iPad (iPadOS 26)',
+		ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
 		isMobile: false,
 		hasTouch: true,
 		maxTouchPoints: 5,
 		platform: 'MacIntel',
 		expectedTab: 'iPad',
 		expectedDevice: 'ipad',
+		expectedCapture: 'width=1024&height=715'
+	},
+	{
+		name: 'iPad (iPadOS 18)',
+		ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+		isMobile: false,
+		hasTouch: true,
+		maxTouchPoints: 5,
+		platform: 'MacIntel',
+		expectedTab: 'iPad',
+		expectedDevice: 'ipad-18',
 		expectedCapture: 'width=1024&height=715'
 	},
 	{
@@ -404,8 +426,8 @@ test('without JavaScript the steps of every tab can be reached', async ({ browse
 	const guides = [
 		{ tab: 'Android', words: 'Install and create shortcut' },
 		{ tab: 'iPhone', words: 'Page Menu' },
-		{ tab: 'iPad', words: 'top right' },
-		{ tab: 'Computer', words: 'address bar' }
+		{ tab: 'iPad', words: 'View More' },
+		{ tab: 'Computer', words: 'Install icon' }
 	]
 	for (const { route, viewport } of [
 		{ route: '/from/youtube.com', viewport: { width: 393, height: 852 } },
@@ -487,9 +509,9 @@ test('tabs keyboard navigation, ARIA state, screen-reader isolation, and boot sc
 	for (const { key, name, words } of [
 		{ key: 'ArrowRight', name: 'Android', words: 'Install and create shortcut' },
 		{ key: 'ArrowLeft', name: 'iPhone', words: 'Add to Home Screen' },
-		{ key: 'ArrowLeft', name: 'Computer', words: 'address bar' },
+		{ key: 'ArrowLeft', name: 'Computer', words: 'Install icon' },
 		{ key: 'ArrowRight', name: 'iPhone', words: 'Add to Home Screen' },
-		{ key: 'End', name: 'Computer', words: 'address bar' },
+		{ key: 'End', name: 'Computer', words: 'Install icon' },
 		{ key: 'Home', name: 'iPhone', words: 'Add to Home Screen' }
 	]) {
 		await page.keyboard.press(key)

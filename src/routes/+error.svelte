@@ -3,7 +3,7 @@
 	import { page } from '$app/stores'
 
 	const FOCUS_RING =
-		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-900 focus-visible:ring-offset-2'
+		'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2'
 
 	$: status = $page.status || 500
 	$: isServerError = status >= 500
@@ -36,9 +36,9 @@
 </svelte:head>
 
 {#if isEmbed}
-	<main class="error-embed-shell via-base-0 flex items-center justify-center bg-gradient-to-b from-base-100 p-2 sm:p-4">
+	<main class="error-embed-shell flex items-center justify-center bg-slate-100 p-2 sm:p-4">
 		<section
-			class="w-full max-w-md rounded-xl border border-gray-200 bg-white p-3 text-left shadow-sm [overflow-wrap:anywhere] sm:p-5"
+			class="w-full max-w-md rounded-xl border border-slate-200 bg-white p-3 text-left shadow-sm [overflow-wrap:anywhere] sm:p-5"
 		>
 			<div class="flex items-center gap-2">
 				<span
@@ -46,18 +46,18 @@
 				>
 					Error {status}
 				</span>
-				<h1 class="min-w-0 truncate text-sm font-bold text-gray-900 sm:text-base">{heading}</h1>
+				<h1 class="min-w-0 truncate text-sm font-bold text-slate-900 sm:text-base">{heading}</h1>
 			</div>
-			<p class="mt-1.5 text-xs leading-snug text-gray-700 sm:text-sm">{detail}</p>
+			<p class="mt-1.5 text-xs leading-snug text-slate-700 sm:text-sm">{detail}</p>
 			<div class="mt-2.5 flex flex-wrap gap-2">
 				<a
-					class={`inline-flex items-center justify-center rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-gray-800 ${FOCUS_RING}`}
+					class={`inline-flex items-center justify-center rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 ${FOCUS_RING}`}
 					href="/"
 					rel="noopener"
 					target="_blank">Homepage</a
 				>
 				<a
-					class={`inline-flex items-center justify-center rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-900 hover:bg-gray-50 ${FOCUS_RING}`}
+					class={`inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-50 ${FOCUS_RING}`}
 					href="/guides"
 					rel="noopener"
 					target="_blank">Device guides</a
@@ -66,20 +66,20 @@
 		</section>
 	</main>
 {:else}
-	<div class="error-page-shell flex flex-col">
-		<header class="relative shrink-0 bg-base-100 py-6">
+	<div class="error-page-shell flex flex-col bg-slate-100 text-slate-900">
+		<header class="shrink-0 border-b border-slate-200 bg-white">
 			<nav
 				aria-label="Global"
-				class="relative mx-auto flex max-w-7xl items-center justify-between px-6"
+				class="mx-auto flex max-w-6xl flex-wrap items-center justify-between px-5 py-3 sm:px-6 lg:px-8"
 			>
 				<a
-					class={`rounded-md ${FOCUS_RING}`}
+					class={`inline-flex min-h-[44px] items-center rounded-lg ${FOCUS_RING}`}
 					href="/"
 				>
 					<span class="sr-only">Install PWA</span>
 					<img
-						alt="Logo"
-						class="h-8 w-auto sm:h-10"
+						alt=""
+						class="h-[28px] w-auto sm:h-[32px]"
 						height="193"
 						src="/favicon.svg"
 						width="512"
@@ -88,25 +88,25 @@
 			</nav>
 		</header>
 
-		<main class="via-base-0 flex-1 bg-gradient-to-b from-base-100 px-4 py-8 [overflow-wrap:anywhere] sm:px-6 sm:py-16">
-			<section class="mx-auto max-w-xl rounded-2xl border border-gray-200 bg-white p-6 shadow-sm sm:p-8">
+		<main class="flex-1 bg-slate-100 px-5 py-8 [overflow-wrap:anywhere] sm:px-6 sm:py-16">
+			<section class="mx-auto max-w-xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
 				<span
 					class="inline-flex rounded-full bg-rose-700 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white"
 				>
 					Error {status}
 				</span>
-				<h1 class="mt-3 text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl">{heading}</h1>
-				<p class="mt-2 text-base leading-relaxed text-gray-700">{detail}</p>
+				<h1 class="mt-3 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{heading}</h1>
+				<p class="mt-2 text-base leading-relaxed text-slate-700">{detail}</p>
 
 				<div class="mt-6 flex flex-wrap gap-3">
 					<a
-						class={`inline-flex min-h-[44px] items-center justify-center rounded-lg bg-gradient-to-r from-primary to-secondary px-5 py-2.5 text-sm font-semibold text-primary-content shadow-sm hover:brightness-95 ${FOCUS_RING}`}
+						class={`inline-flex min-h-[44px] items-center justify-center rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 ${FOCUS_RING}`}
 						href="/"
 					>
 						Go to homepage
 					</a>
 					<a
-						class={`inline-flex min-h-[44px] items-center justify-center rounded-lg border border-gray-300 bg-white px-5 py-2.5 text-sm font-semibold text-gray-900 hover:bg-gray-50 ${FOCUS_RING}`}
+						class={`inline-flex min-h-[44px] items-center justify-center rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 transition hover:bg-slate-50 ${FOCUS_RING}`}
 						href="/guides"
 					>
 						Device install guides
@@ -115,17 +115,21 @@
 			</section>
 		</main>
 
-		<footer class="shrink-0 bg-base-200">
-			<div class="mx-auto max-w-7xl px-6 py-8 text-center text-xs leading-5 text-base-content">
-				Made with <span class="text-accent">&#9829;</span> by
+		<footer class="shrink-0 border-t border-slate-200 bg-white">
+			<div class="mx-auto max-w-6xl px-5 py-8 text-center text-xs leading-5 text-slate-600 sm:px-6">
+				Made with <span
+					aria-hidden="true"
+					class="text-rose-600">&#9829;</span
+				>
+				by
 				<a
-					class="link"
+					class={`font-medium text-slate-700 underline decoration-slate-400 underline-offset-2 hover:text-slate-900 ${FOCUS_RING}`}
 					href="https://akbal.dev"
 					rel="noopener"
 					target="_blank"
 				>
 					Alejandro Akbal</a
-				>.
+				>
 			</div>
 		</footer>
 	</div>
